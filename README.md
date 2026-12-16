@@ -87,7 +87,6 @@ import (
     
     "github.com/marcelom97/scimgateway"
     "github.com/marcelom97/scimgateway/config"
-    "github.com/marcelom97/scimgateway/plugin"
     "github.com/marcelom97/scimgateway/scim"
 )
 
@@ -133,7 +132,7 @@ func (p *MyPlugin) DeleteUser(ctx context.Context, id string) error {
 func (p *MyPlugin) GetGroups(ctx context.Context, params scim.QueryParams) ([]*scim.Group, error) { return nil, nil }
 func (p *MyPlugin) GetGroup(ctx context.Context, id string, attributes []string) (*scim.Group, error) { return nil, nil }
 func (p *MyPlugin) CreateGroup(ctx context.Context, group *scim.Group) (*scim.Group, error) { return nil, nil }
-func (p *MyPlugin) ModifyGroup(ctx context.Context, id string, patch *scim.PatchOp) (error) { return nil }
+func (p *MyPlugin) ModifyGroup(ctx context.Context, id string, patch *scim.PatchOp) error { return nil }
 func (p *MyPlugin) DeleteGroup(ctx context.Context, id string) error { return nil }
 
 func main() {
@@ -370,7 +369,8 @@ package myplugin
 
 import (
     "context"
-    "github.com/marcelom97/scimgateway/plugin"
+    "time"
+
     "github.com/marcelom97/scimgateway/scim"
 )
 
@@ -413,11 +413,12 @@ func (p *MyPlugin) GetUser(ctx context.Context, id string, attributes []string) 
 func (p *MyPlugin) CreateUser(ctx context.Context, user *scim.User) (*scim.User, error) {
     // user is *scim.User with fields: UserName, Name, Emails, Active, etc.
     // Create user in your backend and return the created user with ID and metadata
+    now := time.Now()
     user.ID = generateID()
     user.Meta = &scim.Meta{
         ResourceType: "User",
-        Created:      time.Now().Format(time.RFC3339),
-        LastModified: time.Now().Format(time.RFC3339),
+        Created:      &now,
+        LastModified: &now,
         Version:      "1",
     }
     
@@ -426,16 +427,17 @@ func (p *MyPlugin) CreateUser(ctx context.Context, user *scim.User) (*scim.User,
 }
 
 // ModifyUser applies PATCH operations to a user
-func (p *MyPlugin) ModifyUser(ctx context.Context, id string, patch *scim.PatchOp) (*scim.User, error) {
+func (p *MyPlugin) ModifyUser(ctx context.Context, id string, patch *scim.PatchOp) error {
     // Get existing user
     user := p.fetchUserByID(id)
-    
-    // Apply patch operations (the adapter has already validated the patch)
-    // You can apply it yourself or let the adapter do it
-    updatedUser := applyPatchToUser(user, patch)
-    
-    p.saveUserToBackend(updatedUser)
-    return updatedUser, nil
+
+    // Apply the PATCH operations to the user in place
+    if err := scim.NewPatchProcessor().ApplyPatch(user, patch); err != nil {
+        return err
+    }
+
+    p.saveUserToBackend(user)
+    return nil
 }
 
 // DeleteUser removes a user from your backend
