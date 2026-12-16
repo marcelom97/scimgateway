@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"strings"
 	"sync"
 
 	"github.com/marcelom97/scimgateway/auth"
@@ -181,9 +182,10 @@ func (m *Manager) Register(plugin Plugin, cfg *config.PluginConfig) {
 	}
 }
 
-// createAuthenticator creates an authenticator from config
+// createAuthenticator creates an authenticator from config.
+// The type is case-insensitive, matching config.AuthConfig.Validate.
 func createAuthenticator(authCfg *config.AuthConfig) auth.Authenticator {
-	switch authCfg.Type {
+	switch strings.ToLower(authCfg.Type) {
 	case "basic":
 		if authCfg.Basic != nil {
 			return auth.NewBasicAuthenticator(authCfg.Basic.Username, authCfg.Basic.Password)

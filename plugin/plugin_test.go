@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/marcelom97/scimgateway/auth"
 	"github.com/marcelom97/scimgateway/config"
 	"github.com/marcelom97/scimgateway/scim"
 )
@@ -324,6 +325,31 @@ func TestManager_Register_NoAuth(t *testing.T) {
 	_, ok = manager.GetAuthenticator("test")
 	if ok {
 		t.Error("Expected no authenticator for Register() without auth")
+	}
+}
+
+// config.AuthConfig.Validate accepts the auth type in any case, so Register must
+// too. Otherwise a valid config would leave the plugin without authentication.
+func TestManager_Register_AuthTypeIgnoresCase(t *testing.T) {
+	tests := []config.AuthConfig{
+		{Type: "Basic", Basic: &config.BasicAuth{Username: "admin", Password: "secret"}},
+		{Type: "BEARER", Bearer: &config.BearerAuth{Token: "token"}},
+		{Type: "Custom", Custom: &config.CustomAuth{Authenticator: auth.NewBearerAuthenticator("token")}},
+	}
+
+	for _, authCfg := range tests {
+		t.Run(authCfg.Type, func(t *testing.T) {
+			if err := authCfg.Validate("auth"); err != nil {
+				t.Fatalf("Validate() error = %v", err)
+			}
+
+			manager := NewManager()
+			manager.Register(&mockPlugin{name: "test"}, &config.PluginConfig{Name: "test", Auth: &authCfg})
+
+			if _, ok := manager.GetAuthenticator("test"); !ok {
+				t.Errorf("auth type %q is valid but no authenticator was registered", authCfg.Type)
+			}
+		})
 	}
 }
 
