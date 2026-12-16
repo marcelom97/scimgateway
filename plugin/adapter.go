@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 
+	"github.com/marcelom97/scimgateway/auth"
 	"github.com/marcelom97/scimgateway/scim"
 )
 
@@ -104,4 +105,26 @@ func (am *AdaptedManager) Get(name string) (scim.PluginGetter, bool) {
 // List returns all registered plugin names
 func (am *AdaptedManager) List() []string {
 	return am.manager.List()
+}
+
+// AuthenticationSchemes implements scim.AuthenticationSchemeProvider.
+// It reports the schemes of the plugin's authenticator, the first one as primary.
+// The result is empty if the plugin has no authentication or its authenticator
+// does not implement auth.SchemeProvider.
+func (am *AdaptedManager) AuthenticationSchemes(pluginName string) []scim.AuthenticationScheme {
+	authenticator, _ := am.manager.GetAuthenticator(pluginName)
+	schemes := auth.SchemesOf(authenticator)
+
+	result := make([]scim.AuthenticationScheme, 0, len(schemes))
+	for i, scheme := range schemes {
+		result = append(result, scim.AuthenticationScheme{
+			Type:             scheme.Type,
+			Name:             scheme.Name,
+			Description:      scheme.Description,
+			SpecURI:          scheme.SpecURI,
+			DocumentationURI: scheme.DocumentationURI,
+			Primary:          i == 0,
+		})
+	}
+	return result
 }

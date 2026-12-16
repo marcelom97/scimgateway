@@ -356,6 +356,21 @@ cfg := &config.Config{
 }
 ```
 
+Optionally implement `auth.SchemeProvider` too, so that `401` responses and `/{plugin}/ServiceProviderConfig` tell clients how to authenticate:
+
+```go
+func (a *MyJWTAuthenticator) Schemes() []auth.Scheme {
+    return []auth.Scheme{{
+        Type:        "oauthbearertoken",
+        Name:        "JWT",
+        Description: "JWT bearer token",
+        Challenge:   `Bearer realm="my-app"`, // WWW-Authenticate header
+    }}
+}
+```
+
+Without it, `401` responses carry a `Basic` challenge and `authenticationSchemes` is empty.
+
 **Example:** `examples/jwt-auth/` - JWT with RSA signatures (~100 lines)
 
 Only Basic and Bearer auth are built-in to keep the core minimal.
@@ -482,9 +497,11 @@ The gateway provides standard SCIM 2.0 endpoints:
 - `POST /{plugin}/Bulk` - Perform multiple operations in a single request
 
 ### Discovery
-- `GET /ServiceProviderConfig` - Server capabilities
-- `GET /Schemas` - Supported schemas
-- `GET /ResourceTypes` - Resource type definitions
+- `GET /{plugin}/ServiceProviderConfig` - Server capabilities and the plugin's authentication schemes
+- `GET /{plugin}/Schemas` - Supported schemas
+- `GET /{plugin}/ResourceTypes` - Resource type definitions
+
+Discovery endpoints are always public, even when the plugin has authentication configured, so clients can find out how to authenticate.
 
 ## Query Parameters
 

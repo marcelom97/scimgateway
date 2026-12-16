@@ -2,8 +2,10 @@ package auth
 
 import (
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 )
 
@@ -208,5 +210,83 @@ func TestNoAuth(t *testing.T) {
 	err := noAuth.Authenticate(req)
 	if err != nil {
 		t.Errorf("NoAuth should always succeed, got error: %v", err)
+	}
+}
+
+// undescribedAuth is a custom authenticator that does not implement SchemeProvider
+type undescribedAuth struct{}
+
+func (undescribedAuth) Authenticate(r *http.Request) error { return errors.New("denied") }
+
+func TestAuthMiddleware_Challenge(t *testing.T) {
+	const (
+		basic  = `Basic realm="SCIM Gateway"`
+		bearer = `Bearer realm="SCIM Gateway"`
+	)
+
+	tests := []struct {
+		name          string
+		authenticator Authenticator
+		want          []string
+	}{
+		{"basic", NewBasicAuthenticator("admin", "secret"), []string{basic}},
+		{"bearer", NewBearerAuthenticator("token"), []string{bearer}},
+		{
+			"multi lists every scheme",
+			NewMultiAuthenticator(NewBearerAuthenticator("token"), NewBasicAuthenticator("admin", "secret")),
+			[]string{bearer, basic},
+		},
+		{
+			"multi lists a repeated scheme once",
+			NewMultiAuthenticator(NewBearerAuthenticator("old"), NewBearerAuthenticator("new")),
+			[]string{bearer},
+		},
+		{"undescribed custom authenticator falls back to basic", undescribedAuth{}, []string{basic}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := Middleware(tt.authenticator)(http.NotFoundHandler())
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+
+			if w.Code != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want %d", w.Code, http.StatusUnauthorized)
+			}
+			if got := w.Header().Values("WWW-Authenticate"); !slices.Equal(got, tt.want) {
+				t.Errorf("WWW-Authenticate = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// describedAuth is a custom authenticator that describes its scheme
+type describedAuth struct {
+	undescribedAuth
+	scheme Scheme
+}
+
+func (d describedAuth) Schemes() []Scheme { return []Scheme{d.scheme} }
+
+func TestAuthMiddleware_CustomChallenge(t *testing.T) {
+	tests := []struct {
+		name      string
+		challenge string
+		want      string
+	}{
+		{"uses the authenticator's challenge", `Bearer realm="jwt"`, `Bearer realm="jwt"`},
+		{"never sends an empty challenge", "", `Basic realm="SCIM Gateway"`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			custom := describedAuth{scheme: Scheme{Type: "oauthbearertoken", Challenge: tt.challenge}}
+			w := httptest.NewRecorder()
+			Middleware(custom)(http.NotFoundHandler()).ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+
+			if got := w.Header().Values("WWW-Authenticate"); !slices.Equal(got, []string{tt.want}) {
+				t.Errorf("WWW-Authenticate = %q, want [%q]", got, tt.want)
+			}
+		})
 	}
 }

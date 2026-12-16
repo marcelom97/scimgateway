@@ -82,9 +82,11 @@ type SchemaExtensionRef struct {
 	Required bool   `json:"required"`
 }
 
-// GetServiceProviderConfig returns the service provider configuration
+// GetServiceProviderConfig returns the service provider configuration.
+// A nil authSchemes reports the built-in Basic and Bearer schemes; an empty,
+// non-nil slice reports none.
 func GetServiceProviderConfig(authSchemes []AuthenticationScheme) *ServiceProviderConfig {
-	if len(authSchemes) == 0 {
+	if authSchemes == nil {
 		authSchemes = []AuthenticationScheme{
 			{
 				Type:             "httpbasic",

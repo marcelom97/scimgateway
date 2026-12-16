@@ -471,3 +471,46 @@ func TestPerPluginAuthMiddleware_UnknownPlugin(t *testing.T) {
 		t.Errorf("Expected status 200, got %d", w.Code)
 	}
 }
+
+func TestPerPluginAuthMiddleware_DiscoveryEndpoints(t *testing.T) {
+	manager := NewManager()
+	manager.Register(&mockPlugin{name: "plugin"}, &config.PluginConfig{
+		Name: "plugin",
+		Auth: &config.AuthConfig{
+			Type:   "bearer",
+			Bearer: &config.BearerAuth{Token: "valid-token"},
+		},
+	})
+
+	handler := PerPluginAuthMiddleware(manager)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	tests := []struct {
+		name       string
+		method     string
+		path       string
+		wantStatus int
+	}{
+		{"ServiceProviderConfig is public", "GET", "/plugin/ServiceProviderConfig", http.StatusOK},
+		{"ResourceTypes is public", "GET", "/plugin/ResourceTypes", http.StatusOK},
+		{"Schemas is public", "GET", "/plugin/Schemas", http.StatusOK},
+		{"HEAD is public", "HEAD", "/plugin/Schemas", http.StatusOK},
+		{"other methods stay protected", "POST", "/plugin/Schemas", http.StatusUnauthorized},
+		{"sub-paths stay protected", "GET", "/plugin/Schemas/Users", http.StatusUnauthorized},
+		{"match is case-sensitive", "GET", "/plugin/schemas", http.StatusUnauthorized},
+		{"resource named like a discovery endpoint stays protected", "GET", "/plugin/Users/Schemas", http.StatusUnauthorized},
+		{"plugin root stays protected", "GET", "/plugin", http.StatusUnauthorized},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(tt.method, tt.path, nil))
+
+			if w.Code != tt.wantStatus {
+				t.Errorf("%s %s without credentials: status = %d, want %d", tt.method, tt.path, w.Code, tt.wantStatus)
+			}
+		})
+	}
+}

@@ -800,6 +800,22 @@ func (p *MyPlugin) GetUser(ctx context.Context, id string, attrs []string) (*sci
 }
 ```
 
+**4. Describe the scheme to clients (optional):**
+
+```go
+// Implements auth.SchemeProvider
+func (a *JWTAuthenticator) Schemes() []auth.Scheme {
+    return []auth.Scheme{{
+        Type:        "oauthbearertoken",       // RFC 7643 section 5
+        Name:        "JWT",
+        Description: "JWT bearer token",
+        Challenge:   `Bearer realm="my-app"`,  // WWW-Authenticate header on 401
+    }}
+}
+```
+
+This fills `authenticationSchemes` in `/{plugin}/ServiceProviderConfig`. `MultiAuthenticator` combines the schemes of the authenticators it wraps.
+
 **Multiple auth methods:**
 
 ```go

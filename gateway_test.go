@@ -3,12 +3,16 @@ package scimgateway
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/marcelom97/scimgateway/auth"
 	"github.com/marcelom97/scimgateway/config"
 	"github.com/marcelom97/scimgateway/internal/testutil"
 	"github.com/marcelom97/scimgateway/scim"
@@ -1270,9 +1274,6 @@ func TestGateway_PerPluginAuth_DifferentEndpoints(t *testing.T) {
 	endpoints := []string{
 		"/protected/Users",
 		"/protected/Groups",
-		"/protected/ServiceProviderConfig",
-		"/protected/ResourceTypes",
-		"/protected/Schemas",
 		"/protected/Bulk",
 		"/protected/.search",
 	}
@@ -1590,5 +1591,114 @@ func TestResponseWriterMultipleWriteHeaders(t *testing.T) {
 	}
 	if strings.Contains(logOutput, "500") {
 		t.Errorf("Should not contain status 500, got: %s", logOutput)
+	}
+}
+
+// customAuth is a custom authenticator that does not describe its scheme
+type customAuth struct{}
+
+func (customAuth) Authenticate(r *http.Request) error { return errors.New("denied") }
+
+// describedCustomAuth is a custom authenticator that describes its scheme
+type describedCustomAuth struct{ customAuth }
+
+func (describedCustomAuth) Schemes() []auth.Scheme {
+	return []auth.Scheme{{
+		Type:             "oauth2",
+		Name:             "Custom",
+		Description:      "Custom scheme",
+		SpecURI:          "https://example.com/spec",
+		DocumentationURI: "https://example.com/docs",
+	}}
+}
+
+func TestGateway_ServiceProviderConfig_AuthenticationSchemes(t *testing.T) {
+	custom := func(a auth.Authenticator) *config.AuthConfig {
+		return &config.AuthConfig{Type: "custom", Custom: &config.CustomAuth{Authenticator: a}}
+	}
+	basicScheme := scim.AuthenticationScheme{
+		Type:             "httpbasic",
+		Name:             "HTTP Basic",
+		Description:      "Authentication scheme using the HTTP Basic Standard",
+		SpecURI:          "http://www.rfc-editor.org/info/rfc2617",
+		DocumentationURI: "http://tools.ietf.org/html/rfc2617",
+	}
+	bearerScheme := scim.AuthenticationScheme{
+		Type:        "oauthbearertoken",
+		Name:        "OAuth Bearer Token",
+		Description: "Authentication scheme using the OAuth Bearer Token Standard",
+		SpecURI:     "http://www.rfc-editor.org/info/rfc6750",
+	}
+	customScheme := scim.AuthenticationScheme{
+		Type:             "oauth2",
+		Name:             "Custom",
+		Description:      "Custom scheme",
+		SpecURI:          "https://example.com/spec",
+		DocumentationURI: "https://example.com/docs",
+	}
+	primary := func(s scim.AuthenticationScheme) scim.AuthenticationScheme {
+		s.Primary = true
+		return s
+	}
+
+	tests := []struct {
+		name string
+		auth *config.AuthConfig
+		want []scim.AuthenticationScheme
+	}{
+		{
+			"basic",
+			&config.AuthConfig{Type: "basic", Basic: &config.BasicAuth{Username: "admin", Password: "secret"}},
+			[]scim.AuthenticationScheme{primary(basicScheme)},
+		},
+		{
+			"bearer",
+			&config.AuthConfig{Type: "bearer", Bearer: &config.BearerAuth{Token: "token"}},
+			[]scim.AuthenticationScheme{primary(bearerScheme)},
+		},
+		{
+			"multi marks only the first scheme as primary",
+			custom(auth.NewMultiAuthenticator(auth.NewBearerAuthenticator("token"), auth.NewBasicAuthenticator("admin", "secret"))),
+			[]scim.AuthenticationScheme{primary(bearerScheme), basicScheme},
+		},
+		{"described custom authenticator", custom(describedCustomAuth{}), []scim.AuthenticationScheme{primary(customScheme)}},
+		{"undescribed custom authenticator", custom(customAuth{}), []scim.AuthenticationScheme{}},
+		{"no auth", nil, []scim.AuthenticationScheme{}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gw := New(&config.Config{
+				Gateway: config.GatewayConfig{BaseURL: "http://localhost", Port: 8080},
+				Plugins: []config.PluginConfig{{Name: "test", Auth: tt.auth}},
+			})
+			gw.RegisterPlugin(testutil.NewMemoryPlugin("test"))
+			if err := gw.Initialize(); err != nil {
+				t.Fatalf("Initialize() error = %v", err)
+			}
+			handler, err := gw.Handler()
+			if err != nil {
+				t.Fatalf("Handler() error = %v", err)
+			}
+
+			// No credentials: clients read this before they can authenticate
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest("GET", "/test/ServiceProviderConfig", nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+			}
+
+			var got scim.ServiceProviderConfig
+			if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
+				t.Fatalf("failed to decode response: %v", err)
+			}
+			// The attribute is required, so it must be [] and never null
+			if got.AuthenticationSchemes == nil {
+				t.Error("authenticationSchemes is null, want an array")
+			}
+			if !slices.Equal(got.AuthenticationSchemes, tt.want) {
+				t.Errorf("authenticationSchemes = %+v, want %+v", got.AuthenticationSchemes, tt.want)
+			}
+		})
 	}
 }

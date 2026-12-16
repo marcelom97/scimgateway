@@ -8,7 +8,8 @@ import (
 )
 
 // PerPluginAuthMiddleware creates middleware that applies authentication per plugin
-// based on the plugin name extracted from the request path (/{plugin}/...)
+// based on the plugin name extracted from the request path (/{plugin}/...).
+// Discovery endpoints are always public, see isDiscoveryRequest.
 func PerPluginAuthMiddleware(manager *Manager) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -33,9 +34,30 @@ func PerPluginAuthMiddleware(manager *Manager) func(http.Handler) http.Handler {
 				return
 			}
 
+			if len(parts) == 2 && isDiscoveryRequest(r.Method, parts[1]) {
+				next.ServeHTTP(w, r)
+				return
+			}
+
 			// Apply authentication for this plugin
 			authHandler := auth.Middleware(authenticator)(next)
 			authHandler.ServeHTTP(w, r)
 		})
 	}
+}
+
+// isDiscoveryRequest reports whether a request reads one of the SCIM discovery
+// endpoints. Clients need these before they can authenticate: RFC 7643 section 5
+// says authenticationSchemes should be accessible without prior authentication.
+// The match is exact so that nothing else under the plugin becomes public.
+func isDiscoveryRequest(method, endpoint string) bool {
+	if method != http.MethodGet && method != http.MethodHead {
+		return false
+	}
+
+	switch endpoint {
+	case "ServiceProviderConfig", "ResourceTypes", "Schemas":
+		return true
+	}
+	return false
 }

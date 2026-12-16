@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/marcelom97/scimgateway/auth"
 )
 
 // JWTAuthenticator implements auth.Authenticator for JWT tokens
@@ -115,6 +117,18 @@ func (j *JWTAuthenticator) Authenticate(r *http.Request) error {
 	*r = *r.WithContext(ctx)
 
 	return nil
+}
+
+// Schemes implements the optional auth.SchemeProvider interface, so that 401
+// responses and ServiceProviderConfig tell clients to send a bearer token
+func (j *JWTAuthenticator) Schemes() []auth.Scheme {
+	return []auth.Scheme{{
+		Type:        "oauthbearertoken",
+		Name:        "JWT",
+		Description: "JWT bearer token signed with RSA",
+		SpecURI:     "http://www.rfc-editor.org/info/rfc6750",
+		Challenge:   `Bearer realm="SCIM Gateway"`,
+	}}
 }
 
 // ClaimsFromContext extracts JWT claims from the request context

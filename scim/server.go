@@ -40,6 +40,13 @@ type PluginManager interface {
 	List() []string
 }
 
+// AuthenticationSchemeProvider is an optional interface for a PluginManager.
+// When implemented, ServiceProviderConfig reports the schemes it returns for the
+// requested plugin. An empty, non-nil slice means there are none to report.
+type AuthenticationSchemeProvider interface {
+	AuthenticationSchemes(pluginName string) []AuthenticationScheme
+}
+
 // Server represents a SCIM server instance
 type Server struct {
 	baseURL       string
@@ -88,7 +95,7 @@ func (s *Server) handlePluginError(w http.ResponseWriter, err error, fallbackSta
 
 // setupRoutes sets up HTTP routes using Go 1.22+ enhanced routing patterns
 func (s *Server) setupRoutes() {
-	// Per-plugin discovery endpoints (public, no auth required - handled by middleware)
+	// Per-plugin discovery endpoints (public, plugin.PerPluginAuthMiddleware skips auth for them)
 	s.mux.HandleFunc("GET /{plugin}/ServiceProviderConfig", s.handleServiceProviderConfig)
 	s.mux.HandleFunc("GET /{plugin}/ResourceTypes", s.handleResourceTypes)
 	s.mux.HandleFunc("GET /{plugin}/Schemas", s.handleSchemas)
@@ -147,8 +154,12 @@ func (s *Server) handleServiceProviderConfig(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// Return default service provider config
-	config := GetServiceProviderConfig(nil)
+	var authSchemes []AuthenticationScheme
+	if provider, ok := s.pluginManager.(AuthenticationSchemeProvider); ok {
+		authSchemes = provider.AuthenticationSchemes(pluginName)
+	}
+
+	config := GetServiceProviderConfig(authSchemes)
 	s.handler.WriteJSON(w, http.StatusOK, config)
 }
 
