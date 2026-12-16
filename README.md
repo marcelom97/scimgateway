@@ -274,6 +274,8 @@ if err := gw.Start(); err != nil {
 // http://localhost:8080/public/Users     (no auth required)
 ```
 
+Each `Name` must match the registered plugin's `Name()` exactly. `Initialize()` returns an error if authentication is configured for a plugin that is not registered.
+
 ### TLS Configuration
 
 ```go

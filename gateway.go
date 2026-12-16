@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/marcelom97/scimgateway/config"
 	"github.com/marcelom97/scimgateway/plugin"
@@ -79,6 +80,11 @@ func (g *Gateway) Initialize() error {
 		return err
 	}
 
+	if err := g.validateAuthPlugins(); err != nil {
+		g.logger.Error("plugin authentication validation failed", "error", err)
+		return err
+	}
+
 	g.logger.Info("initializing SCIM gateway",
 		"base_url", g.config.Gateway.BaseURL,
 		"port", g.config.Gateway.Port,
@@ -108,6 +114,25 @@ func (g *Gateway) Initialize() error {
 		"plugin_count", len(pluginNames),
 	)
 
+	return nil
+}
+
+// validateAuthPlugins checks that every plugin config with authentication belongs
+// to a registered plugin. Configs are matched by exact name, so a typo would
+// otherwise leave the plugin served without authentication.
+func (g *Gateway) validateAuthPlugins() error {
+	for _, pluginCfg := range g.config.Plugins {
+		if pluginCfg.Auth == nil {
+			continue
+		}
+		if authType := strings.ToLower(pluginCfg.Auth.Type); authType == "" || authType == "none" {
+			continue
+		}
+		if _, ok := g.pluginManager.Get(pluginCfg.Name); !ok {
+			return fmt.Errorf("authentication is configured for plugin %q, but no plugin with that name is registered (registered: %q)",
+				pluginCfg.Name, g.pluginManager.List())
+		}
+	}
 	return nil
 }
 

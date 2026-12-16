@@ -1356,6 +1356,41 @@ func TestGateway_PerPluginAuth_ConfigBasedAuth(t *testing.T) {
 	}
 }
 
+func TestGateway_Initialize_AuthConfigMustMatchPlugin(t *testing.T) {
+	bearer := &config.AuthConfig{Type: "bearer", Bearer: &config.BearerAuth{Token: "token"}}
+
+	tests := []struct {
+		name    string
+		plugins []config.PluginConfig
+		wantErr bool
+	}{
+		{"matching name", []config.PluginConfig{{Name: "ldap", Auth: bearer}}, false},
+		{"name differs in case", []config.PluginConfig{{Name: "LDAP", Auth: bearer}}, true},
+		{"one of several entries unmatched", []config.PluginConfig{{Name: "ldap", Auth: bearer}, {Name: "typo", Auth: bearer}}, true},
+		{"unmatched entry without auth", []config.PluginConfig{{Name: "other"}}, false},
+		{"unmatched entry with auth type none", []config.PluginConfig{{Name: "other", Auth: &config.AuthConfig{Type: "None"}}}, false},
+		{"unmatched entry with empty auth type", []config.PluginConfig{{Name: "other", Auth: &config.AuthConfig{}}}, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gw := New(&config.Config{
+				Gateway: config.GatewayConfig{BaseURL: "http://localhost", Port: 8080},
+				Plugins: tt.plugins,
+			})
+			gw.RegisterPlugin(testutil.NewMemoryPlugin("ldap"))
+
+			err := gw.Initialize()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Initialize() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantErr && !strings.Contains(err.Error(), tt.plugins[len(tt.plugins)-1].Name) {
+				t.Errorf("Initialize() error = %v, want it to name the unmatched entry", err)
+			}
+		})
+	}
+}
+
 func TestGateway_PerPluginAuth_NoPlugins(t *testing.T) {
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{
