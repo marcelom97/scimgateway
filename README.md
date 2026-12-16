@@ -119,9 +119,9 @@ func (p *MyPlugin) CreateUser(ctx context.Context, user *scim.User) (*scim.User,
     return user, nil
 }
 
-func (p *MyPlugin) ModifyUser(ctx context.Context, id string, patch *scim.PatchOp) (*scim.User, error) {
+func (p *MyPlugin) ModifyUser(ctx context.Context, id string, patch *scim.PatchOp) error {
     // Apply PATCH operations
-    return &scim.User{}, nil
+    return nil
 }
 
 func (p *MyPlugin) DeleteUser(ctx context.Context, id string) error {
@@ -133,7 +133,7 @@ func (p *MyPlugin) DeleteUser(ctx context.Context, id string) error {
 func (p *MyPlugin) GetGroups(ctx context.Context, params scim.QueryParams) ([]*scim.Group, error) { return nil, nil }
 func (p *MyPlugin) GetGroup(ctx context.Context, id string, attributes []string) (*scim.Group, error) { return nil, nil }
 func (p *MyPlugin) CreateGroup(ctx context.Context, group *scim.Group) (*scim.Group, error) { return nil, nil }
-func (p *MyPlugin) ModifyGroup(ctx context.Context, id string, patch *scim.PatchOp) (*scim.Group, error) { return nil, nil }
+func (p *MyPlugin) ModifyGroup(ctx context.Context, id string, patch *scim.PatchOp) (error) { return nil }
 func (p *MyPlugin) DeleteGroup(ctx context.Context, id string) error { return nil }
 
 func main() {
