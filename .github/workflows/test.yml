@@ -23,3 +23,11 @@ jobs:
 
       - name: Test
         run: go test ./...
+
+      # Each example is its own module, so ./... above does not include them
+      - name: Build and test examples
+        run: |
+          for dir in examples/*/; do
+            echo "== $dir"
+            (cd "$dir" && go build -o /dev/null ./... && go test ./...)
+          done
