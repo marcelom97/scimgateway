@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.1.0] - 2026-12-17
+
+
+## Changelog
+### Bug Fixes
+* fix(auth): make discovery public and report each plugin's auth schemes (@marcelom97)
+* fix(gateway): reject auth config that matches no registered plugin (@marcelom97)
+* fix(plugin): match auth type case-insensitively (@marcelom97)
+
+**Full Changelog**: https://github.com/marcelom97/scimgateway/compare/v1.0.0...v1.1.0
+
+[v1.1.0]: https://github.com/marcelom97/scimgateway/compare/v1.0.0...v1.1.0
+
+
 ## [v1.0.0] - 2026-02-01
 
 
