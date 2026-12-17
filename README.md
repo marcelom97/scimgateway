@@ -1,6 +1,6 @@
 # SCIM Gateway
 
-[![Go Version](https://img.shields.io/badge/Go-1.22+-00ADD8?style=flat&logo=go)](https://go.dev/)
+[![Go Version](https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Go Report Card](https://goreportcard.com/badge/github.com/marcelom97/scimgateway)](https://goreportcard.com/report/github.com/marcelom97/scimgateway)
 
@@ -64,7 +64,7 @@ A production-ready SCIM 2.0 (System for Cross-domain Identity Management) gatewa
 
 ## Requirements
 
-- Go 1.22 or higher (uses enhanced routing patterns)
+- Go 1.25 or higher
 
 ## Installation
 
