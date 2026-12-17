@@ -25,18 +25,23 @@ Use any JWT library. Example:
 package main
 
 import (
-    "crypto/x509"
-    "encoding/pem"
     "fmt"
+    "log"
     "os"
     "time"
+
     "github.com/golang-jwt/jwt/v5"
 )
 
 func main() {
-    keyData, _ := os.ReadFile("private-key.pem")
-    block, _ := pem.Decode(keyData)
-    privateKey, _ := x509.ParsePKCS1PrivateKey(block.Bytes)
+    keyData, err := os.ReadFile("private-key.pem")
+    if err != nil {
+        log.Fatal(err)
+    }
+    privateKey, err := jwt.ParseRSAPrivateKeyFromPEM(keyData)
+    if err != nil {
+        log.Fatal(err)
+    }
 
     token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
         "sub": "user123",
@@ -45,7 +50,10 @@ func main() {
         "exp": time.Now().Add(24 * time.Hour).Unix(),
     })
 
-    tokenString, _ := token.SignedString(privateKey)
+    tokenString, err := token.SignedString(privateKey)
+    if err != nil {
+        log.Fatal(err)
+    }
     fmt.Println(tokenString)
 }
 ```

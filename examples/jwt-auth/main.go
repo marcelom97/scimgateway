@@ -6,7 +6,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"os"
 	"sync"
@@ -23,7 +22,6 @@ func main() {
 	publicKeyPath := getEnv("JWT_PUBLIC_KEY", "public-key.pem")
 	audience := getEnv("JWT_AUDIENCE", "scim-gateway")
 	issuer := getEnv("JWT_ISSUER", "auth.example.com")
-	port := getEnv("PORT", "8080")
 
 	// Create custom JWT authenticator
 	jwtAuth, err := NewJWTAuthenticator(publicKeyPath, audience, issuer)
