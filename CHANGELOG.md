@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v1.1.0] - 2026-12-17
 
+### Security
+* Plugins could be served without authentication in two cases: when the auth `Type` was not lowercase (for example `"Bearer"`), and when the `Name` in the plugin config did not exactly match the registered plugin. All earlier versions are affected, so please upgrade.
+
+### Upgrade notes
+* `Initialize()` now returns an error if authentication is configured for a plugin that is not registered.
+* `GET /{plugin}/ServiceProviderConfig`, `/ResourceTypes` and `/Schemas` no longer require credentials.
+* `WWW-Authenticate` and `authenticationSchemes` now reflect the plugin's own authentication. Custom authenticators can implement the new optional `auth.SchemeProvider` interface to describe themselves; without it, `authenticationSchemes` is empty.
 
 ## Changelog
 ### Bug Fixes
