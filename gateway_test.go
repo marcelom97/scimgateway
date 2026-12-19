@@ -1702,3 +1702,27 @@ func TestGateway_ServiceProviderConfig_AuthenticationSchemes(t *testing.T) {
 		})
 	}
 }
+
+// Start served with http.ListenAndServe, which has no timeouts, so a client
+// could hold connections open by sending headers slowly
+func TestStartServerHasTimeouts(t *testing.T) {
+	g := New(&config.Config{
+		Gateway: config.GatewayConfig{BaseURL: "http://localhost", Port: 8080},
+		Plugins: []config.PluginConfig{{Name: "test"}},
+	})
+	g.RegisterPlugin(&mockPlugin{name: "test"})
+	if err := g.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := g.newHTTPServer(":8080")
+	if srv.Handler == nil {
+		t.Error("server has no handler")
+	}
+	if srv.ReadHeaderTimeout <= 0 {
+		t.Error("ReadHeaderTimeout is not set")
+	}
+	if srv.IdleTimeout <= 0 {
+		t.Error("IdleTimeout is not set")
+	}
+}

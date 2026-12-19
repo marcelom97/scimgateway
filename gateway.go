@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/marcelom97/scimgateway/config"
 	"github.com/marcelom97/scimgateway/plugin"
@@ -165,11 +166,9 @@ func (g *Gateway) Start() error {
 			"addr", addr,
 			"cert_file", g.config.Gateway.TLS.CertFile,
 		)
-		err := http.ListenAndServeTLS(
-			addr,
+		err := g.newHTTPServer(addr).ListenAndServeTLS(
 			g.config.Gateway.TLS.CertFile,
 			g.config.Gateway.TLS.KeyFile,
-			g.handler,
 		)
 		if err != nil {
 			g.logger.Error("gateway server stopped", "error", err)
@@ -178,11 +177,22 @@ func (g *Gateway) Start() error {
 	}
 
 	g.logger.Info("starting SCIM gateway", "addr", addr)
-	err := http.ListenAndServe(addr, g.handler)
+	err := g.newHTTPServer(addr).ListenAndServe()
 	if err != nil {
 		g.logger.Error("gateway server stopped", "error", err)
 	}
 	return err
+}
+
+// newHTTPServer returns the server Start runs. http.ListenAndServe sets no
+// timeouts, which lets a client hold connections open by sending slowly.
+func (g *Gateway) newHTTPServer(addr string) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           g.handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
 }
 
 // Config returns the gateway configuration
