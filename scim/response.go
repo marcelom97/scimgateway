@@ -49,7 +49,9 @@ func (s *Server) prepareMeta(meta *Meta, pluginName, resourceType, id string) *M
 // and the client gets the fallback status with a generic message, because the
 // error's text can describe the backend: hosts, queries, file paths.
 func (s *Server) handlePluginError(w http.ResponseWriter, r *http.Request, err error, fallbackStatus int, fallbackScimType string) {
-	if scimErr, ok := asSCIMError(err); ok {
+	var scimErr *SCIMError
+	if errors.As(err, &scimErr) {
+		// WriteSCIMError answers 500 for a nil error or an invalid status
 		s.handler.WriteSCIMError(w, scimErr)
 		return
 	}
@@ -82,7 +84,7 @@ func (s *Server) logPluginError(r *http.Request, err error, status int) {
 
 func asSCIMError(err error) (*SCIMError, bool) {
 	var scimErr *SCIMError
-	if errors.As(err, &scimErr) {
+	if errors.As(err, &scimErr) && scimErr != nil {
 		return scimErr, true
 	}
 	return nil, false

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -30,7 +31,7 @@ const (
 // rejects a request that announces a larger body before anything is read
 func (s *Server) limitRequestBody(w http.ResponseWriter, r *http.Request) bool {
 	limit := int64(maxRequestBodyBytes)
-	if strings.HasSuffix(r.URL.Path, "/Bulk") {
+	if parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/"); len(parts) == 2 && parts[1] == "Bulk" {
 		limit = maxBulkPayloadBytes
 	}
 
@@ -95,13 +96,23 @@ func checkQueryAttributes(params QueryParams) *SCIMError {
 
 	filter, err := NewFilterParser(params.Filter).Parse()
 	if err != nil {
-		return ErrInvalidFilter(err.Error())
+		// The built-in parser cannot read this filter, but a plugin may (for
+		// example URN-qualified attribute names), so it is passed on unless it
+		// mentions the password anywhere
+		if passwordToken.MatchString(params.Filter) {
+			return ErrInvalidFilter("filter cannot use the password attribute")
+		}
+		return nil
 	}
 	if filterReferencesAttribute(filter, "password") {
 		return ErrInvalidFilter("filter cannot use the password attribute")
 	}
 	return nil
 }
+
+// passwordToken matches "password" as a whole attribute name, also when it is
+// qualified with a schema URN or followed by a sub-attribute or value filter
+var passwordToken = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_$-])password($|[^A-Za-z0-9_$-])`)
 
 func filterReferencesAttribute(filter Filter, name string) bool {
 	switch f := filter.(type) {

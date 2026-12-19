@@ -73,7 +73,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin Plu
 
 	// Get users
 	usersResp, err := plugin.GetUsers(r.Context(), params)
-	if err == nil {
+	if err != nil {
+		s.logSearchError(r, err)
+	} else {
 		for _, user := range usersResp.Resources {
 			allResources = append(allResources, s.prepareUser(user, pluginName))
 		}
@@ -81,7 +83,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin Plu
 
 	// Get groups
 	groupsResp, err := plugin.GetGroups(r.Context(), params)
-	if err == nil {
+	if err != nil {
+		s.logSearchError(r, err)
+	} else {
 		for _, group := range groupsResp.Resources {
 			allResources = append(allResources, s.prepareGroup(group, pluginName))
 		}
@@ -114,4 +118,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin Plu
 	}
 
 	s.handler.WriteJSON(w, http.StatusOK, response)
+}
+
+// logSearchError logs a plugin error that search leaves out of its results.
+// A *SCIMError, such as an invalid filter, is the client's mistake and is not logged.
+func (s *Server) logSearchError(r *http.Request, err error) {
+	if _, ok := asSCIMError(err); !ok {
+		s.logPluginError(r, err, http.StatusInternalServerError)
+	}
 }

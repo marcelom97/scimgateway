@@ -99,10 +99,46 @@ func parseWritablePath(pathStr string) (*Path, error) {
 	if err != nil {
 		return nil, err
 	}
-	if isReadOnlyAttribute(path.Segments[0].Attribute) {
-		return nil, ErrMutability(fmt.Sprintf("attribute %s is read-only", path.Segments[0].Attribute))
+
+	// A core attribute may be qualified with its schema URN, as in
+	// urn:ietf:params:scim:schemas:core:2.0:User:id
+	attr := path.Segments[0].Attribute
+	if (strings.EqualFold(attr, SchemaUser) || strings.EqualFold(attr, SchemaGroup)) && len(path.Segments) > 1 {
+		attr = path.Segments[1].Attribute
+	}
+	if isReadOnlyAttribute(attr) {
+		return nil, ErrMutability(fmt.Sprintf("attribute %s is read-only", attr))
 	}
 	return path, nil
+}
+
+// checkPatchOperations applies the gateway's rules to a PATCH request before a
+// plugin sees it, because a plugin may apply the operations without
+// PatchProcessor: paths must be valid and must not target id or meta, and id
+// and meta are removed from the value of an operation without a path.
+func checkPatchOperations(patch *PatchOp) *SCIMError {
+	for i, op := range patch.Operations {
+		if op.Path != "" {
+			if _, err := parseWritablePath(op.Path); err != nil {
+				if scimErr, ok := asSCIMError(err); ok && scimErr != nil {
+					return scimErr
+				}
+				return ErrInvalidPath(err.Error())
+			}
+			continue
+		}
+
+		if values, ok := op.Value.(map[string]any); ok {
+			filtered := make(map[string]any, len(values))
+			for key, value := range values {
+				if !isReadOnlyAttribute(key) {
+					filtered[key] = value
+				}
+			}
+			patch.Operations[i].Value = filtered
+		}
+	}
+	return nil
 }
 
 // addToRoot adds attributes to the resource root
@@ -207,6 +243,13 @@ func (pp *PatchProcessor) addToPath(resource any, path *Path, value any) error {
 			}
 
 			return pp.setValue(field, value)
+		}
+
+		// Paths inside an extension map can be one attribute deep. Resolving
+		// the next segment on the resource itself let a path such as
+		// <extension URN>:meta.created change the resource's own meta.
+		if parentField.IsValid() && parentField.Kind() == reflect.Map {
+			return ErrNoTarget(fmt.Sprintf("attribute %s not found", segment.Attribute))
 		}
 
 		// Navigate deeper
@@ -343,6 +386,11 @@ func (pp *PatchProcessor) removeFromPath(resource any, path *Path) error {
 			// Set to zero value
 			field.Set(reflect.Zero(field.Type()))
 			return nil
+		}
+
+		// Paths inside an extension map can be one attribute deep, see addToPath
+		if parentField.IsValid() && parentField.Kind() == reflect.Map {
+			return nil // Attribute doesn't exist, nothing to remove
 		}
 
 		// Navigate deeper

@@ -590,6 +590,12 @@ func (s *Server) replaceUser(w http.ResponseWriter, r *http.Request, plugin Plug
 	user.ID = id
 	user.Meta = nil
 
+	// GET never returns the password, so a client that reads, edits and puts
+	// a user back does not send it. Keep the stored one rather than clear it.
+	if user.Password == "" {
+		user.Password = currentUser.Password
+	}
+
 	// Delete and recreate (simple replace strategy)
 	if err := plugin.DeleteUser(r.Context(), id); err != nil {
 		s.handlePluginError(w, r, err, http.StatusNotFound, "")
@@ -632,6 +638,10 @@ func (s *Server) modifyUser(w http.ResponseWriter, r *http.Request, plugin Plugi
 	validator := NewValidator()
 	if err := validator.ValidatePatchOp(&patch); err != nil {
 		s.handler.WriteError(w, http.StatusBadRequest, err.Error(), "invalidValue")
+		return
+	}
+	if scimErr := checkPatchOperations(&patch); scimErr != nil {
+		s.handler.WriteSCIMError(w, scimErr)
 		return
 	}
 
@@ -891,6 +901,10 @@ func (s *Server) modifyGroup(w http.ResponseWriter, r *http.Request, plugin Plug
 	validator := NewValidator()
 	if err := validator.ValidatePatchOp(&patch); err != nil {
 		s.handler.WriteError(w, http.StatusBadRequest, err.Error(), "invalidValue")
+		return
+	}
+	if scimErr := checkPatchOperations(&patch); scimErr != nil {
+		s.handler.WriteSCIMError(w, scimErr)
 		return
 	}
 

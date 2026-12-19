@@ -38,6 +38,14 @@ func (e *ETagGenerator) Generate(resource any) (string, error) {
 		delete(meta, "version")
 	}
 
+	// The password is never returned, so it must not be part of the ETag either:
+	// with every other attribute known, a client could test guesses offline
+	for key := range resourceMap {
+		if strings.EqualFold(key, "password") {
+			delete(resourceMap, key)
+		}
+	}
+
 	// Re-marshal without version
 	data, err = json.Marshal(resourceMap)
 	if err != nil {

@@ -317,6 +317,11 @@ func TestPluginErrorDetailsAreNotSentToClients(t *testing.T) {
 		{"GET", "/sec/Users", nil, http.StatusInternalServerError},
 		{"POST", "/sec/Users", map[string]any{"userName": "alice"}, http.StatusInternalServerError},
 		{"DELETE", "/sec/Users/123", nil, http.StatusNotFound},
+		{"PUT", "/sec/Users/123", map[string]any{"userName": "alice"}, http.StatusNotFound},
+		{"PATCH", "/sec/Users/123", map[string]any{
+			"schemas":    []string{scim.SchemaPatchOp},
+			"Operations": []any{map[string]any{"op": "replace", "path": "displayName", "value": "x"}},
+		}, http.StatusNotFound},
 		{"POST", "/sec/Bulk", map[string]any{
 			"schemas":    []string{bulkSchema},
 			"Operations": []any{map[string]any{"method": "POST", "path": "/Users", "data": map[string]any{"userName": "bob"}}},
@@ -441,4 +446,125 @@ func TestETagAndLocationAreStableAcrossRequests(t *testing.T) {
 		"Operations": []any{map[string]any{"op": "replace", "path": "displayName", "value": "Alice"}},
 	}, "If-Match", created.Header().Get("ETag"))
 	wantStatus(t, patch, http.StatusOK)
+}
+
+// patchRecordingPlugin applies PATCH itself, as a plugin that maps operations to
+// SQL or LDAP does, and records what it receives
+type patchRecordingPlugin struct {
+	*testutil.MemoryPlugin
+	mu      sync.Mutex
+	patches []scim.PatchOperation
+}
+
+func (p *patchRecordingPlugin) ModifyUser(ctx context.Context, id string, patch *scim.PatchOp) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.patches = append(p.patches, patch.Operations...)
+	return nil
+}
+
+// The gateway, not only scim.PatchProcessor, must keep id and meta away from
+// plugins: a plugin that applies operations itself would otherwise let a client
+// replace the id
+func TestGatewayRejectsReadOnlyPatchBeforePlugin(t *testing.T) {
+	p := &patchRecordingPlugin{MemoryPlugin: testutil.NewMemoryPlugin("sec")}
+	h := newSecurityGateway(t, p, nil)
+	id := createUser(t, h, "sec", map[string]any{"userName": "alice"})
+
+	for _, op := range []map[string]any{
+		{"op": "replace", "path": "id", "value": "someone-else"},
+		{"op": "remove", "path": "meta"},
+		{"op": "replace", "path": scim.SchemaUser + ":meta.created", "value": "1999-01-01T00:00:00Z"},
+		{"op": "remove", "path": `emails[type eq "work"`},
+	} {
+		patch := map[string]any{"schemas": []string{scim.SchemaPatchOp}, "Operations": []any{op}}
+		wantStatus(t, send(t, h, "PATCH", "/sec/Users/"+id, patch), http.StatusBadRequest)
+
+		bulk := send(t, h, "POST", "/sec/Bulk", map[string]any{
+			"schemas":    []string{bulkSchema},
+			"Operations": []any{map[string]any{"method": "PATCH", "path": "/Users/" + id, "data": patch}},
+		})
+		ops, _ := decodeBody(t, bulk)["Operations"].([]any)
+		if len(ops) != 1 || ops[0].(map[string]any)["status"] != "400" {
+			t.Errorf("bulk PATCH %v: got %s, want operation status 400", op, bulk.Body.String())
+		}
+	}
+
+	// Bulk PATCH skipped the validation a plain PATCH applies
+	bulk := send(t, h, "POST", "/sec/Bulk", map[string]any{
+		"schemas": []string{bulkSchema},
+		"Operations": []any{map[string]any{"method": "PATCH", "path": "/Users/" + id, "data": map[string]any{
+			"schemas": []string{scim.SchemaPatchOp}, "Operations": []any{map[string]any{"op": "move", "path": "x"}},
+		}}},
+	})
+	if ops, _ := decodeBody(t, bulk)["Operations"].([]any); len(ops) != 1 || ops[0].(map[string]any)["status"] != "400" {
+		t.Errorf("bulk PATCH with an invalid op: %s, want operation status 400", bulk.Body.String())
+	}
+
+	if len(p.patches) != 0 {
+		t.Errorf("plugin received rejected operations: %+v", p.patches)
+	}
+
+	// Without a path, id and meta are removed from the value before the plugin sees it
+	wantStatus(t, send(t, h, "PATCH", "/sec/Users/"+id, map[string]any{
+		"schemas":    []string{scim.SchemaPatchOp},
+		"Operations": []any{map[string]any{"op": "replace", "value": map[string]any{"id": "x", "Meta": nil, "displayName": "Alice"}}},
+	}), http.StatusOK)
+	if len(p.patches) != 1 {
+		t.Fatalf("plugin received %d operations, want 1", len(p.patches))
+	}
+	value, _ := p.patches[0].Value.(map[string]any)
+	if _, ok := value["id"]; ok {
+		t.Errorf("plugin received id in a path-less value: %v", value)
+	}
+	if _, ok := value["Meta"]; ok {
+		t.Errorf("plugin received meta in a path-less value: %v", value)
+	}
+	if value["displayName"] != "Alice" {
+		t.Errorf("displayName was dropped: %v", value)
+	}
+}
+
+// GET no longer returns the password, so a client that reads, edits and PUTs a
+// user back would clear it, because PUT replaces the whole resource
+func TestPutKeepsPasswordWhenOmitted(t *testing.T) {
+	mem := testutil.NewMemoryPlugin("sec")
+	h := newSecurityGateway(t, mem, nil)
+	id := createUser(t, h, "sec", map[string]any{"userName": "alice", "password": "first"})
+
+	wantStatus(t, send(t, h, "PUT", "/sec/Users/"+id, map[string]any{"userName": "alice", "displayName": "Alice"}), http.StatusOK)
+	if stored, _ := mem.GetUser(context.Background(), id, nil); stored == nil || stored.Password != "first" {
+		t.Errorf("PUT without a password changed the stored password to %q", stored.Password)
+	}
+
+	wantStatus(t, send(t, h, "PUT", "/sec/Users/"+id, map[string]any{"userName": "alice", "password": "second"}), http.StatusOK)
+	if stored, _ := mem.GetUser(context.Background(), id, nil); stored == nil || stored.Password != "second" {
+		t.Errorf("PUT with a password stored %q, want %q", stored.Password, "second")
+	}
+}
+
+// A chunked body has no Content-Length, so only reading enforces the limit
+func TestChunkedBodyOverLimitIsRejected(t *testing.T) {
+	h := newSecurityGateway(t, testutil.NewMemoryPlugin("sec"), nil)
+
+	body := `{"userName":"alice","displayName":"` + strings.Repeat("x", 10<<20) + `"}`
+	req := httptest.NewRequest("POST", "/sec/Users", strings.NewReader(body))
+	req.ContentLength = -1
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	wantStatus(t, rec, http.StatusRequestEntityTooLarge)
+}
+
+func TestSearchLogsPluginErrors(t *testing.T) {
+	var logs bytes.Buffer
+	p := failingPlugin{MemoryPlugin: testutil.NewMemoryPlugin("sec"), err: fmt.Errorf("ldap: connection refused to ldap.internal:636")}
+	h := newSecurityGateway(t, p, slog.New(slog.NewTextHandler(&logs, nil)))
+
+	rec := send(t, h, "POST", "/sec/.search", map[string]any{"schemas": []string{searchSchema}})
+	if strings.Contains(rec.Body.String(), "ldap.internal") {
+		t.Errorf("search response contains the backend error: %s", rec.Body.String())
+	}
+	if !strings.Contains(logs.String(), "ldap.internal") {
+		t.Errorf("search did not log the plugin error; logs:\n%s", logs.String())
+	}
 }

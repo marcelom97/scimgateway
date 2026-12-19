@@ -17,6 +17,10 @@ const (
 
 	// maxFilterNesting bounds how deeply parentheses can be nested.
 	maxFilterNesting = 64
+
+	// maxFilterComparisons bounds the comparisons in a filter, including those
+	// inside value paths. Each one is evaluated against every resource.
+	maxFilterComparisons = 100
 )
 
 // valuePathPattern splits a value path such as emails[type eq "work"].value into
@@ -25,9 +29,10 @@ var valuePathPattern = regexp.MustCompile(`^(\w+)\[(.+?)\]\.?(.*)$`)
 
 // FilterParser parses SCIM filter expressions
 type FilterParser struct {
-	input string
-	pos   int
-	depth int // current parenthesis nesting
+	input       string
+	pos         int
+	depth       int // current parenthesis nesting
+	comparisons int // comparisons parsed so far, including inside value paths
 }
 
 // Filter represents a parsed SCIM filter
@@ -191,8 +196,13 @@ func (p *FilterParser) parseAttributeExpression() (Filter, error) {
 	if attrPath == "" {
 		return nil, fmt.Errorf("expected attribute path at position %d", p.pos)
 	}
-	if err := validateAttributePath(attrPath); err != nil {
+	inner, err := validateAttributePath(attrPath)
+	if err != nil {
 		return nil, err
+	}
+	p.comparisons += inner + 1
+	if p.comparisons > maxFilterComparisons {
+		return nil, fmt.Errorf("filter has more than %d comparisons", maxFilterComparisons)
 	}
 
 	p.skipWhitespace()
@@ -252,30 +262,33 @@ func (p *FilterParser) parseAttributePath() string {
 // attribute name with optional sub-attributes (name.givenName), or a value path:
 // an attribute name, one bracketed filter and an optional sub-attribute
 // (emails[type eq "work"].value).
-func validateAttributePath(path string) error {
+//
+// It returns the number of comparisons in the value filter.
+func validateAttributePath(path string) (int, error) {
 	if !strings.ContainsAny(path, "[]") {
-		return nil
+		return 0, nil
 	}
 
 	open := strings.IndexByte(path, '[')
 	end := strings.IndexByte(path, ']')
 	if open <= 0 || end < open || strings.Count(path, "[") != 1 || strings.Count(path, "]") != 1 {
-		return fmt.Errorf("invalid attribute path %q", path)
+		return 0, fmt.Errorf("invalid attribute path %q", path)
 	}
 
 	if rest := path[end+1:]; rest != "" && (rest[0] != '.' || len(rest) == 1) {
-		return fmt.Errorf("invalid attribute path %q", path)
+		return 0, fmt.Errorf("invalid attribute path %q", path)
 	}
 
 	inner := strings.TrimSpace(path[open+1 : end])
 	if inner == "" {
-		return fmt.Errorf("empty value filter in attribute path %q", path)
+		return 0, fmt.Errorf("empty value filter in attribute path %q", path)
 	}
-	if _, err := NewFilterParser(inner).Parse(); err != nil {
-		return fmt.Errorf("invalid value filter in attribute path %q: %w", path, err)
+	parser := NewFilterParser(inner)
+	if _, err := parser.Parse(); err != nil {
+		return 0, fmt.Errorf("invalid value filter in attribute path %q: %w", path, err)
 	}
 
-	return nil
+	return parser.comparisons, nil
 }
 
 // parseOperator parses a comparison operator

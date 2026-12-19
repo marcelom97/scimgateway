@@ -113,5 +113,11 @@ var (
 
 // WriteSCIMError writes a SCIM error response
 func (h *Handler) WriteSCIMError(w http.ResponseWriter, err *SCIMError) {
+	// A nil error or one without an error status is a bug in the code that
+	// built it; WriteHeader would panic on an invalid status
+	if err == nil || err.Status < 400 || err.Status > 599 {
+		h.WriteError(w, http.StatusInternalServerError, http.StatusText(http.StatusInternalServerError), "")
+		return
+	}
 	h.WriteError(w, err.Status, err.Detail, err.ScimType)
 }

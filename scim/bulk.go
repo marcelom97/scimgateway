@@ -272,10 +272,14 @@ func (s *Server) bulkUpdateUser(r *http.Request, plugin PluginGetter, id string,
 		return resp
 	}
 
+	// Send the attributes the client gave, not the decoded struct: that would
+	// also carry "id": "" and "schemas": null. checkPatchOperations removes id
+	// and meta, which the client cannot change.
 	patch := &PatchOp{
 		Schemas:    []string{SchemaPatchOp},
-		Operations: []PatchOperation{{Op: "replace", Value: user}},
+		Operations: []PatchOperation{{Op: "replace", Value: map[string]any(op.Data)}},
 	}
+	checkPatchOperations(patch)
 
 	if err := plugin.ModifyUser(r.Context(), id, patch); err != nil {
 		resp.Status = "400"
@@ -298,10 +302,14 @@ func (s *Server) bulkUpdateGroup(r *http.Request, plugin PluginGetter, id string
 		return resp
 	}
 
+	// Send the attributes the client gave, not the decoded struct: that would
+	// also carry "id": "" and "schemas": null. checkPatchOperations removes id
+	// and meta, which the client cannot change.
 	patch := &PatchOp{
 		Schemas:    []string{SchemaPatchOp},
-		Operations: []PatchOperation{{Op: "replace", Value: group}},
+		Operations: []PatchOperation{{Op: "replace", Value: map[string]any(op.Data)}},
 	}
+	checkPatchOperations(patch)
 
 	if err := plugin.ModifyGroup(r.Context(), id, patch); err != nil {
 		resp.Status = "400"
@@ -324,6 +332,18 @@ func (s *Server) bulkPatchUser(r *http.Request, plugin PluginGetter, id string, 
 		return resp
 	}
 
+	// The same checks as PATCH outside bulk, before the plugin sees the request
+	if err := NewValidator().ValidatePatchOp(&patch); err != nil {
+		resp.Status = "400"
+		resp.Response = map[string]any{"detail": err.Error()}
+		return resp
+	}
+	if scimErr := checkPatchOperations(&patch); scimErr != nil {
+		resp.Status = "400"
+		resp.Response = map[string]any{"detail": scimErr.Detail}
+		return resp
+	}
+
 	if err := plugin.ModifyUser(r.Context(), id, &patch); err != nil {
 		resp.Status = "400"
 		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusBadRequest)}
@@ -342,6 +362,18 @@ func (s *Server) bulkPatchGroup(r *http.Request, plugin PluginGetter, id string,
 	if err := json.Unmarshal(data, &patch); err != nil {
 		resp.Status = "400"
 		resp.Response = map[string]any{"detail": "Invalid patch data"}
+		return resp
+	}
+
+	// The same checks as PATCH outside bulk, before the plugin sees the request
+	if err := NewValidator().ValidatePatchOp(&patch); err != nil {
+		resp.Status = "400"
+		resp.Response = map[string]any{"detail": err.Error()}
+		return resp
+	}
+	if scimErr := checkPatchOperations(&patch); scimErr != nil {
+		resp.Status = "400"
+		resp.Response = map[string]any{"detail": scimErr.Detail}
 		return resp
 	}
 
