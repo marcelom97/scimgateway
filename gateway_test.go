@@ -1725,4 +1725,28 @@ func TestStartServerHasTimeouts(t *testing.T) {
 	if srv.IdleTimeout <= 0 {
 		t.Error("IdleTimeout is not set")
 	}
+	// Without ReadTimeout a client could also stall the body: net/http waits for
+	// it before sending a 401, so this works without credentials
+	if srv.ReadTimeout <= 0 {
+		t.Error("ReadTimeout is not set")
+	}
+	if srv.WriteTimeout <= 0 {
+		t.Error("WriteTimeout is not set")
+	}
+}
+
+// Auth added to the config after RegisterPlugin passed Initialize, but no
+// authenticator existed, so the plugin was served without credentials
+func TestInitializeFailsWhenConfiguredAuthWasNotSetUp(t *testing.T) {
+	cfg := &config.Config{
+		Gateway: config.GatewayConfig{BaseURL: "http://localhost"},
+		Plugins: []config.PluginConfig{{Name: "test"}},
+	}
+	g := New(cfg)
+	g.RegisterPlugin(&mockPlugin{name: "test"})
+	cfg.Plugins[0].Auth = &config.AuthConfig{Type: "bearer", Bearer: &config.BearerAuth{Token: "t"}}
+
+	if err := g.Initialize(); err == nil {
+		t.Error("Initialize() = nil, want an error: the plugin would be served without authentication")
+	}
 }

@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"fmt"
+	"net/http/httptest"
 	"sync"
 	"testing"
 
@@ -553,5 +554,43 @@ func TestManager_RegisterWithAuth_ThenRegisterWithoutAuth(t *testing.T) {
 	_, ok = manager.GetAuthenticator("test")
 	if ok {
 		t.Error("Expected no authenticator after registering with nil config")
+	}
+}
+
+// Registering through the Manager skips config validation. A config that asks
+// for authentication but cannot produce an authenticator used to leave the
+// plugin open; it must reject every request instead.
+func TestRegisterWithUnusableAuthConfigFailsClosed(t *testing.T) {
+	unusable := map[string]*config.AuthConfig{
+		"credentials without type": {Bearer: &config.BearerAuth{Token: "t"}},
+		"credentials with none":    {Type: "none", Basic: &config.BasicAuth{Username: "u", Password: "p"}},
+		"unknown type":             {Type: "oauth2"},
+		"basic without config":     {Type: "basic"},
+		"bearer without config":    {Type: "bearer"},
+		"custom without config":    {Type: "custom", Custom: &config.CustomAuth{}},
+	}
+	for name, authCfg := range unusable {
+		t.Run(name, func(t *testing.T) {
+			m := NewManager()
+			m.Register(&mockPlugin{name: "p"}, &config.PluginConfig{Name: "p", Auth: authCfg})
+
+			authenticator, ok := m.GetAuthenticator("p")
+			if !ok {
+				t.Fatal("no authenticator registered: the plugin is served without authentication")
+			}
+			req := httptest.NewRequest("GET", "/p/Users", nil)
+			req.Header.Set("Authorization", "Bearer t")
+			if err := authenticator.Authenticate(req); err == nil {
+				t.Error("misconfigured authenticator accepted a request")
+			}
+		})
+	}
+
+	for name, authCfg := range map[string]*config.AuthConfig{"empty": {}, "none": {Type: "none"}} {
+		m := NewManager()
+		m.Register(&mockPlugin{name: "p"}, &config.PluginConfig{Name: "p", Auth: authCfg})
+		if _, ok := m.GetAuthenticator("p"); ok {
+			t.Errorf("%s: an authenticator was registered for a plugin without authentication", name)
+		}
 	}
 }

@@ -117,8 +117,10 @@ func NewMultiAuthenticator(authenticators ...Authenticator) *MultiAuthenticator 
 
 // Authenticate tries each authenticator until one succeeds
 func (ma *MultiAuthenticator) Authenticate(r *http.Request) error {
+	// With nothing to try there is nothing that can succeed. Accepting the
+	// request would make an empty list mean "no authentication".
 	if len(ma.Authenticators) == 0 {
-		return nil // No authentication required
+		return fmt.Errorf("no authenticators configured")
 	}
 
 	var lastErr error

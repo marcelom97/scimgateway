@@ -133,6 +133,12 @@ func (g *Gateway) validateAuthPlugins() error {
 			return fmt.Errorf("authentication is configured for plugin %q, but no plugin with that name is registered (registered: %q)",
 				pluginCfg.Name, g.pluginManager.List())
 		}
+		// RegisterPlugin sets up authentication from the config as it is at
+		// that moment, so auth added later would not be enforced
+		if _, ok := g.pluginManager.GetAuthenticator(pluginCfg.Name); !ok {
+			return fmt.Errorf("authentication is configured for plugin %q, but it was added after RegisterPlugin was called: complete the config before registering the plugin",
+				pluginCfg.Name)
+		}
 	}
 	return nil
 }
@@ -185,12 +191,15 @@ func (g *Gateway) Start() error {
 }
 
 // newHTTPServer returns the server Start runs. http.ListenAndServe sets no
-// timeouts, which lets a client hold connections open by sending slowly.
+// timeouts, which lets a client hold connections open by sending headers or
+// the body slowly, or by reading the response slowly.
 func (g *Gateway) newHTTPServer(addr string) *http.Server {
 	return &http.Server{
 		Addr:              addr,
 		Handler:           g.handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       20 * time.Second,
+		WriteTimeout:      5 * time.Minute,
 		IdleTimeout:       120 * time.Second,
 	}
 }

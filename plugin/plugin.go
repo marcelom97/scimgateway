@@ -2,6 +2,8 @@ package plugin
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strings"
 	"sync"
 
@@ -184,14 +186,19 @@ func (m *Manager) Register(plugin Plugin, cfg *config.PluginConfig) {
 
 // createAuthenticator creates an authenticator from config.
 // The type is case-insensitive, matching config.AuthConfig.Validate.
+//
+// It returns nil, meaning no authentication, only for an empty or "none" type
+// without credentials. Register does not validate the config, so any other
+// config that cannot produce an authenticator gets one that rejects every
+// request: a mistake must lock the plugin, not leave it open.
 func createAuthenticator(authCfg *config.AuthConfig) auth.Authenticator {
 	switch strings.ToLower(authCfg.Type) {
 	case "basic":
-		if authCfg.Basic != nil {
+		if authCfg.Basic != nil && authCfg.Basic.Username != "" && authCfg.Basic.Password != "" {
 			return auth.NewBasicAuthenticator(authCfg.Basic.Username, authCfg.Basic.Password)
 		}
 	case "bearer":
-		if authCfg.Bearer != nil {
+		if authCfg.Bearer != nil && authCfg.Bearer.Token != "" {
 			return auth.NewBearerAuthenticator(authCfg.Bearer.Token)
 		}
 	case "custom":
@@ -199,9 +206,19 @@ func createAuthenticator(authCfg *config.AuthConfig) auth.Authenticator {
 			return authCfg.Custom.Authenticator
 		}
 	case "none", "":
-		return nil
+		if authCfg.Basic == nil && authCfg.Bearer == nil && authCfg.Custom == nil {
+			return nil
+		}
 	}
-	return nil
+	return denyAll{}
+}
+
+// denyAll rejects every request. It stands in for an auth config that asks for
+// authentication but cannot produce an authenticator.
+type denyAll struct{}
+
+func (denyAll) Authenticate(*http.Request) error {
+	return errors.New("authentication is misconfigured for this plugin")
 }
 
 // GetAuthenticator retrieves the authenticator for a plugin by name

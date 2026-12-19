@@ -290,3 +290,15 @@ func TestAuthMiddleware_CustomChallenge(t *testing.T) {
 		})
 	}
 }
+
+// An empty MultiAuthenticator accepted every request
+func TestEmptyMultiAuthenticatorRejects(t *testing.T) {
+	for name, multi := range map[string]*MultiAuthenticator{
+		"constructor": NewMultiAuthenticator(),
+		"literal":     {},
+	} {
+		if err := multi.Authenticate(httptest.NewRequest("GET", "/", nil)); err == nil {
+			t.Errorf("%s: empty MultiAuthenticator accepted a request", name)
+		}
+	}
+}
