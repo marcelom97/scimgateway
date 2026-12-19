@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v1.1.1] - 2026-12-19
 
+### Security
+All earlier versions are affected, so please upgrade.
+
+* A small filter such as `emails[] pr`, or deeply nested parentheses, crashed the whole process with a stack overflow, which Go cannot recover from. Malformed filters and PATCH paths now get 400.
+* Request bodies, bulk requests and page sizes had no limits, although `ServiceProviderConfig` advertised them.
+* Passwords were returned in every response, could be recovered through `filter` or `sortBy`, and fed into the ETag hash, where guesses could be checked offline.
+* A client could set `id` on create, overwriting another resource in plugins that keep a given id, and could replace `id` or change `meta` with PATCH, also through plugins that apply PATCH themselves and through bulk.
+* PATCH paths with a dot inside a filter value panicked, and a remove whose filter did not parse or combined comparisons cleared every value of the attribute.
+* The text of plugin errors, which can describe the backend, was sent to clients.
+* Auth config with credentials but an empty or `"none"` type, auth added to the config after `RegisterPlugin`, an unusable config passed to `plugin.Manager.Register`, or an empty `auth.MultiAuthenticator` left the plugin unauthenticated.
+* `Start()` ran without server timeouts, so a client could hold connections open without credentials.
+* Examples: the PostgreSQL example was open to SQL injection through `sortBy`, the SQL examples sent database errors to clients, and the JWT example accepted tokens without `exp`. If you copied them, apply the same fixes.
+
+### Upgrade notes
+* Limits, answered with 413: request bodies 10 MiB, bulk requests 1 MiB and 1,000 operations. `count` is capped at 1,000. Filters are limited to 64 KiB, 64 levels of parentheses and 100 comparisons (400 `invalidFilter`).
+* `password` is never returned and is not part of the ETag, also from `scim.ETagGenerator.Generate`; `filter` or `sortBy` on it get 400. Any `sortBy` containing the token `password` gets 400, and so does a filter the built-in parser cannot fully read that contains the word `password` anywhere, even inside a string value. A PUT without a password keeps the one `GetUser` returned, so if you store hashes, return an empty `Password` from `GetUser`.
+* `id` and `meta` sent on create are ignored. A PATCH path into `id` or `meta`, in any casing and with or without the core schema URN, gets 400 `mutability` before your plugin is called, also in bulk; without a path, `id` and `meta` are removed from the value. If your plugin parses PATCH paths, filters or `sortBy` itself, it must still refuse `id`, `meta` and `password` in its own grammar.
+* PATCH and bulk PATCH paths are validated at the gateway for every plugin, so malformed paths get 400 even if your plugin applies operations itself. Bulk PATCH gets the same validation as PATCH: empty `Operations`, or a `schemas` list without the PatchOp schema, now gets 400; `schemas` may still be omitted in bulk PATCH data.
+* Bulk PUT passes your plugin a `map[string]any` of the attributes the client sent, not a `scim.User` or `scim.Group` struct.
+* PATCH paths with unbalanced brackets, an unparseable filter, or a filter combining comparisons with `and`/`or` now get 400 instead of being applied. A filter on a single-valued attribute gets 400, and a value of the wrong type gets 400 `invalidValue`.
+* Plugin errors that are not a `*scim.SCIMError` are logged and replaced by a generic message; status codes are unchanged. A wrapped `*scim.SCIMError` now keeps its status. Return `*scim.SCIMError` values for errors clients should see, and keep backend details out of their text.
+* `meta.location` is set on every response, and the gateway no longer writes into the objects plugins return. ETags no longer include the password, so they change once after upgrading.
+* `config.Validate()`, and therefore `Initialize()`, rejects auth credentials whose type is empty or `"none"`. `Initialize()` also fails when auth was added to the config after `RegisterPlugin`. `plugin.Manager.Register` installs an authenticator that rejects every request when the config cannot produce one (unknown type, missing or empty credentials). An empty `auth.MultiAuthenticator` rejects every request; use `auth.NoAuth` for a plugin without authentication.
+* `Handler.WriteSCIMError` answers 500 for a nil error or a status outside 400–599 instead of panicking.
+* `Start()` uses a 10 second `ReadHeaderTimeout`, a 20 second `ReadTimeout`, a 5 minute `WriteTimeout` and a 120 second `IdleTimeout`.
+* The gateway discards its logs unless you call `SetLogger`. Set a logger to see plugin errors.
+* Request bodies must be a single JSON document; trailing content after it is now rejected with 400.
 
 ## Changelog
 ### Bug Fixes
