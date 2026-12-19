@@ -338,6 +338,7 @@ func TestAuthConfigValidate(t *testing.T) {
 		{
 			name: "valid basic auth",
 			config: AuthConfig{
+				Type: "basic",
 				Basic: &BasicAuth{
 					Username: "user",
 					Password: "pass",
@@ -349,6 +350,7 @@ func TestAuthConfigValidate(t *testing.T) {
 		{
 			name: "valid bearer auth",
 			config: AuthConfig{
+				Type: "bearer",
 				Bearer: &BearerAuth{
 					Token: "secret-token",
 				},
@@ -371,6 +373,7 @@ func TestAuthConfigValidate(t *testing.T) {
 		{
 			name: "case insensitive type",
 			config: AuthConfig{
+				Type: "BASIC",
 				Basic: &BasicAuth{
 					Username: "user",
 					Password: "pass",
@@ -453,4 +456,34 @@ type mockAuthenticator struct{}
 
 func (m *mockAuthenticator) Authenticate(r *http.Request) error {
 	return nil
+}
+
+// Credentials with an empty or "none" type were accepted, and the plugin was
+// then served without authentication
+func TestAuthConfigCredentialsWithoutType(t *testing.T) {
+	cases := map[string]*AuthConfig{
+		"basic, empty type":  {Basic: &BasicAuth{Username: "u", Password: "p"}},
+		"bearer, empty type": {Bearer: &BearerAuth{Token: "t"}},
+		"custom, empty type": {Custom: &CustomAuth{}},
+		"bearer, type none":  {Type: "none", Bearer: &BearerAuth{Token: "t"}},
+		"basic, type NONE":   {Type: "NONE", Basic: &BasicAuth{Username: "u", Password: "p"}},
+	}
+	for name, cfg := range cases {
+		t.Run(name, func(t *testing.T) {
+			if err := cfg.Validate("auth"); err == nil {
+				t.Error("Validate() = nil, want an error")
+			}
+		})
+	}
+
+	for name, cfg := range map[string]*AuthConfig{
+		"empty":     {},
+		"none":      {Type: "none"},
+		"bearer":    {Type: "bearer", Bearer: &BearerAuth{Token: "t"}},
+		"mixedcase": {Type: "Bearer", Bearer: &BearerAuth{Token: "t"}},
+	} {
+		if err := cfg.Validate("auth"); err != nil {
+			t.Errorf("%s: Validate() = %v, want nil", name, err)
+		}
+	}
 }

@@ -223,6 +223,16 @@ func (a *AuthConfig) Validate(fieldPrefix string) error {
 
 	// Validate type-specific configuration
 	authType := strings.ToLower(a.Type)
+
+	// The type alone decides whether a plugin is protected. Credentials with an
+	// empty or "none" type would otherwise leave the plugin unauthenticated.
+	if (authType == "" || authType == "none") && (a.Basic != nil || a.Bearer != nil || a.Custom != nil) {
+		errors = append(errors, ValidationError{
+			Field:   fmt.Sprintf("%s.type", fieldPrefix),
+			Message: "credentials are configured but type is empty or 'none': set type to 'basic', 'bearer' or 'custom'",
+		})
+	}
+
 	switch authType {
 	case "basic":
 		if a.Basic == nil {
