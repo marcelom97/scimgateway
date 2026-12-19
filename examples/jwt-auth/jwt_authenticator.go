@@ -73,14 +73,24 @@ func (j *JWTAuthenticator) Authenticate(r *http.Request) error {
 
 	tokenString := strings.TrimPrefix(authHeader, "Bearer ")
 
+	// Let the JWT library validate the claims: it requires exp, so a leaked
+	// token cannot work forever, and it accepts aud as a string or an array
+	// (RFC 7519 section 4.1.3)
+	options := []jwt.ParserOption{
+		jwt.WithValidMethods([]string{"RS256", "RS384", "RS512"}),
+		jwt.WithExpirationRequired(),
+	}
+	if j.audience != "" {
+		options = append(options, jwt.WithAudience(j.audience))
+	}
+	if j.issuer != "" {
+		options = append(options, jwt.WithIssuer(j.issuer))
+	}
+
 	// Parse and validate token
 	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (any, error) {
-		// Validate algorithm
-		if _, ok := token.Method.(*jwt.SigningMethodRSA); !ok {
-			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
-		}
 		return j.publicKey, nil
-	})
+	}, options...)
 
 	if err != nil {
 		return fmt.Errorf("token validation failed: %w", err)
@@ -90,26 +100,10 @@ func (j *JWTAuthenticator) Authenticate(r *http.Request) error {
 		return fmt.Errorf("token is invalid")
 	}
 
-	// Extract and validate claims
+	// Extract claims
 	claims, ok := token.Claims.(jwt.MapClaims)
 	if !ok {
 		return fmt.Errorf("invalid claims format")
-	}
-
-	// Validate audience if configured
-	if j.audience != "" {
-		aud, ok := claims["aud"].(string)
-		if !ok || aud != j.audience {
-			return fmt.Errorf("invalid audience")
-		}
-	}
-
-	// Validate issuer if configured
-	if j.issuer != "" {
-		iss, ok := claims["iss"].(string)
-		if !ok || iss != j.issuer {
-			return fmt.Errorf("invalid issuer")
-		}
 	}
 
 	// Add claims to request context
