@@ -9,10 +9,25 @@ import (
 	"strings"
 )
 
+const (
+	// maxFilterLength bounds the size of a filter expression. A filter is
+	// evaluated against every resource, and AND/OR chains are evaluated
+	// recursively, so an unbounded filter costs unbounded CPU and stack.
+	maxFilterLength = 64 * 1024
+
+	// maxFilterNesting bounds how deeply parentheses can be nested.
+	maxFilterNesting = 64
+)
+
+// valuePathPattern splits a value path such as emails[type eq "work"].value into
+// the attribute, the filter and the optional sub-attribute
+var valuePathPattern = regexp.MustCompile(`^(\w+)\[(.+?)\]\.?(.*)$`)
+
 // FilterParser parses SCIM filter expressions
 type FilterParser struct {
 	input string
 	pos   int
+	depth int // current parenthesis nesting
 }
 
 // Filter represents a parsed SCIM filter
@@ -51,6 +66,9 @@ func NewFilterParser(filter string) *FilterParser {
 func (p *FilterParser) Parse() (Filter, error) {
 	if p.input == "" {
 		return nil, nil
+	}
+	if len(p.input) > maxFilterLength {
+		return nil, fmt.Errorf("filter is longer than %d bytes", maxFilterLength)
 	}
 	return p.parseLogicalOr()
 }
@@ -142,11 +160,16 @@ func (p *FilterParser) parsePrimary() (Filter, error) {
 
 	// Check for grouped expression
 	if p.peek() == '(' {
+		p.depth++
+		if p.depth > maxFilterNesting {
+			return nil, fmt.Errorf("filter is nested more than %d levels deep", maxFilterNesting)
+		}
 		p.pos++
 		filter, err := p.parseLogicalOr()
 		if err != nil {
 			return nil, err
 		}
+		p.depth--
 		p.skipWhitespace()
 		if p.peek() != ')' {
 			return nil, fmt.Errorf("expected ')' at position %d", p.pos)
@@ -167,6 +190,9 @@ func (p *FilterParser) parseAttributeExpression() (Filter, error) {
 	attrPath := p.parseAttributePath()
 	if attrPath == "" {
 		return nil, fmt.Errorf("expected attribute path at position %d", p.pos)
+	}
+	if err := validateAttributePath(attrPath); err != nil {
+		return nil, err
 	}
 
 	p.skipWhitespace()
@@ -200,30 +226,56 @@ func (p *FilterParser) parseAttributeExpression() (Filter, error) {
 // parseAttributePath parses an attribute path
 func (p *FilterParser) parseAttributePath() string {
 	start := p.pos
+	inBracket := false
 	for p.pos < len(p.input) {
 		ch := p.input[p.pos]
 		if !isAlphaNumeric(ch) && ch != '.' && ch != '[' && ch != ']' && ch != '"' && ch != ' ' {
 			break
 		}
-		// Handle complex paths like emails[type eq "work"].value
-		if ch == ' ' && p.pos > start {
-			// Check if we're in a bracket expression
-			inBracket := false
-			for i := start; i < p.pos; i++ {
-				switch p.input[i] {
-				case '[':
-					inBracket = true
-				case ']':
-					inBracket = false
-				}
-			}
-			if !inBracket {
-				break
-			}
+		// A space ends the path unless it is inside a value filter,
+		// as in emails[type eq "work"].value
+		if ch == ' ' && p.pos > start && !inBracket {
+			break
+		}
+		switch ch {
+		case '[':
+			inBracket = true
+		case ']':
+			inBracket = false
 		}
 		p.pos++
 	}
 	return strings.TrimSpace(p.input[start:p.pos])
+}
+
+// validateAttributePath checks the structure of an attribute path. A path is an
+// attribute name with optional sub-attributes (name.givenName), or a value path:
+// an attribute name, one bracketed filter and an optional sub-attribute
+// (emails[type eq "work"].value).
+func validateAttributePath(path string) error {
+	if !strings.ContainsAny(path, "[]") {
+		return nil
+	}
+
+	open := strings.IndexByte(path, '[')
+	end := strings.IndexByte(path, ']')
+	if open <= 0 || end < open || strings.Count(path, "[") != 1 || strings.Count(path, "]") != 1 {
+		return fmt.Errorf("invalid attribute path %q", path)
+	}
+
+	if rest := path[end+1:]; rest != "" && (rest[0] != '.' || len(rest) == 1) {
+		return fmt.Errorf("invalid attribute path %q", path)
+	}
+
+	inner := strings.TrimSpace(path[open+1 : end])
+	if inner == "" {
+		return fmt.Errorf("empty value filter in attribute path %q", path)
+	}
+	if _, err := NewFilterParser(inner).Parse(); err != nil {
+		return fmt.Errorf("invalid value filter in attribute path %q: %w", path, err)
+	}
+
+	return nil
 }
 
 // parseOperator parses a comparison operator
@@ -467,12 +519,11 @@ func getNestedAttributeValueJSON(resource any, path string) any {
 
 // getComplexAttributeValue handles complex attribute paths with filters
 func getComplexAttributeValue(resource any, path string) any {
-	// Simple regex to parse paths like: emails[type eq "work"].value
-	re := regexp.MustCompile(`^(\w+)\[(.+?)\]\.?(.*)$`)
-	matches := re.FindStringSubmatch(path)
-
+	matches := valuePathPattern.FindStringSubmatch(path)
 	if len(matches) == 0 {
-		return getAttributeValue(resource, path)
+		// Not a value path this function can resolve. Calling getAttributeValue
+		// here would come straight back, because the path contains "[".
+		return nil
 	}
 
 	arrayAttr := matches[1]
@@ -493,7 +544,7 @@ func getComplexAttributeValue(resource any, path string) any {
 	// Parse the filter
 	parser := NewFilterParser(filterExpr)
 	filter, err := parser.Parse()
-	if err != nil {
+	if err != nil || filter == nil {
 		return nil
 	}
 
@@ -513,6 +564,9 @@ func getComplexAttributeValue(resource any, path string) any {
 
 // findField finds a struct field by name (case-insensitive)
 func findField(v reflect.Value, name string) reflect.Value {
+	if v.Kind() != reflect.Struct {
+		return reflect.Value{}
+	}
 	t := v.Type()
 	for i := 0; i < v.NumField(); i++ {
 		field := t.Field(i)
