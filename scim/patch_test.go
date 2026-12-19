@@ -360,7 +360,10 @@ func TestParsePath(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			path := parsePath(tt.pathStr)
+			path, err := parsePath(tt.pathStr)
+			if err != nil {
+				t.Fatalf("parsePath(%q) error = %v", tt.pathStr, err)
+			}
 
 			if len(path.Segments) != tt.wantSegments {
 				t.Errorf("segments = %d, want %d", len(path.Segments), tt.wantSegments)
@@ -514,7 +517,10 @@ func TestParsePath_URNPaths(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			path := parsePath(tt.pathStr)
+			path, err := parsePath(tt.pathStr)
+			if err != nil {
+				t.Fatalf("parsePath(%q) error = %v", tt.pathStr, err)
+			}
 
 			if len(path.Segments) != tt.wantSegments {
 				t.Errorf("segments = %d, want %d", len(path.Segments), tt.wantSegments)

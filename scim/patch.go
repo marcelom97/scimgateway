@@ -46,8 +46,10 @@ func (pp *PatchProcessor) applyAdd(resource any, op PatchOperation) error {
 		return pp.addToRoot(resource, op.Value)
 	}
 
-	// Parse path
-	path := parsePath(op.Path)
+	path, err := parseWritablePath(op.Path)
+	if err != nil {
+		return err
+	}
 	return pp.addToPath(resource, path, op.Value)
 }
 
@@ -57,7 +59,10 @@ func (pp *PatchProcessor) applyRemove(resource any, op PatchOperation) error {
 		return ErrNoTarget("path is required for remove operation")
 	}
 
-	path := parsePath(op.Path)
+	path, err := parseWritablePath(op.Path)
+	if err != nil {
+		return err
+	}
 	return pp.removeFromPath(resource, path)
 }
 
@@ -68,8 +73,36 @@ func (pp *PatchProcessor) applyReplace(resource any, op PatchOperation) error {
 		return pp.replaceRoot(resource, op.Value)
 	}
 
-	path := parsePath(op.Path)
+	path, err := parseWritablePath(op.Path)
+	if err != nil {
+		return err
+	}
 	return pp.replaceAtPath(resource, path, op.Value)
+}
+
+// readOnlyAttributes are the attributes a client must not change (RFC 7643
+// section 3.1). The service provider assigns them.
+var readOnlyAttributes = []string{"id", "meta"}
+
+func isReadOnlyAttribute(name string) bool {
+	for _, attr := range readOnlyAttributes {
+		if strings.EqualFold(name, attr) {
+			return true
+		}
+	}
+	return false
+}
+
+// parseWritablePath parses a PATCH path and rejects paths into read-only attributes
+func parseWritablePath(pathStr string) (*Path, error) {
+	path, err := parsePath(pathStr)
+	if err != nil {
+		return nil, err
+	}
+	if isReadOnlyAttribute(path.Segments[0].Attribute) {
+		return nil, ErrMutability(fmt.Sprintf("attribute %s is read-only", path.Segments[0].Attribute))
+	}
+	return path, nil
 }
 
 // addToRoot adds attributes to the resource root
@@ -91,11 +124,17 @@ func (pp *PatchProcessor) addToRoot(resource any, value any) error {
 
 	var valueMap map[string]any
 	if err := json.Unmarshal(valueData, &valueMap); err != nil {
-		return err
+		return ErrInvalidValue("value must be an object of attributes when path is omitted")
 	}
 
 	// Set each attribute
 	for key, val := range valueMap {
+		// Read-only attributes are ignored rather than rejected: clients such as
+		// Okta send the resource's id along with the attributes they change
+		if isReadOnlyAttribute(key) {
+			continue
+		}
+
 		field := findField(v, key)
 		if !field.IsValid() || !field.CanSet() {
 			continue
@@ -154,6 +193,10 @@ func (pp *PatchProcessor) addToPath(resource any, path *Path, value any) error {
 				return ErrNoTarget(fmt.Sprintf("attribute %s not found", segment.Attribute))
 			}
 
+			if segment.Filter != nil && !isMultiValued(field) {
+				return errFilterOnSingleValued(segment.Attribute)
+			}
+
 			if field.Kind() == reflect.Slice || field.Kind() == reflect.Array {
 				// Add to array
 				return pp.addToArray(field, value, segment.Filter)
@@ -170,6 +213,10 @@ func (pp *PatchProcessor) addToPath(resource any, path *Path, value any) error {
 		field := findField(target, segment.Attribute)
 		if !field.IsValid() {
 			return ErrNoTarget(fmt.Sprintf("attribute %s not found", segment.Attribute))
+		}
+
+		if segment.Filter != nil && !isMultiValued(field) {
+			return errFilterOnSingleValued(segment.Attribute)
 		}
 
 		// Handle intermediate segments with filters (e.g., emails[type eq "work"].value)
@@ -277,6 +324,11 @@ func (pp *PatchProcessor) removeFromPath(resource any, path *Path) error {
 				return nil // Attribute doesn't exist, nothing to remove
 			}
 
+			// Without this check the filter was ignored and the attribute cleared
+			if segment.Filter != nil && !isMultiValued(field) {
+				return errFilterOnSingleValued(segment.Attribute)
+			}
+
 			if segment.Filter != nil {
 				// Remove from filtered array
 				if field.Kind() == reflect.Slice || field.Kind() == reflect.Array {
@@ -297,6 +349,10 @@ func (pp *PatchProcessor) removeFromPath(resource any, path *Path) error {
 		field := findField(target, segment.Attribute)
 		if !field.IsValid() {
 			return nil // Attribute doesn't exist, nothing to remove
+		}
+
+		if segment.Filter != nil && !isMultiValued(field) {
+			return errFilterOnSingleValued(segment.Attribute)
 		}
 
 		// Handle intermediate segments with filters (e.g., emails[type eq "work"].value)
@@ -354,11 +410,25 @@ func (pp *PatchProcessor) setValue(field reflect.Value, value any) error {
 
 	newValue := reflect.New(field.Type())
 	if err := json.Unmarshal(valueData, newValue.Interface()); err != nil {
-		return err
+		return invalidValueError(err)
 	}
 
 	field.Set(newValue.Elem())
 	return nil
+}
+
+// invalidValueError reports a value that does not fit the attribute as the
+// client's mistake (400 invalidValue) rather than a server error
+func invalidValueError(err error) error {
+	return ErrInvalidValue(fmt.Sprintf("invalid value: %v", err))
+}
+
+func isMultiValued(field reflect.Value) bool {
+	return field.Kind() == reflect.Slice || field.Kind() == reflect.Array
+}
+
+func errFilterOnSingleValued(attribute string) error {
+	return ErrInvalidPath(fmt.Sprintf("attribute %s is not multi-valued and cannot take a filter", attribute))
 }
 
 // addToArray adds an element to an array
@@ -376,19 +446,22 @@ func (pp *PatchProcessor) addToArray(field reflect.Value, value any, filter *Att
 		// Single value
 		newElem := reflect.New(elemType)
 		if err := json.Unmarshal(valueData, newElem.Interface()); err != nil {
-			return err
+			return invalidValueError(err)
 		}
 		field.Set(reflect.Append(field, newElem.Elem()))
 	} else {
-		// Array of values
+		// Array of values. Convert them all before appending any, so that an
+		// invalid element leaves the attribute unchanged.
+		newElems := make([]reflect.Value, 0, len(values))
 		for _, v := range values {
 			vData, _ := json.Marshal(v)
 			newElem := reflect.New(elemType)
 			if err := json.Unmarshal(vData, newElem.Interface()); err != nil {
-				return err
+				return invalidValueError(err)
 			}
-			field.Set(reflect.Append(field, newElem.Elem()))
+			newElems = append(newElems, newElem.Elem())
 		}
+		field.Set(reflect.Append(field, newElems...))
 	}
 
 	return nil
@@ -420,8 +493,90 @@ type PathSegment struct {
 	Filter    *AttributeExpression
 }
 
+// splitPath splits an attribute path on the dots that separate attributes. Dots
+// inside a bracketed filter, such as the ones in an e-mail address, do not split.
+func splitPath(pathStr string) ([]string, error) {
+	var parts []string
+	start := 0
+	inBracket, inQuote := false, false
+
+	for i := 0; i < len(pathStr); i++ {
+		switch ch := pathStr[i]; {
+		case inQuote:
+			if ch == '\\' {
+				i++ // skip the escaped character
+			} else if ch == '"' {
+				inQuote = false
+			}
+		case inBracket:
+			switch ch {
+			case '"':
+				inQuote = true
+			case '[':
+				return nil, ErrInvalidPath(fmt.Sprintf("nested filter in path %q", pathStr))
+			case ']':
+				inBracket = false
+			}
+		case ch == '[':
+			inBracket = true
+		case ch == ']':
+			return nil, ErrInvalidPath(fmt.Sprintf("unexpected ']' in path %q", pathStr))
+		case ch == '.':
+			parts = append(parts, pathStr[start:i])
+			start = i + 1
+		}
+	}
+
+	if inBracket || inQuote {
+		return nil, ErrInvalidPath(fmt.Sprintf("unterminated filter in path %q", pathStr))
+	}
+	return append(parts, pathStr[start:]), nil
+}
+
+// parsePathSegment parses one attribute of a path, with its optional filter
+func parsePathSegment(part, pathStr string) (PathSegment, error) {
+	open := strings.IndexByte(part, '[')
+	if open == -1 {
+		if part == "" {
+			return PathSegment{}, ErrInvalidPath(fmt.Sprintf("empty attribute name in path %q", pathStr))
+		}
+		return PathSegment{Attribute: part}, nil
+	}
+
+	// splitPath guarantees one bracket pair, so the part must end with it
+	if open == 0 || !strings.HasSuffix(part, "]") {
+		return PathSegment{}, ErrInvalidPath(fmt.Sprintf("invalid attribute in path %q", pathStr))
+	}
+
+	filterStr := strings.TrimSpace(part[open+1 : len(part)-1])
+	if filterStr == "" {
+		return PathSegment{}, ErrInvalidFilter(fmt.Sprintf("empty filter in path %q", pathStr))
+	}
+
+	filter, err := NewFilterParser(filterStr).Parse()
+	if err != nil {
+		return PathSegment{}, ErrInvalidFilter(fmt.Sprintf("invalid filter in path %q: %v", pathStr, err))
+	}
+	for {
+		group, ok := filter.(*GroupExpression)
+		if !ok {
+			break
+		}
+		filter = group.Filter
+	}
+
+	// Path filters with and/or/not used to be dropped, which made a remove
+	// clear every value. Until they are supported, refuse them.
+	attrExpr, ok := filter.(*AttributeExpression)
+	if !ok {
+		return PathSegment{}, ErrInvalidFilter(fmt.Sprintf("path %q: only a single comparison is supported in a PATCH path filter", pathStr))
+	}
+
+	return PathSegment{Attribute: part[:open], Filter: attrExpr}, nil
+}
+
 // parsePath parses a SCIM path expression
-func parsePath(pathStr string) *Path {
+func parsePath(pathStr string) (*Path, error) {
 	path := &Path{
 		Segments: []PathSegment{},
 	}
@@ -460,40 +615,28 @@ func parsePath(pathStr string) *Path {
 
 		// If there's an attribute path, split it on dots
 		if attrPath != "" {
-			dotParts := strings.Split(attrPath, ".")
+			dotParts, err := splitPath(attrPath)
+			if err != nil {
+				return nil, err
+			}
 			parts = append(parts, dotParts...)
 		}
 	} else {
 		// Normal path - split on dots
-		parts = strings.Split(pathStr, ".")
+		var err error
+		if parts, err = splitPath(pathStr); err != nil {
+			return nil, err
+		}
 	}
 
 	// Process each part into path segments
 	for _, part := range parts {
-		segment := PathSegment{}
-
-		// Check for filter
-		if strings.Contains(part, "[") {
-			openIdx := strings.Index(part, "[")
-			closeIdx := strings.Index(part, "]")
-
-			segment.Attribute = part[:openIdx]
-			filterStr := part[openIdx+1 : closeIdx]
-
-			// Parse filter
-			parser := NewFilterParser(filterStr)
-			filter, err := parser.Parse()
-			if err == nil {
-				if attrExpr, ok := filter.(*AttributeExpression); ok {
-					segment.Filter = attrExpr
-				}
-			}
-		} else {
-			segment.Attribute = part
+		segment, err := parsePathSegment(part, pathStr)
+		if err != nil {
+			return nil, err
 		}
-
 		path.Segments = append(path.Segments, segment)
 	}
 
-	return path
+	return path, nil
 }

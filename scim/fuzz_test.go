@@ -43,3 +43,28 @@ func FuzzFilter(f *testing.F) {
 		filter.Matches(fuzzUser())
 	})
 }
+
+// FuzzPatchPath checks that no PATCH path can crash the patch processor.
+// Run it with: go test ./scim -run '^$' -fuzz FuzzPatchPath -fuzztime 60s
+func FuzzPatchPath(f *testing.F) {
+	for _, seed := range []string{
+		`emails[type eq "work"].value`,
+		`emails[value eq "first.last@example.com"].type`,
+		`name.givenName`,
+		`urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department`,
+		`emails[type eq "work"`,
+		`emails[type eq "work" and primary eq true]`,
+		`userName.foo`,
+		"emails[x[\tpr]",
+		`meta.lastModified`,
+	} {
+		f.Add(seed)
+	}
+
+	f.Fuzz(func(t *testing.T, path string) {
+		for _, op := range []string{"add", "replace", "remove"} {
+			patch := &PatchOp{Operations: []PatchOperation{{Op: op, Path: path, Value: "x"}}}
+			_ = NewPatchProcessor().ApplyPatch(fuzzUser(), patch)
+		}
+	})
+}
