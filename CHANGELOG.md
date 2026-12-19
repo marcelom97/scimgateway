@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.1.1] - 2026-12-19
+
+
+## Changelog
+### Bug Fixes
+* fix(config): reject auth credentials without an auth type (@marcelom97)
+* fix(examples): make the JWT example build and run (@marcelom97)
+* fix(examples): require exp and accept audience arrays in the JWT example (@marcelom97)
+* fix(examples): stop SQL injection and error leaks in the SQL plugins (@marcelom97)
+* fix(gateway): set server timeouts in Start (@marcelom97)
+* fix(scim): check PATCH at the gateway and close the remaining bypasses (@marcelom97)
+* fix(scim): enforce request limits and stop exposing passwords and errors (@marcelom97)
+* fix(scim): recognise every spelling of id, meta and password at the gateway (@marcelom97)
+* fix(scim): reject malformed and read-only PATCH paths (@marcelom97)
+* fix(scim): stop malformed filters from crashing the process (@marcelom97)
+* fix: fail closed on unusable auth configs and stalled request bodies (@marcelom97)
+### Others
+* ci: build and test the examples (@marcelom97)
+* ci: run tests on pull requests (@marcelom97)
+* ci: run tests with the race detector (@marcelom97)
+
+**Full Changelog**: https://github.com/marcelom97/scimgateway/compare/v1.1.0...v1.1.1
+
+[v1.1.1]: https://github.com/marcelom97/scimgateway/compare/v1.1.0...v1.1.1
+
+
 ## [v1.1.0] - 2026-12-17
 
 ### Security
