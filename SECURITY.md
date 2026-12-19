@@ -72,13 +72,14 @@ Built-in limits prevent resource exhaustion. The server enforces them, and `Serv
 | Results per page (`count`) | 1,000 | `count` is lowered to 1,000 |
 | Filter length | 64 KiB | 400 invalidFilter |
 | Filter nesting | 64 levels of parentheses | 400 invalidFilter |
+| Filter comparisons | 100, including those inside value paths | 400 invalidFilter |
 
-`Gateway.Start()` serves with a 10 second `ReadHeaderTimeout` and a 120 second `IdleTimeout`. When you embed the gateway with `Handler()`, configure timeouts on your own `http.Server`.
+`Gateway.Start()` serves with a 10 second `ReadHeaderTimeout`, a 20 second `ReadTimeout`, a 5 minute `WriteTimeout` and a 120 second `IdleTimeout`. When you embed the gateway with `Handler()`, configure timeouts on your own `http.Server`.
 
 ### Read-Only and Write-Only Attributes
 
-- `password` is never returned (RFC 7643 section 4.1.1), and filters or `sortBy` on it are rejected with 400, because matching on it would let a client recover it.
-- `id` and `meta` are assigned by the service provider. A client-supplied `id` or `meta` is ignored on create, and a PATCH path into them is rejected with 400 `mutability`.
+- `password` is never returned (RFC 7643 section 4.1.1) and is not part of the ETag. Filters or `sortBy` on it are rejected with 400, because matching on it would let a client recover it. A PUT without a password keeps the stored one.
+- `id` and `meta` are assigned by the service provider. A client-supplied `id` or `meta` is ignored on create. A PATCH path into them, also when qualified with the core schema URN, is rejected with 400 `mutability` before the plugin sees the request, and they are removed from the value of a PATCH operation without a path.
 
 ### Input Validation
 
@@ -104,13 +105,15 @@ Error responses follow SCIM 2.0 format without exposing internal details:
 
 Internal errors (stack traces, file paths) are never exposed to clients. When a plugin returns an error that is not a `*scim.SCIMError`, the gateway logs it and sends a generic message. The `detail` of a `*scim.SCIMError` is sent as it is, so do not put backend error text in it.
 
+The gateway discards its logs unless you call `SetLogger`, so set a logger in production to see these errors.
+
 ## SCIM-Specific Security Considerations
 
 ### Filter Complexity
 
 Complex filter expressions can consume CPU resources. The filter parser handles this efficiently, but be aware:
 
-- Filters are limited to 64 KiB and 64 levels of parentheses
+- Filters are limited to 64 KiB, 64 levels of parentheses and 100 comparisons
 - Complex filters on large datasets increase processing time
 - Consider implementing filter support in your plugin for database-level optimization
 

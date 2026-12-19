@@ -764,10 +764,7 @@ err := gw.Initialize()
 
 - **Request Limits**: Request bodies are limited to 10 MiB, bulk requests to 1 MiB and 1,000 operations, and pages to 1,000 results. See [SECURITY.md](SECURITY.md#operation-limits) for all limits. They are not configurable yet.
 
-- **ETag and Versioning**: The gateway uses `meta.version` for ETag generation (optimistic concurrency control). If your plugin doesn't maintain stable version numbers across reads, the gateway will regenerate ETags, which means:
-  - `If-Match` headers may not work reliably for detecting concurrent modifications
-  - `If-None-Match` for conditional GET will still work correctly
-  - Recommendation: Have your plugin maintain a version counter or timestamp for each resource
+- **ETag and Versioning**: The ETag is a hash of the resource as the gateway returns it, without `meta.version` and the password, and `meta.version` in single-resource responses holds the same value. It changes whenever a returned attribute changes, including `meta.lastModified`. The `If-Match` check and the write are separate plugin calls, so two concurrent writes with the same ETag can both succeed. In list and search responses, `meta.version` is the plugin's own value.
 
 - **Schema Extensions**: SCIM schema extensions are supported for data storage and retrieval, but custom schema definitions cannot be added to the `/Schemas` endpoint without code changes.
 
