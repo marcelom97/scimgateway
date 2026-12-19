@@ -762,7 +762,7 @@ err := gw.Initialize()
 
 - **Attribute Path Complexity**: Complex filter paths like `emails[type eq "work" and primary eq true].value` are supported, but deeply nested paths (3+ levels) may have performance implications with large datasets.
 
-- **Bulk Operation Size**: No built-in limit on bulk operation size. Consider implementing size limits in your plugins or reverse proxy to prevent resource exhaustion.
+- **Request Limits**: Request bodies are limited to 10 MiB, bulk requests to 1 MiB and 1,000 operations, and pages to 1,000 results. See [SECURITY.md](SECURITY.md#operation-limits) for all limits. They are not configurable yet.
 
 - **ETag and Versioning**: The gateway uses `meta.version` for ETag generation (optimistic concurrency control). If your plugin doesn't maintain stable version numbers across reads, the gateway will regenerate ETags, which means:
   - `If-Match` headers may not work reliably for detecting concurrent modifications

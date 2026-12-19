@@ -324,7 +324,8 @@ if duplicate {
 
 // Internal error (500)
 if err != nil {
-    return nil, scim.ErrInternalServer(fmt.Sprintf("database error: %v", err))
+    log.Printf("database error: %v", err) // the detail below is sent to the client
+    return nil, scim.ErrInternalServer("database error")
 }
 
 // Invalid filter (400)
@@ -332,6 +333,15 @@ if invalidFilter {
     return nil, scim.ErrInvalidFilter("invalid filter syntax")
 }
 ```
+
+The gateway sends the status, `scimType` and detail of a `*scim.SCIMError` as they are, also when you wrap it with `fmt.Errorf("...: %w", err)`. Any other error is logged, and the client gets a generic message with a fallback status: 404 for get, modify and delete, 500 otherwise.
+
+The gateway also protects your plugin from some client input:
+
+- `CreateUser` and `CreateGroup` get no `id` or `meta` from a POST: the client's values are cleared, so the plugin assigns them. On PUT, `id` is the one from the URL.
+- A PATCH path into `id` or `meta` is rejected before your plugin sees it, but still update your backend by the `id` argument, not by the patched resource's `ID`.
+- `password` is removed from every response, and filters or `sortBy` on it are rejected.
+- The gateway does not modify the objects your plugin returns, so returning a stored object is safe from the gateway's side. Your plugin must still not modify an object it has returned while a request may be reading it.
 
 ### 5. Context Handling
 
@@ -397,7 +407,7 @@ func (p *MyPlugin) ModifyUser(ctx context.Context, id string, patch *scim.PatchO
     // Apply patch using built-in processor
     patcher := scim.NewPatchProcessor()
     if err := patcher.ApplyPatch(user, patch); err != nil {
-        return scim.ErrInvalidSyntax(fmt.Sprintf("patch failed: %v", err))
+        return err // already a *scim.SCIMError with the right status
     }
     
     // Update metadata

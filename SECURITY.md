@@ -62,13 +62,23 @@ For advanced authentication (JWT, OAuth2, SAML), implement the `auth.Authenticat
 
 ### Operation Limits
 
-Built-in limits prevent resource exhaustion:
+Built-in limits prevent resource exhaustion. The server enforces them, and `ServiceProviderConfig` advertises the bulk and result limits:
 
-| Limit | Default | Purpose |
-|-------|---------|---------|
-| Bulk MaxOperations | 1,000 | Prevents oversized bulk requests |
-| Bulk MaxPayloadSize | 1 MB | Prevents memory exhaustion |
-| Pagination Count | 1,000 max | Limits response size |
+| Limit | Value | When exceeded |
+|-------|-------|---------------|
+| Request body | 10 MiB | 413 Payload Too Large |
+| Bulk MaxPayloadSize | 1 MiB | 413 Payload Too Large |
+| Bulk MaxOperations | 1,000 | 413 Payload Too Large |
+| Results per page (`count`) | 1,000 | `count` is lowered to 1,000 |
+| Filter length | 64 KiB | 400 invalidFilter |
+| Filter nesting | 64 levels of parentheses | 400 invalidFilter |
+
+`Gateway.Start()` serves with a 10 second `ReadHeaderTimeout` and a 120 second `IdleTimeout`. When you embed the gateway with `Handler()`, configure timeouts on your own `http.Server`.
+
+### Read-Only and Write-Only Attributes
+
+- `password` is never returned (RFC 7643 section 4.1.1), and filters or `sortBy` on it are rejected with 400, because matching on it would let a client recover it.
+- `id` and `meta` are assigned by the service provider. A client-supplied `id` or `meta` is ignored on create, and a PATCH path into them is rejected with 400 `mutability`.
 
 ### Input Validation
 
@@ -92,7 +102,7 @@ Error responses follow SCIM 2.0 format without exposing internal details:
 }
 ```
 
-Internal errors (stack traces, file paths) are never exposed to clients.
+Internal errors (stack traces, file paths) are never exposed to clients. When a plugin returns an error that is not a `*scim.SCIMError`, the gateway logs it and sends a generic message. The `detail` of a `*scim.SCIMError` is sent as it is, so do not put backend error text in it.
 
 ## SCIM-Specific Security Considerations
 
@@ -100,7 +110,7 @@ Internal errors (stack traces, file paths) are never exposed to clients.
 
 Complex filter expressions can consume CPU resources. The filter parser handles this efficiently, but be aware:
 
-- Deeply nested expressions (`(a and (b and (c and ...)))`) increase parsing time
+- Filters are limited to 64 KiB and 64 levels of parentheses
 - Complex filters on large datasets increase processing time
 - Consider implementing filter support in your plugin for database-level optimization
 
@@ -114,7 +124,7 @@ Bulk operations can process up to 1,000 operations in a single request:
 - Circular `bulkId` references are detected and rejected
 - Failed operations don't roll back successful ones (per SCIM spec)
 
-**Mitigation**: The 1,000 operation limit is enforced. For stricter limits, validate in your plugin or middleware.
+**Mitigation**: The 1,000 operation and 1 MiB limits are enforced with 413 responses. For stricter limits, validate in your plugin or middleware.
 
 ### Resource Size
 
@@ -164,12 +174,12 @@ Don't expose internal details in error messages:
 // CORRECT: Generic error
 if err != nil {
     logger.Error("database error", "error", err, "user_id", id)
-    return nil, scim.ErrInternal("failed to retrieve user")
+    return nil, scim.ErrInternalServer("failed to retrieve user")
 }
 
-// WRONG: Exposes internal details
+// WRONG: The detail of a *scim.SCIMError is sent to the client as it is
 if err != nil {
-    return nil, fmt.Errorf("PostgreSQL error: %v", err)
+    return nil, scim.ErrInternalServer(fmt.Sprintf("PostgreSQL error: %v", err))
 }
 ```
 
