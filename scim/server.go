@@ -82,17 +82,6 @@ func NewServerWithLogger(baseURL string, pluginManager PluginManager, logger *sl
 	return s
 }
 
-// handlePluginError writes the appropriate error response based on error type
-// If the error is a *SCIMError, it uses the status and scimType from the error
-// Otherwise, it uses the provided fallback status and scimType
-func (s *Server) handlePluginError(w http.ResponseWriter, err error, fallbackStatus int, fallbackScimType string) {
-	if scimErr, ok := err.(*SCIMError); ok {
-		s.handler.WriteSCIMError(w, scimErr)
-	} else {
-		s.handler.WriteError(w, fallbackStatus, err.Error(), fallbackScimType)
-	}
-}
-
 // setupRoutes sets up HTTP routes using Go 1.22+ enhanced routing patterns
 func (s *Server) setupRoutes() {
 	// Per-plugin discovery endpoints (public, plugin.PerPluginAuthMiddleware skips auth for them)
@@ -127,6 +116,9 @@ func (s *Server) setupRoutes() {
 
 // ServeHTTP implements http.Handler
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.limitRequestBody(w, r) {
+		return
+	}
 	s.mux.ServeHTTP(w, r)
 }
 
@@ -388,16 +380,24 @@ func (s *Server) getUsers(w http.ResponseWriter, r *http.Request, plugin PluginG
 		s.handler.WriteError(w, http.StatusBadRequest, err.Error(), "invalidFilter")
 		return
 	}
+	if scimErr := checkQueryAttributes(params); scimErr != nil {
+		s.handler.WriteSCIMError(w, scimErr)
+		return
+	}
 
 	response, err := plugin.GetUsers(r.Context(), params)
 	if err != nil {
-		if scimErr, ok := err.(*SCIMError); ok {
-			s.handler.WriteSCIMError(w, scimErr)
-		} else {
-			s.handler.WriteError(w, http.StatusInternalServerError, err.Error(), "internalError")
-		}
+		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
 		return
 	}
+
+	users := make([]*User, len(response.Resources))
+	for i, user := range response.Resources {
+		users[i] = s.prepareUser(user, pluginName)
+	}
+	prepared := *response
+	prepared.Resources = users
+	response = &prepared
 
 	// Apply attribute selection if specified
 	if len(params.Attributes) > 0 || len(params.ExcludedAttr) > 0 {
@@ -410,7 +410,7 @@ func (s *Server) getUsers(w http.ResponseWriter, r *http.Request, plugin PluginG
 
 		filteredResources, err := selector.FilterResources(resources)
 		if err != nil {
-			s.handler.WriteError(w, http.StatusInternalServerError, err.Error(), "internalError")
+			s.handler.WriteError(w, http.StatusInternalServerError, "Failed to select attributes", "internalError")
 			return
 		}
 
@@ -431,12 +431,10 @@ func (s *Server) getUsers(w http.ResponseWriter, r *http.Request, plugin PluginG
 
 // createUser handles POST /plugin/Users
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request, plugin PluginGetter, pluginName string) {
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		s.handler.WriteError(w, http.StatusBadRequest, "Failed to read request body", "invalidSyntax")
+	body, ok := s.readBody(w, r)
+	if !ok {
 		return
 	}
-	defer r.Body.Close()
 
 	var user User
 	if err := json.Unmarshal(body, &user); err != nil {
@@ -459,33 +457,22 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, plugin Plugi
 		user.Active = Bool(true)
 	}
 
+	// The service provider assigns id and meta (RFC 7643 section 3.1). A plugin
+	// that keeps a given id would otherwise let a client overwrite a resource.
+	user.ID = ""
+	user.Meta = nil
+
 	created, err := plugin.CreateUser(r.Context(), &user)
 	if err != nil {
-		s.handlePluginError(w, err, http.StatusInternalServerError, "internalError")
+		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
 		return
 	}
+	response := s.prepareUser(created, pluginName)
 
 	// Set location header
-	location := s.handler.GetResourceLocation(pluginName, "Users", created.ID)
-	w.Header().Set("Location", location)
-	if created.Meta != nil {
-		created.Meta.Location = location
-	}
+	w.Header().Set("Location", s.handler.GetResourceLocation(pluginName, "Users", response.ID))
 
-	// Generate ETag for the created resource
-	etag, err := s.etagGen.Generate(created)
-	if err != nil {
-		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
-		return
-	}
-
-	// Update meta.version with ETag value
-	UpdateResourceVersion(created.Meta, etag)
-
-	// Set ETag header on response
-	s.etagGen.SetETag(w, etag)
-
-	s.handler.WriteJSON(w, http.StatusCreated, created)
+	s.writeResource(w, http.StatusCreated, response, response.Meta)
 }
 
 // getUser handles GET /plugin/Users/{id}
@@ -498,12 +485,13 @@ func (s *Server) getUser(w http.ResponseWriter, r *http.Request, plugin PluginGe
 
 	user, err := plugin.GetUser(r.Context(), id, params.Attributes)
 	if err != nil {
-		s.handlePluginError(w, err, http.StatusNotFound, "")
+		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
 	}
+	response := s.prepareUser(user, pluginName)
 
 	// Generate ETag for the resource
-	etag, err := s.etagGen.Generate(user)
+	etag, err := s.etagGen.Generate(response)
 	if err != nil {
 		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
 		return
@@ -519,7 +507,7 @@ func (s *Server) getUser(w http.ResponseWriter, r *http.Request, plugin PluginGe
 	}
 
 	// Update meta.version with ETag value
-	UpdateResourceVersion(user.Meta, etag)
+	UpdateResourceVersion(response.Meta, etag)
 
 	// Set ETag header on response
 	s.etagGen.SetETag(w, etag)
@@ -527,9 +515,9 @@ func (s *Server) getUser(w http.ResponseWriter, r *http.Request, plugin PluginGe
 	// Apply attribute selection
 	if len(params.Attributes) > 0 || len(params.ExcludedAttr) > 0 {
 		selector := NewAttributeSelector(params.Attributes, params.ExcludedAttr)
-		filtered, err := selector.FilterResource(user)
+		filtered, err := selector.FilterResource(response)
 		if err != nil {
-			s.handler.WriteError(w, http.StatusInternalServerError, err.Error(), "internalError")
+			s.handler.WriteError(w, http.StatusInternalServerError, "Failed to select attributes", "internalError")
 			return
 		}
 		// Return the filtered map directly to preserve exact attribute selection
@@ -537,7 +525,36 @@ func (s *Server) getUser(w http.ResponseWriter, r *http.Request, plugin PluginGe
 		return
 	}
 
-	s.handler.WriteJSON(w, http.StatusOK, user)
+	s.handler.WriteJSON(w, http.StatusOK, response)
+}
+
+// currentETag returns the ETag of a resource as the client last received it,
+// for checking If-Match and If-None-Match
+func (s *Server) currentETag(w http.ResponseWriter, r *http.Request, resource any) (string, bool) {
+	etag, err := s.etagGen.Generate(resource)
+	if err != nil {
+		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
+		return "", false
+	}
+
+	status, err := s.etagGen.CheckPreconditions(r, etag)
+	if err != nil && status == http.StatusPreconditionFailed {
+		s.handler.WriteError(w, http.StatusPreconditionFailed, err.Error(), "invalidVers")
+		return "", false
+	}
+	return etag, true
+}
+
+// writeResource sets the ETag of a resource prepared for the client and writes it
+func (s *Server) writeResource(w http.ResponseWriter, status int, resource any, meta *Meta) {
+	etag, err := s.etagGen.Generate(resource)
+	if err != nil {
+		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
+		return
+	}
+	UpdateResourceVersion(meta, etag)
+	s.etagGen.SetETag(w, etag)
+	s.handler.WriteJSON(w, status, resource)
 }
 
 // replaceUser handles PUT /plugin/Users/{id}
@@ -545,26 +562,19 @@ func (s *Server) replaceUser(w http.ResponseWriter, r *http.Request, plugin Plug
 	// Get current resource to check ETag preconditions
 	currentUser, err := plugin.GetUser(r.Context(), id, nil)
 	if err != nil {
-		s.handlePluginError(w, err, http.StatusNotFound, "")
+		s.handlePluginError(w, r, err, http.StatusNotFound, "")
+		return
+	}
+	if _, ok := s.currentETag(w, r, s.prepareUser(currentUser, pluginName)); !ok {
 		return
 	}
 
-	// Generate ETag for current resource
-	currentETag, err := s.etagGen.Generate(currentUser)
-	if err != nil {
-		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
+	body, ok := s.readBody(w, r)
+	if !ok {
 		return
 	}
-
-	// Check If-Match precondition
-	status, err := s.etagGen.CheckPreconditions(r, currentETag)
-	if err != nil && status == http.StatusPreconditionFailed {
-		s.handler.WriteError(w, http.StatusPreconditionFailed, err.Error(), "invalidVers")
-		return
-	}
-
 	var user User
-	if err := json.NewDecoder(r.Body).Decode(&user); err != nil {
+	if err := json.Unmarshal(body, &user); err != nil {
 		s.handler.WriteError(w, http.StatusBadRequest, "Invalid JSON", "invalidSyntax")
 		return
 	}
@@ -576,35 +586,24 @@ func (s *Server) replaceUser(w http.ResponseWriter, r *http.Request, plugin Plug
 		return
 	}
 
-	// Ensure ID matches
+	// The id comes from the URL, and meta from the service provider
 	user.ID = id
+	user.Meta = nil
 
 	// Delete and recreate (simple replace strategy)
 	if err := plugin.DeleteUser(r.Context(), id); err != nil {
-		s.handlePluginError(w, err, http.StatusNotFound, "")
+		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
 	}
 
 	created, err := plugin.CreateUser(r.Context(), &user)
 	if err != nil {
-		s.handlePluginError(w, err, http.StatusInternalServerError, "internalError")
+		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
 		return
 	}
 
-	// Generate ETag for the updated resource
-	etag, err := s.etagGen.Generate(created)
-	if err != nil {
-		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
-		return
-	}
-
-	// Update meta.version with ETag value
-	UpdateResourceVersion(created.Meta, etag)
-
-	// Set ETag header on response
-	s.etagGen.SetETag(w, etag)
-
-	s.handler.WriteJSON(w, http.StatusOK, created)
+	response := s.prepareUser(created, pluginName)
+	s.writeResource(w, http.StatusOK, response, response.Meta)
 }
 
 // modifyUser handles PATCH /plugin/Users/{id}
@@ -612,26 +611,19 @@ func (s *Server) modifyUser(w http.ResponseWriter, r *http.Request, plugin Plugi
 	// Get current resource to check ETag preconditions
 	currentUser, err := plugin.GetUser(r.Context(), id, nil)
 	if err != nil {
-		s.handlePluginError(w, err, http.StatusNotFound, "")
+		s.handlePluginError(w, r, err, http.StatusNotFound, "")
+		return
+	}
+	if _, ok := s.currentETag(w, r, s.prepareUser(currentUser, pluginName)); !ok {
 		return
 	}
 
-	// Generate ETag for current resource
-	currentETag, err := s.etagGen.Generate(currentUser)
-	if err != nil {
-		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
+	body, ok := s.readBody(w, r)
+	if !ok {
 		return
 	}
-
-	// Check If-Match precondition
-	status, err := s.etagGen.CheckPreconditions(r, currentETag)
-	if err != nil && status == http.StatusPreconditionFailed {
-		s.handler.WriteError(w, http.StatusPreconditionFailed, err.Error(), "invalidVers")
-		return
-	}
-
 	var patch PatchOp
-	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+	if err := json.Unmarshal(body, &patch); err != nil {
 		s.handler.WriteError(w, http.StatusBadRequest, "Invalid JSON", "invalidSyntax")
 		return
 	}
@@ -644,31 +636,19 @@ func (s *Server) modifyUser(w http.ResponseWriter, r *http.Request, plugin Plugi
 	}
 
 	if err := plugin.ModifyUser(r.Context(), id, &patch); err != nil {
-		s.handlePluginError(w, err, http.StatusNotFound, "")
+		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
 	}
 
 	// Return updated user
 	user, err := plugin.GetUser(r.Context(), id, nil)
 	if err != nil {
-		s.handlePluginError(w, err, http.StatusNotFound, "")
+		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
 	}
 
-	// Generate ETag for the updated resource
-	etag, err := s.etagGen.Generate(user)
-	if err != nil {
-		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
-		return
-	}
-
-	// Update meta.version with ETag value
-	UpdateResourceVersion(user.Meta, etag)
-
-	// Set ETag header on response
-	s.etagGen.SetETag(w, etag)
-
-	s.handler.WriteJSON(w, http.StatusOK, user)
+	response := s.prepareUser(user, pluginName)
+	s.writeResource(w, http.StatusOK, response, response.Meta)
 }
 
 // deleteUser handles DELETE /plugin/Users/{id}
@@ -676,26 +656,15 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, plugin Plugi
 	// Get current resource to check ETag preconditions
 	currentUser, err := plugin.GetUser(r.Context(), id, nil)
 	if err != nil {
-		s.handlePluginError(w, err, http.StatusNotFound, "")
+		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
 	}
-
-	// Generate ETag for current resource
-	currentETag, err := s.etagGen.Generate(currentUser)
-	if err != nil {
-		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
-		return
-	}
-
-	// Check If-Match precondition
-	status, err := s.etagGen.CheckPreconditions(r, currentETag)
-	if err != nil && status == http.StatusPreconditionFailed {
-		s.handler.WriteError(w, http.StatusPreconditionFailed, err.Error(), "invalidVers")
+	if _, ok := s.currentETag(w, r, s.prepareUser(currentUser, pluginName)); !ok {
 		return
 	}
 
 	if err := plugin.DeleteUser(r.Context(), id); err != nil {
-		s.handlePluginError(w, err, http.StatusNotFound, "")
+		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
 	}
 
@@ -709,16 +678,24 @@ func (s *Server) getGroups(w http.ResponseWriter, r *http.Request, plugin Plugin
 		s.handler.WriteError(w, http.StatusBadRequest, err.Error(), "invalidFilter")
 		return
 	}
+	if scimErr := checkQueryAttributes(params); scimErr != nil {
+		s.handler.WriteSCIMError(w, scimErr)
+		return
+	}
 
 	response, err := plugin.GetGroups(r.Context(), params)
 	if err != nil {
-		if scimErr, ok := err.(*SCIMError); ok {
-			s.handler.WriteSCIMError(w, scimErr)
-		} else {
-			s.handler.WriteError(w, http.StatusInternalServerError, err.Error(), "internalError")
-		}
+		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
 		return
 	}
+
+	groups := make([]*Group, len(response.Resources))
+	for i, group := range response.Resources {
+		groups[i] = s.prepareGroup(group, pluginName)
+	}
+	prepared := *response
+	prepared.Resources = groups
+	response = &prepared
 
 	// Apply attribute selection if specified
 	if len(params.Attributes) > 0 || len(params.ExcludedAttr) > 0 {
@@ -731,7 +708,7 @@ func (s *Server) getGroups(w http.ResponseWriter, r *http.Request, plugin Plugin
 
 		filteredResources, err := selector.FilterResources(resources)
 		if err != nil {
-			s.handler.WriteError(w, http.StatusInternalServerError, err.Error(), "internalError")
+			s.handler.WriteError(w, http.StatusInternalServerError, "Failed to select attributes", "internalError")
 			return
 		}
 
@@ -752,8 +729,12 @@ func (s *Server) getGroups(w http.ResponseWriter, r *http.Request, plugin Plugin
 
 // createGroup handles POST /plugin/Groups
 func (s *Server) createGroup(w http.ResponseWriter, r *http.Request, plugin PluginGetter, pluginName string) {
+	body, ok := s.readBody(w, r)
+	if !ok {
+		return
+	}
 	var group Group
-	if err := json.NewDecoder(r.Body).Decode(&group); err != nil {
+	if err := json.Unmarshal(body, &group); err != nil {
 		s.handler.WriteError(w, http.StatusBadRequest, "Invalid JSON", "invalidSyntax")
 		return
 	}
@@ -765,33 +746,21 @@ func (s *Server) createGroup(w http.ResponseWriter, r *http.Request, plugin Plug
 		return
 	}
 
+	// The service provider assigns id and meta (RFC 7643 section 3.1)
+	group.ID = ""
+	group.Meta = nil
+
 	created, err := plugin.CreateGroup(r.Context(), &group)
 	if err != nil {
-		s.handlePluginError(w, err, http.StatusInternalServerError, "internalError")
+		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
 		return
 	}
+	response := s.prepareGroup(created, pluginName)
 
 	// Set location header
-	location := s.handler.GetResourceLocation(pluginName, "Groups", created.ID)
-	w.Header().Set("Location", location)
-	if created.Meta != nil {
-		created.Meta.Location = location
-	}
+	w.Header().Set("Location", s.handler.GetResourceLocation(pluginName, "Groups", response.ID))
 
-	// Generate ETag for the created resource
-	etag, err := s.etagGen.Generate(created)
-	if err != nil {
-		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
-		return
-	}
-
-	// Update meta.version with ETag value
-	UpdateResourceVersion(created.Meta, etag)
-
-	// Set ETag header on response
-	s.etagGen.SetETag(w, etag)
-
-	s.handler.WriteJSON(w, http.StatusCreated, created)
+	s.writeResource(w, http.StatusCreated, response, response.Meta)
 }
 
 // getGroup handles GET /plugin/Groups/{id}
@@ -804,12 +773,13 @@ func (s *Server) getGroup(w http.ResponseWriter, r *http.Request, plugin PluginG
 
 	group, err := plugin.GetGroup(r.Context(), id, params.Attributes)
 	if err != nil {
-		s.handlePluginError(w, err, http.StatusNotFound, "")
+		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
 	}
+	response := s.prepareGroup(group, pluginName)
 
 	// Generate ETag for the resource
-	etag, err := s.etagGen.Generate(group)
+	etag, err := s.etagGen.Generate(response)
 	if err != nil {
 		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
 		return
@@ -825,7 +795,7 @@ func (s *Server) getGroup(w http.ResponseWriter, r *http.Request, plugin PluginG
 	}
 
 	// Update meta.version with ETag value
-	UpdateResourceVersion(group.Meta, etag)
+	UpdateResourceVersion(response.Meta, etag)
 
 	// Set ETag header on response
 	s.etagGen.SetETag(w, etag)
@@ -833,9 +803,9 @@ func (s *Server) getGroup(w http.ResponseWriter, r *http.Request, plugin PluginG
 	// Apply attribute selection
 	if len(params.Attributes) > 0 || len(params.ExcludedAttr) > 0 {
 		selector := NewAttributeSelector(params.Attributes, params.ExcludedAttr)
-		filtered, err := selector.FilterResource(group)
+		filtered, err := selector.FilterResource(response)
 		if err != nil {
-			s.handler.WriteError(w, http.StatusInternalServerError, err.Error(), "internalError")
+			s.handler.WriteError(w, http.StatusInternalServerError, "Failed to select attributes", "internalError")
 			return
 		}
 		// Return the filtered map directly to preserve exact attribute selection
@@ -843,7 +813,7 @@ func (s *Server) getGroup(w http.ResponseWriter, r *http.Request, plugin PluginG
 		return
 	}
 
-	s.handler.WriteJSON(w, http.StatusOK, group)
+	s.handler.WriteJSON(w, http.StatusOK, response)
 }
 
 // replaceGroup handles PUT /plugin/Groups/{id}
@@ -851,26 +821,19 @@ func (s *Server) replaceGroup(w http.ResponseWriter, r *http.Request, plugin Plu
 	// Get current resource to check ETag preconditions
 	currentGroup, err := plugin.GetGroup(r.Context(), id, nil)
 	if err != nil {
-		s.handlePluginError(w, err, http.StatusNotFound, "")
+		s.handlePluginError(w, r, err, http.StatusNotFound, "")
+		return
+	}
+	if _, ok := s.currentETag(w, r, s.prepareGroup(currentGroup, pluginName)); !ok {
 		return
 	}
 
-	// Generate ETag for current resource
-	currentETag, err := s.etagGen.Generate(currentGroup)
-	if err != nil {
-		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
+	body, ok := s.readBody(w, r)
+	if !ok {
 		return
 	}
-
-	// Check If-Match precondition
-	status, err := s.etagGen.CheckPreconditions(r, currentETag)
-	if err != nil && status == http.StatusPreconditionFailed {
-		s.handler.WriteError(w, http.StatusPreconditionFailed, err.Error(), "invalidVers")
-		return
-	}
-
 	var group Group
-	if err := json.NewDecoder(r.Body).Decode(&group); err != nil {
+	if err := json.Unmarshal(body, &group); err != nil {
 		s.handler.WriteError(w, http.StatusBadRequest, "Invalid JSON", "invalidSyntax")
 		return
 	}
@@ -882,35 +845,24 @@ func (s *Server) replaceGroup(w http.ResponseWriter, r *http.Request, plugin Plu
 		return
 	}
 
-	// Ensure ID matches
+	// The id comes from the URL, and meta from the service provider
 	group.ID = id
+	group.Meta = nil
 
 	// Delete and recreate (simple replace strategy)
 	if err := plugin.DeleteGroup(r.Context(), id); err != nil {
-		s.handlePluginError(w, err, http.StatusNotFound, "")
+		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
 	}
 
 	created, err := plugin.CreateGroup(r.Context(), &group)
 	if err != nil {
-		s.handlePluginError(w, err, http.StatusInternalServerError, "internalError")
+		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
 		return
 	}
 
-	// Generate ETag for the updated resource
-	etag, err := s.etagGen.Generate(created)
-	if err != nil {
-		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
-		return
-	}
-
-	// Update meta.version with ETag value
-	UpdateResourceVersion(created.Meta, etag)
-
-	// Set ETag header on response
-	s.etagGen.SetETag(w, etag)
-
-	s.handler.WriteJSON(w, http.StatusOK, created)
+	response := s.prepareGroup(created, pluginName)
+	s.writeResource(w, http.StatusOK, response, response.Meta)
 }
 
 // modifyGroup handles PATCH /plugin/Groups/{id}
@@ -918,26 +870,19 @@ func (s *Server) modifyGroup(w http.ResponseWriter, r *http.Request, plugin Plug
 	// Get current resource to check ETag preconditions
 	currentGroup, err := plugin.GetGroup(r.Context(), id, nil)
 	if err != nil {
-		s.handlePluginError(w, err, http.StatusNotFound, "")
+		s.handlePluginError(w, r, err, http.StatusNotFound, "")
+		return
+	}
+	if _, ok := s.currentETag(w, r, s.prepareGroup(currentGroup, pluginName)); !ok {
 		return
 	}
 
-	// Generate ETag for current resource
-	currentETag, err := s.etagGen.Generate(currentGroup)
-	if err != nil {
-		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
+	body, ok := s.readBody(w, r)
+	if !ok {
 		return
 	}
-
-	// Check If-Match precondition
-	status, err := s.etagGen.CheckPreconditions(r, currentETag)
-	if err != nil && status == http.StatusPreconditionFailed {
-		s.handler.WriteError(w, http.StatusPreconditionFailed, err.Error(), "invalidVers")
-		return
-	}
-
 	var patch PatchOp
-	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+	if err := json.Unmarshal(body, &patch); err != nil {
 		s.handler.WriteError(w, http.StatusBadRequest, "Invalid JSON", "invalidSyntax")
 		return
 	}
@@ -950,31 +895,19 @@ func (s *Server) modifyGroup(w http.ResponseWriter, r *http.Request, plugin Plug
 	}
 
 	if err := plugin.ModifyGroup(r.Context(), id, &patch); err != nil {
-		s.handlePluginError(w, err, http.StatusNotFound, "")
+		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
 	}
 
 	// Return updated group
 	group, err := plugin.GetGroup(r.Context(), id, nil)
 	if err != nil {
-		s.handlePluginError(w, err, http.StatusNotFound, "")
+		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
 	}
 
-	// Generate ETag for the updated resource
-	etag, err := s.etagGen.Generate(group)
-	if err != nil {
-		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
-		return
-	}
-
-	// Update meta.version with ETag value
-	UpdateResourceVersion(group.Meta, etag)
-
-	// Set ETag header on response
-	s.etagGen.SetETag(w, etag)
-
-	s.handler.WriteJSON(w, http.StatusOK, group)
+	response := s.prepareGroup(group, pluginName)
+	s.writeResource(w, http.StatusOK, response, response.Meta)
 }
 
 // deleteGroup handles DELETE /plugin/Groups/{id}
@@ -982,26 +915,15 @@ func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request, plugin Plug
 	// Get current resource to check ETag preconditions
 	currentGroup, err := plugin.GetGroup(r.Context(), id, nil)
 	if err != nil {
-		s.handlePluginError(w, err, http.StatusNotFound, "")
+		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
 	}
-
-	// Generate ETag for current resource
-	currentETag, err := s.etagGen.Generate(currentGroup)
-	if err != nil {
-		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
-		return
-	}
-
-	// Check If-Match precondition
-	status, err := s.etagGen.CheckPreconditions(r, currentETag)
-	if err != nil && status == http.StatusPreconditionFailed {
-		s.handler.WriteError(w, http.StatusPreconditionFailed, err.Error(), "invalidVers")
+	if _, ok := s.currentETag(w, r, s.prepareGroup(currentGroup, pluginName)); !ok {
 		return
 	}
 
 	if err := plugin.DeleteGroup(r.Context(), id); err != nil {
-		s.handlePluginError(w, err, http.StatusNotFound, "")
+		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
 	}
 

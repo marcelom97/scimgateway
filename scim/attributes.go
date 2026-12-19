@@ -432,9 +432,12 @@ func ApplyPagination[T any](resources []T, startIndex, count int) ([]T, int, int
 		return []T{}, startIndex, 0
 	}
 
-	end := min(start+count, total)
+	// A count of zero or less returns everything, as ApplyResourcePagination does
+	if count <= 0 {
+		count = total
+	}
 
-	paged := resources[start:end]
+	paged := pageBounds(resources, startIndex, count)
 	return paged, startIndex, len(paged)
 }
 

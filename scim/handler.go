@@ -108,6 +108,9 @@ func (h *Handler) ParseQueryParams(r *http.Request) (QueryParams, error) {
 		params.SortOrder = strings.ToLower(sortOrder)
 	}
 
+	// Cap count at the advertised filter.maxResults
+	normalizePaging(&params)
+
 	return params, nil
 }
 

@@ -1,7 +1,6 @@
 package scim
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -53,9 +52,20 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request, pluginName s
 		return
 	}
 
+	body, ok := s.readBody(w, r)
+	if !ok {
+		return
+	}
 	var bulkReq BulkRequest
-	if err := json.NewDecoder(r.Body).Decode(&bulkReq); err != nil {
+	if err := json.Unmarshal(body, &bulkReq); err != nil {
 		s.handler.WriteError(w, http.StatusBadRequest, "Invalid JSON", "invalidSyntax")
+		return
+	}
+
+	// RFC 7644 section 3.7.4: a request over maxOperations gets 413
+	if len(bulkReq.Operations) > maxBulkOperations {
+		s.handler.WriteError(w, http.StatusRequestEntityTooLarge,
+			fmt.Sprintf("Bulk request has %d operations; the maximum is %d", len(bulkReq.Operations), maxBulkOperations), "")
 		return
 	}
 
@@ -103,7 +113,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request, pluginName s
 		}
 
 		// Process operation
-		opResp := s.processBulkOperation(r.Context(), plugin, pluginName, op, path, bulkIDMap)
+		opResp := s.processBulkOperation(r, plugin, pluginName, op, path, bulkIDMap)
 		bulkResp.Operations = append(bulkResp.Operations, opResp)
 
 		// Check error count
@@ -119,7 +129,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request, pluginName s
 }
 
 // processBulkOperation processes a single bulk operation
-func (s *Server) processBulkOperation(ctx context.Context, plugin PluginGetter, pluginName string, op BulkOperation, path string, bulkIDMap map[string]string) BulkOperationResponse {
+func (s *Server) processBulkOperation(r *http.Request, plugin PluginGetter, pluginName string, op BulkOperation, path string, bulkIDMap map[string]string) BulkOperationResponse {
 	resp := BulkOperationResponse{
 		Method: op.Method,
 		BulkID: op.BulkID,
@@ -145,33 +155,33 @@ func (s *Server) processBulkOperation(ctx context.Context, plugin PluginGetter, 
 	case "POST":
 		switch resourceType {
 		case "Users":
-			resp = s.bulkCreateUser(ctx, plugin, op, pluginName, bulkIDMap)
+			resp = s.bulkCreateUser(r, plugin, op, pluginName, bulkIDMap)
 		case "Groups":
-			resp = s.bulkCreateGroup(ctx, plugin, op, pluginName, bulkIDMap)
+			resp = s.bulkCreateGroup(r, plugin, op, pluginName, bulkIDMap)
 		}
 
 	case "PUT":
 		switch resourceType {
 		case "Users":
-			resp = s.bulkUpdateUser(ctx, plugin, resourceID, op)
+			resp = s.bulkUpdateUser(r, plugin, resourceID, op)
 		case "Groups":
-			resp = s.bulkUpdateGroup(ctx, plugin, resourceID, op)
+			resp = s.bulkUpdateGroup(r, plugin, resourceID, op)
 		}
 
 	case "PATCH":
 		switch resourceType {
 		case "Users":
-			resp = s.bulkPatchUser(ctx, plugin, resourceID, op)
+			resp = s.bulkPatchUser(r, plugin, resourceID, op)
 		case "Groups":
-			resp = s.bulkPatchGroup(ctx, plugin, resourceID, op)
+			resp = s.bulkPatchGroup(r, plugin, resourceID, op)
 		}
 
 	case "DELETE":
 		switch resourceType {
 		case "Users":
-			resp = s.bulkDeleteUser(ctx, plugin, resourceID, op)
+			resp = s.bulkDeleteUser(r, plugin, resourceID, op)
 		case "Groups":
-			resp = s.bulkDeleteGroup(ctx, plugin, resourceID, op)
+			resp = s.bulkDeleteGroup(r, plugin, resourceID, op)
 		}
 
 	default:
@@ -186,7 +196,7 @@ func (s *Server) processBulkOperation(ctx context.Context, plugin PluginGetter, 
 
 // Bulk operation helpers
 
-func (s *Server) bulkCreateUser(ctx context.Context, plugin PluginGetter, op BulkOperation, pluginName string, bulkIDMap map[string]string) BulkOperationResponse {
+func (s *Server) bulkCreateUser(r *http.Request, plugin PluginGetter, op BulkOperation, pluginName string, bulkIDMap map[string]string) BulkOperationResponse {
 	resp := BulkOperationResponse{Method: op.Method, BulkID: op.BulkID}
 
 	data, _ := json.Marshal(op.Data)
@@ -197,10 +207,14 @@ func (s *Server) bulkCreateUser(ctx context.Context, plugin PluginGetter, op Bul
 		return resp
 	}
 
-	created, err := plugin.CreateUser(ctx, &user)
+	// The service provider assigns id and meta (RFC 7643 section 3.1)
+	user.ID = ""
+	user.Meta = nil
+
+	created, err := plugin.CreateUser(r.Context(), &user)
 	if err != nil {
 		resp.Status = "400"
-		resp.Response = map[string]any{"detail": err.Error()}
+		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusBadRequest)}
 		return resp
 	}
 
@@ -211,11 +225,11 @@ func (s *Server) bulkCreateUser(ctx context.Context, plugin PluginGetter, op Bul
 
 	resp.Status = "201"
 	resp.Location = s.handler.GetResourceLocation(pluginName, "Users", created.ID)
-	resp.Response = created
+	resp.Response = s.prepareUser(created, pluginName)
 	return resp
 }
 
-func (s *Server) bulkCreateGroup(ctx context.Context, plugin PluginGetter, op BulkOperation, pluginName string, bulkIDMap map[string]string) BulkOperationResponse {
+func (s *Server) bulkCreateGroup(r *http.Request, plugin PluginGetter, op BulkOperation, pluginName string, bulkIDMap map[string]string) BulkOperationResponse {
 	resp := BulkOperationResponse{Method: op.Method, BulkID: op.BulkID}
 
 	data, _ := json.Marshal(op.Data)
@@ -226,10 +240,14 @@ func (s *Server) bulkCreateGroup(ctx context.Context, plugin PluginGetter, op Bu
 		return resp
 	}
 
-	created, err := plugin.CreateGroup(ctx, &group)
+	// The service provider assigns id and meta (RFC 7643 section 3.1)
+	group.ID = ""
+	group.Meta = nil
+
+	created, err := plugin.CreateGroup(r.Context(), &group)
 	if err != nil {
 		resp.Status = "400"
-		resp.Response = map[string]any{"detail": err.Error()}
+		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusBadRequest)}
 		return resp
 	}
 
@@ -239,11 +257,11 @@ func (s *Server) bulkCreateGroup(ctx context.Context, plugin PluginGetter, op Bu
 
 	resp.Status = "201"
 	resp.Location = s.handler.GetResourceLocation(pluginName, "Groups", created.ID)
-	resp.Response = created
+	resp.Response = s.prepareGroup(created, pluginName)
 	return resp
 }
 
-func (s *Server) bulkUpdateUser(ctx context.Context, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
+func (s *Server) bulkUpdateUser(r *http.Request, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
 	resp := BulkOperationResponse{Method: op.Method, BulkID: op.BulkID}
 
 	data, _ := json.Marshal(op.Data)
@@ -259,9 +277,9 @@ func (s *Server) bulkUpdateUser(ctx context.Context, plugin PluginGetter, id str
 		Operations: []PatchOperation{{Op: "replace", Value: user}},
 	}
 
-	if err := plugin.ModifyUser(ctx, id, patch); err != nil {
+	if err := plugin.ModifyUser(r.Context(), id, patch); err != nil {
 		resp.Status = "400"
-		resp.Response = map[string]any{"detail": err.Error()}
+		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusBadRequest)}
 		return resp
 	}
 
@@ -269,7 +287,7 @@ func (s *Server) bulkUpdateUser(ctx context.Context, plugin PluginGetter, id str
 	return resp
 }
 
-func (s *Server) bulkUpdateGroup(ctx context.Context, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
+func (s *Server) bulkUpdateGroup(r *http.Request, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
 	resp := BulkOperationResponse{Method: op.Method, BulkID: op.BulkID}
 
 	data, _ := json.Marshal(op.Data)
@@ -285,9 +303,9 @@ func (s *Server) bulkUpdateGroup(ctx context.Context, plugin PluginGetter, id st
 		Operations: []PatchOperation{{Op: "replace", Value: group}},
 	}
 
-	if err := plugin.ModifyGroup(ctx, id, patch); err != nil {
+	if err := plugin.ModifyGroup(r.Context(), id, patch); err != nil {
 		resp.Status = "400"
-		resp.Response = map[string]any{"detail": err.Error()}
+		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusBadRequest)}
 		return resp
 	}
 
@@ -295,7 +313,7 @@ func (s *Server) bulkUpdateGroup(ctx context.Context, plugin PluginGetter, id st
 	return resp
 }
 
-func (s *Server) bulkPatchUser(ctx context.Context, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
+func (s *Server) bulkPatchUser(r *http.Request, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
 	resp := BulkOperationResponse{Method: op.Method, BulkID: op.BulkID}
 
 	data, _ := json.Marshal(op.Data)
@@ -306,9 +324,9 @@ func (s *Server) bulkPatchUser(ctx context.Context, plugin PluginGetter, id stri
 		return resp
 	}
 
-	if err := plugin.ModifyUser(ctx, id, &patch); err != nil {
+	if err := plugin.ModifyUser(r.Context(), id, &patch); err != nil {
 		resp.Status = "400"
-		resp.Response = map[string]any{"detail": err.Error()}
+		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusBadRequest)}
 		return resp
 	}
 
@@ -316,7 +334,7 @@ func (s *Server) bulkPatchUser(ctx context.Context, plugin PluginGetter, id stri
 	return resp
 }
 
-func (s *Server) bulkPatchGroup(ctx context.Context, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
+func (s *Server) bulkPatchGroup(r *http.Request, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
 	resp := BulkOperationResponse{Method: op.Method, BulkID: op.BulkID}
 
 	data, _ := json.Marshal(op.Data)
@@ -327,9 +345,9 @@ func (s *Server) bulkPatchGroup(ctx context.Context, plugin PluginGetter, id str
 		return resp
 	}
 
-	if err := plugin.ModifyGroup(ctx, id, &patch); err != nil {
+	if err := plugin.ModifyGroup(r.Context(), id, &patch); err != nil {
 		resp.Status = "400"
-		resp.Response = map[string]any{"detail": err.Error()}
+		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusBadRequest)}
 		return resp
 	}
 
@@ -337,12 +355,12 @@ func (s *Server) bulkPatchGroup(ctx context.Context, plugin PluginGetter, id str
 	return resp
 }
 
-func (s *Server) bulkDeleteUser(ctx context.Context, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
+func (s *Server) bulkDeleteUser(r *http.Request, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
 	resp := BulkOperationResponse{Method: op.Method, BulkID: op.BulkID}
 
-	if err := plugin.DeleteUser(ctx, id); err != nil {
+	if err := plugin.DeleteUser(r.Context(), id); err != nil {
 		resp.Status = "404"
-		resp.Response = map[string]any{"detail": err.Error()}
+		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusNotFound)}
 		return resp
 	}
 
@@ -350,12 +368,12 @@ func (s *Server) bulkDeleteUser(ctx context.Context, plugin PluginGetter, id str
 	return resp
 }
 
-func (s *Server) bulkDeleteGroup(ctx context.Context, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
+func (s *Server) bulkDeleteGroup(r *http.Request, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
 	resp := BulkOperationResponse{Method: op.Method, BulkID: op.BulkID}
 
-	if err := plugin.DeleteGroup(ctx, id); err != nil {
+	if err := plugin.DeleteGroup(r.Context(), id); err != nil {
 		resp.Status = "404"
-		resp.Response = map[string]any{"detail": err.Error()}
+		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusNotFound)}
 		return resp
 	}
 

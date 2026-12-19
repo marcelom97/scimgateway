@@ -113,7 +113,7 @@ func TestHandlePluginErrorWithSCIMError(t *testing.T) {
 		ScimType: "invalidValue",
 	}
 
-	srv.handlePluginError(w, err, http.StatusInternalServerError, "serverError")
+	srv.handlePluginError(w, httptest.NewRequest("GET", "/memory/Users/1", nil), err, http.StatusInternalServerError, "serverError")
 
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want %d", w.Code, http.StatusBadRequest)
@@ -137,7 +137,7 @@ func TestHandlePluginErrorWithRegularError(t *testing.T) {
 	w := httptest.NewRecorder()
 	err := fmt.Errorf("regular error")
 
-	srv.handlePluginError(w, err, http.StatusInternalServerError, "serverError")
+	srv.handlePluginError(w, httptest.NewRequest("GET", "/memory/Users/1", nil), err, http.StatusInternalServerError, "serverError")
 
 	if w.Code != http.StatusInternalServerError {
 		t.Errorf("status = %d, want %d", w.Code, http.StatusInternalServerError)
@@ -148,8 +148,10 @@ func TestHandlePluginErrorWithRegularError(t *testing.T) {
 		t.Fatalf("failed to decode response: %v", err)
 	}
 
-	if resp["detail"] != "regular error" {
-		t.Errorf("detail = %s, want 'regular error'", resp["detail"])
+	// The text of a non-SCIM error can describe the backend, so it is logged
+	// and the client gets a generic message
+	if resp["detail"] != "Internal Server Error" {
+		t.Errorf("detail = %s, want 'Internal Server Error'", resp["detail"])
 	}
 }
 

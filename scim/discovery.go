@@ -113,12 +113,12 @@ func GetServiceProviderConfig(authSchemes []AuthenticationScheme) *ServiceProvid
 		},
 		Bulk: BulkFeature{
 			Supported:      true,
-			MaxOperations:  1000,
-			MaxPayloadSize: 1048576, // 1MB
+			MaxOperations:  maxBulkOperations,
+			MaxPayloadSize: maxBulkPayloadBytes,
 		},
 		Filter: FilterFeature{
 			Supported:  true,
-			MaxResults: 1000,
+			MaxResults: maxResults,
 		},
 		ChangePassword: SupportedFeature{
 			Supported: true,

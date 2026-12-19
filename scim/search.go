@@ -2,7 +2,6 @@ package scim
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"slices"
 )
@@ -30,12 +29,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin Plu
 		return
 	}
 
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		s.handler.WriteError(w, http.StatusBadRequest, "Failed to read request body", "invalidSyntax")
+	body, ok := s.readBody(w, r)
+	if !ok {
 		return
 	}
-	defer r.Body.Close()
 
 	var searchReq SearchRequest
 	if err := json.Unmarshal(body, &searchReq); err != nil {
@@ -50,14 +47,6 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin Plu
 		return
 	}
 
-	// Set defaults
-	if searchReq.StartIndex == 0 {
-		searchReq.StartIndex = 1
-	}
-	if searchReq.Count == 0 {
-		searchReq.Count = 100
-	}
-
 	// Convert to QueryParams
 	params := QueryParams{
 		Filter:       searchReq.Filter,
@@ -69,6 +58,16 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin Plu
 		SortOrder:    searchReq.SortOrder,
 	}
 
+	// Defaults and limits for startIndex and count, as for GET
+	normalizePaging(&params)
+
+	if scimErr := checkQueryAttributes(params); scimErr != nil {
+		s.handler.WriteSCIMError(w, scimErr)
+		return
+	}
+
+	pluginName := r.PathValue("plugin")
+
 	// Search across both Users and Groups
 	var allResources []any
 
@@ -76,7 +75,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin Plu
 	usersResp, err := plugin.GetUsers(r.Context(), params)
 	if err == nil {
 		for _, user := range usersResp.Resources {
-			allResources = append(allResources, user)
+			allResources = append(allResources, s.prepareUser(user, pluginName))
 		}
 	}
 
@@ -84,7 +83,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin Plu
 	groupsResp, err := plugin.GetGroups(r.Context(), params)
 	if err == nil {
 		for _, group := range groupsResp.Resources {
-			allResources = append(allResources, group)
+			allResources = append(allResources, s.prepareGroup(group, pluginName))
 		}
 	}
 
@@ -102,7 +101,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin Plu
 	selector := NewAttributeSelector(params.Attributes, params.ExcludedAttr)
 	resources, err := selector.FilterResources(paged)
 	if err != nil {
-		s.handler.WriteError(w, http.StatusInternalServerError, err.Error(), "")
+		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to select attributes", "")
 		return
 	}
 

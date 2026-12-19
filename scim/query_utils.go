@@ -46,13 +46,20 @@ func ApplyResourcePagination[T any](resources []T, startIndex, count int) ([]T, 
 		count = totalResults
 	}
 
-	// Calculate slice boundaries
-	start := min(startIndex-1, totalResults)
-	end := min(start+count, totalResults)
-
-	paged := resources[start:end]
-
+	paged := pageBounds(resources, startIndex, count)
 	return paged, startIndex, len(paged)
+}
+
+// pageBounds returns the page of resources that starts at the 1-based startIndex
+// and holds at most count resources. It does not overflow for large values.
+func pageBounds[T any](resources []T, startIndex, count int) []T {
+	total := len(resources)
+	start := min(startIndex-1, total)
+	end := total
+	if count < total-start {
+		end = start + count
+	}
+	return resources[start:end]
 }
 
 // ApplyAttributeSelection applies SCIM attribute selection to resources
