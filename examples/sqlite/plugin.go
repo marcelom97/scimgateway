@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/google/uuid"
@@ -220,7 +221,7 @@ func (p *SQLitePlugin) CreateUser(ctx context.Context, user *scim.User) (*scim.U
 	// Check for existing username
 	err := p.db.GetContext(ctx, &exists, "SELECT EXISTS(SELECT 1 FROM users WHERE username = ?)", user.UserName)
 	if err != nil {
-		return nil, scim.ErrInternalServer(fmt.Sprintf("failed to check existing username: %v", err))
+		return nil, internalError("failed to check existing username", err)
 	}
 
 	if exists {
@@ -250,7 +251,7 @@ func (p *SQLitePlugin) CreateUser(ctx context.Context, user *scim.User) (*scim.U
 	}
 
 	if _, err := p.db.NamedExecContext(ctx, query, row); err != nil {
-		return nil, scim.ErrInternalServer(fmt.Sprintf("failed to insert user: %v", err))
+		return nil, internalError("failed to insert user", err)
 	}
 
 	return user, nil
@@ -265,7 +266,7 @@ func (p *SQLitePlugin) GetUser(ctx context.Context, id string, attributes []stri
 		if err == sql.ErrNoRows {
 			return nil, scim.ErrNotFound("User", id)
 		}
-		return nil, scim.ErrInternalServer(fmt.Sprintf("failed to get user: %v", err))
+		return nil, internalError("failed to get user", err)
 	}
 
 	return row.Data.User, nil
@@ -282,7 +283,7 @@ func (p *SQLitePlugin) ModifyUser(ctx context.Context, id string, patch *scim.Pa
 	// Apply patch operations
 	patcher := scim.NewPatchProcessor()
 	if err := patcher.ApplyPatch(user, patch); err != nil {
-		return scim.ErrInvalidSyntax(fmt.Sprintf("failed to apply patch: %v", err))
+		return err // a *scim.SCIMError with the right status and scimType
 	}
 
 	// Update metadata
@@ -294,14 +295,14 @@ func (p *SQLitePlugin) ModifyUser(ctx context.Context, id string, patch *scim.Pa
 	query := `UPDATE users SET username = :username, data = :data, updated_at = :updated_at WHERE id = :id`
 
 	row := userRow{
-		ID:        user.ID,
+		ID:        id, // the id from the URL, never one from the request body
 		Username:  user.UserName,
 		Data:      UserData{User: user},
 		UpdatedAt: now,
 	}
 
 	if _, err := p.db.NamedExecContext(ctx, query, row); err != nil {
-		return scim.ErrInternalServer(fmt.Sprintf("failed to update user: %v", err))
+		return internalError("failed to update user", err)
 	}
 
 	return nil
@@ -311,12 +312,12 @@ func (p *SQLitePlugin) ModifyUser(ctx context.Context, id string, patch *scim.Pa
 func (p *SQLitePlugin) DeleteUser(ctx context.Context, id string) error {
 	result, err := p.db.ExecContext(ctx, "DELETE FROM users WHERE id = ?", id)
 	if err != nil {
-		return scim.ErrInternalServer(fmt.Sprintf("failed to delete user: %v", err))
+		return internalError("failed to delete user", err)
 	}
 
 	rows, err := result.RowsAffected()
 	if err != nil {
-		return scim.ErrInternalServer(fmt.Sprintf("failed to get rows affected: %v", err))
+		return internalError("failed to get rows affected", err)
 	}
 
 	if rows == 0 {
@@ -361,7 +362,7 @@ func (p *SQLitePlugin) CreateGroup(ctx context.Context, group *scim.Group) (*sci
 	// Check for existing displayName
 	err := p.db.GetContext(ctx, &exists, "SELECT EXISTS(SELECT 1 FROM groups WHERE display_name = ?)", group.DisplayName)
 	if err != nil {
-		return nil, scim.ErrInternalServer(fmt.Sprintf("failed to check existing displayName: %v", err))
+		return nil, internalError("failed to check existing displayName", err)
 	}
 
 	if exists {
@@ -391,7 +392,7 @@ func (p *SQLitePlugin) CreateGroup(ctx context.Context, group *scim.Group) (*sci
 	}
 
 	if _, err := p.db.NamedExecContext(ctx, query, row); err != nil {
-		return nil, scim.ErrInternalServer(fmt.Sprintf("failed to insert group: %v", err))
+		return nil, internalError("failed to insert group", err)
 	}
 
 	return group, nil
@@ -406,7 +407,7 @@ func (p *SQLitePlugin) GetGroup(ctx context.Context, id string, attributes []str
 		if err == sql.ErrNoRows {
 			return nil, scim.ErrNotFound("Group", id)
 		}
-		return nil, scim.ErrInternalServer(fmt.Sprintf("failed to get group: %v", err))
+		return nil, internalError("failed to get group", err)
 	}
 
 	return row.Data.Group, nil
@@ -423,7 +424,7 @@ func (p *SQLitePlugin) ModifyGroup(ctx context.Context, id string, patch *scim.P
 	// Apply patch operations
 	patcher := scim.NewPatchProcessor()
 	if err := patcher.ApplyPatch(group, patch); err != nil {
-		return scim.ErrInvalidSyntax(fmt.Sprintf("failed to apply patch: %v", err))
+		return err // a *scim.SCIMError with the right status and scimType
 	}
 
 	// Update metadata
@@ -435,14 +436,14 @@ func (p *SQLitePlugin) ModifyGroup(ctx context.Context, id string, patch *scim.P
 	query := `UPDATE groups SET display_name = :display_name, data = :data, updated_at = :updated_at WHERE id = :id`
 
 	row := groupRow{
-		ID:          group.ID,
+		ID:          id, // the id from the URL, never one from the request body
 		DisplayName: group.DisplayName,
 		Data:        GroupData{Group: group},
 		UpdatedAt:   now,
 	}
 
 	if _, err := p.db.NamedExecContext(ctx, query, row); err != nil {
-		return scim.ErrInternalServer(fmt.Sprintf("failed to update group: %v", err))
+		return internalError("failed to update group", err)
 	}
 
 	return nil
@@ -452,12 +453,12 @@ func (p *SQLitePlugin) ModifyGroup(ctx context.Context, id string, patch *scim.P
 func (p *SQLitePlugin) DeleteGroup(ctx context.Context, id string) error {
 	result, err := p.db.ExecContext(ctx, "DELETE FROM groups WHERE id = ?", id)
 	if err != nil {
-		return scim.ErrInternalServer(fmt.Sprintf("failed to delete group: %v", err))
+		return internalError("failed to delete group", err)
 	}
 
 	rows, err := result.RowsAffected()
 	if err != nil {
-		return scim.ErrInternalServer(fmt.Sprintf("failed to get rows affected: %v", err))
+		return internalError("failed to get rows affected", err)
 	}
 
 	if rows == 0 {
@@ -465,4 +466,12 @@ func (p *SQLitePlugin) DeleteGroup(ctx context.Context, id string) error {
 	}
 
 	return nil
+}
+
+// internalError logs a database error for the operator and returns an error
+// whose text is safe to send to clients. The gateway sends the detail of a
+// *scim.SCIMError as it is, and database errors can name hosts, tables and queries.
+func internalError(action string, err error) error {
+	log.Printf("%s: %v", action, err)
+	return scim.ErrInternalServer(action)
 }

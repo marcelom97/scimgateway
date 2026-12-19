@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lib/pq"
 	"github.com/marcelom97/scimgateway/scim"
 )
 
@@ -196,23 +197,19 @@ func (qb *QueryBuilder) getSQLPath(attrPath string) string {
 		return col
 	}
 
-	// Handle nested paths (e.g., "name.givenName" -> data->'name'->>'givenName')
+	// Handle nested paths (e.g., "name.givenName" -> data->'name'->>'givenName').
+	// Each part comes from the client (sortBy, filter), so it is quoted as a SQL
+	// string literal; writing it between quotes as is allowed SQL injection.
 	parts := strings.Split(attrPath, ".")
-	if len(parts) == 1 {
-		// Simple attribute - extract as text from JSONB
-		return fmt.Sprintf("%s->>'%s'", qb.dataColumn, attrPath)
-	}
-
-	// Nested path - navigate through JSONB
 	var path strings.Builder
 	path.WriteString(qb.dataColumn)
 	for i, part := range parts {
 		if i == len(parts)-1 {
 			// Last part - extract as text
-			fmt.Fprintf(&path, "->>'%s'", part)
+			fmt.Fprintf(&path, "->>%s", pq.QuoteLiteral(part))
 		} else {
 			// Intermediate part - keep as JSON
-			fmt.Fprintf(&path, "->'%s'", part)
+			fmt.Fprintf(&path, "->%s", pq.QuoteLiteral(part))
 		}
 	}
 	return path.String()

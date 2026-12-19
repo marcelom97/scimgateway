@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/google/uuid"
@@ -243,7 +244,7 @@ func (p *PostgresPlugin) CreateUser(ctx context.Context, user *scim.User) (*scim
 	// Check for existing username
 	err := p.db.GetContext(ctx, &exists, "SELECT EXISTS(SELECT 1 FROM users WHERE username = $1)", user.UserName)
 	if err != nil {
-		return nil, scim.ErrInternalServer(fmt.Sprintf("failed to check existing username: %v", err))
+		return nil, internalError("failed to check existing username", err)
 	}
 
 	if exists {
@@ -266,7 +267,7 @@ func (p *PostgresPlugin) CreateUser(ctx context.Context, user *scim.User) (*scim
 
 	userData := UserData{User: user}
 	if _, err := p.db.ExecContext(ctx, query, user.ID, user.UserName, userData, now, now); err != nil {
-		return nil, scim.ErrInternalServer(fmt.Sprintf("failed to insert user: %v", err))
+		return nil, internalError("failed to insert user", err)
 	}
 
 	return user, nil
@@ -281,7 +282,7 @@ func (p *PostgresPlugin) GetUser(ctx context.Context, id string, attributes []st
 		if err == sql.ErrNoRows {
 			return nil, scim.ErrNotFound("User", id)
 		}
-		return nil, scim.ErrInternalServer(fmt.Sprintf("failed to get user: %v", err))
+		return nil, internalError("failed to get user", err)
 	}
 
 	return row.Data.User, nil
@@ -298,7 +299,7 @@ func (p *PostgresPlugin) ModifyUser(ctx context.Context, id string, patch *scim.
 	// Apply patch operations
 	patcher := scim.NewPatchProcessor()
 	if err := patcher.ApplyPatch(user, patch); err != nil {
-		return scim.ErrInvalidSyntax(fmt.Sprintf("failed to apply patch: %v", err))
+		return err // a *scim.SCIMError with the right status and scimType
 	}
 
 	// Update metadata
@@ -310,8 +311,8 @@ func (p *PostgresPlugin) ModifyUser(ctx context.Context, id string, patch *scim.
 	query := `UPDATE users SET username = $1, data = $2, updated_at = $3 WHERE id = $4`
 
 	userData := UserData{User: user}
-	if _, err := p.db.ExecContext(ctx, query, user.UserName, userData, now, user.ID); err != nil {
-		return scim.ErrInternalServer(fmt.Sprintf("failed to update user: %v", err))
+	if _, err := p.db.ExecContext(ctx, query, user.UserName, userData, now, id); err != nil {
+		return internalError("failed to update user", err)
 	}
 
 	return nil
@@ -321,12 +322,12 @@ func (p *PostgresPlugin) ModifyUser(ctx context.Context, id string, patch *scim.
 func (p *PostgresPlugin) DeleteUser(ctx context.Context, id string) error {
 	result, err := p.db.ExecContext(ctx, "DELETE FROM users WHERE id = $1", id)
 	if err != nil {
-		return scim.ErrInternalServer(fmt.Sprintf("failed to delete user: %v", err))
+		return internalError("failed to delete user", err)
 	}
 
 	rows, err := result.RowsAffected()
 	if err != nil {
-		return scim.ErrInternalServer(fmt.Sprintf("failed to get rows affected: %v", err))
+		return internalError("failed to get rows affected", err)
 	}
 
 	if rows == 0 {
@@ -376,7 +377,7 @@ func (p *PostgresPlugin) CreateGroup(ctx context.Context, group *scim.Group) (*s
 	// Check for existing displayName
 	err := p.db.GetContext(ctx, &exists, "SELECT EXISTS(SELECT 1 FROM groups WHERE display_name = $1)", group.DisplayName)
 	if err != nil {
-		return nil, scim.ErrInternalServer(fmt.Sprintf("failed to check existing displayName: %v", err))
+		return nil, internalError("failed to check existing displayName", err)
 	}
 
 	if exists {
@@ -399,7 +400,7 @@ func (p *PostgresPlugin) CreateGroup(ctx context.Context, group *scim.Group) (*s
 
 	groupData := GroupData{Group: group}
 	if _, err := p.db.ExecContext(ctx, query, group.ID, group.DisplayName, groupData, now, now); err != nil {
-		return nil, scim.ErrInternalServer(fmt.Sprintf("failed to insert group: %v", err))
+		return nil, internalError("failed to insert group", err)
 	}
 
 	return group, nil
@@ -414,7 +415,7 @@ func (p *PostgresPlugin) GetGroup(ctx context.Context, id string, attributes []s
 		if err == sql.ErrNoRows {
 			return nil, scim.ErrNotFound("Group", id)
 		}
-		return nil, scim.ErrInternalServer(fmt.Sprintf("failed to get group: %v", err))
+		return nil, internalError("failed to get group", err)
 	}
 
 	return row.Data.Group, nil
@@ -431,7 +432,7 @@ func (p *PostgresPlugin) ModifyGroup(ctx context.Context, id string, patch *scim
 	// Apply patch operations
 	patcher := scim.NewPatchProcessor()
 	if err := patcher.ApplyPatch(group, patch); err != nil {
-		return scim.ErrInvalidSyntax(fmt.Sprintf("failed to apply patch: %v", err))
+		return err // a *scim.SCIMError with the right status and scimType
 	}
 
 	// Update metadata
@@ -443,8 +444,8 @@ func (p *PostgresPlugin) ModifyGroup(ctx context.Context, id string, patch *scim
 	query := `UPDATE groups SET display_name = $1, data = $2, updated_at = $3 WHERE id = $4`
 
 	groupData := GroupData{Group: group}
-	if _, err := p.db.ExecContext(ctx, query, group.DisplayName, groupData, now, group.ID); err != nil {
-		return scim.ErrInternalServer(fmt.Sprintf("failed to update group: %v", err))
+	if _, err := p.db.ExecContext(ctx, query, group.DisplayName, groupData, now, id); err != nil {
+		return internalError("failed to update group", err)
 	}
 
 	return nil
@@ -454,12 +455,12 @@ func (p *PostgresPlugin) ModifyGroup(ctx context.Context, id string, patch *scim
 func (p *PostgresPlugin) DeleteGroup(ctx context.Context, id string) error {
 	result, err := p.db.ExecContext(ctx, "DELETE FROM groups WHERE id = $1", id)
 	if err != nil {
-		return scim.ErrInternalServer(fmt.Sprintf("failed to delete group: %v", err))
+		return internalError("failed to delete group", err)
 	}
 
 	rows, err := result.RowsAffected()
 	if err != nil {
-		return scim.ErrInternalServer(fmt.Sprintf("failed to get rows affected: %v", err))
+		return internalError("failed to get rows affected", err)
 	}
 
 	if rows == 0 {
@@ -478,4 +479,12 @@ func (p *PostgresPlugin) HealthCheck(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// internalError logs a database error for the operator and returns an error
+// whose text is safe to send to clients. The gateway sends the detail of a
+// *scim.SCIMError as it is, and database errors can name hosts, tables and queries.
+func internalError(action string, err error) error {
+	log.Printf("%s: %v", action, err)
+	return scim.ErrInternalServer(action)
 }
