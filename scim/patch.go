@@ -93,29 +93,52 @@ func isReadOnlyAttribute(name string) bool {
 	return false
 }
 
+// coreAttributeName returns the top-level core attribute a PATCH path or
+// attribute key refers to, in every spelling RFC 7644 section 3.10 allows: all
+// facets of an attribute name are case-insensitive, and the name may be
+// qualified with the core User or Group schema URN
+func coreAttributeName(name string) string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	for _, urn := range []string{SchemaUser, SchemaGroup} {
+		if rest, ok := strings.CutPrefix(n, strings.ToLower(urn)+":"); ok {
+			n = rest
+			break
+		}
+	}
+	if i := strings.IndexAny(n, ".["); i >= 0 {
+		n = n[:i]
+	}
+	return strings.TrimSpace(n)
+}
+
+// targetsReadOnlyAttribute reports whether a PATCH path or attribute key refers
+// to id or meta, in any spelling
+func targetsReadOnlyAttribute(name string) bool {
+	return isReadOnlyAttribute(coreAttributeName(name))
+}
+
+// isCoreSchemaURN reports whether name is the core User or Group schema URN,
+// which as a path or key holds core attributes
+func isCoreSchemaURN(name string) bool {
+	n := strings.TrimSpace(name)
+	return strings.EqualFold(n, SchemaUser) || strings.EqualFold(n, SchemaGroup)
+}
+
 // parseWritablePath parses a PATCH path and rejects paths into read-only attributes
 func parseWritablePath(pathStr string) (*Path, error) {
-	path, err := parsePath(pathStr)
-	if err != nil {
-		return nil, err
+	if targetsReadOnlyAttribute(pathStr) {
+		return nil, ErrMutability(fmt.Sprintf("attribute %s is read-only", coreAttributeName(pathStr)))
 	}
-
-	// A core attribute may be qualified with its schema URN, as in
-	// urn:ietf:params:scim:schemas:core:2.0:User:id
-	attr := path.Segments[0].Attribute
-	if (strings.EqualFold(attr, SchemaUser) || strings.EqualFold(attr, SchemaGroup)) && len(path.Segments) > 1 {
-		attr = path.Segments[1].Attribute
-	}
-	if isReadOnlyAttribute(attr) {
-		return nil, ErrMutability(fmt.Sprintf("attribute %s is read-only", attr))
-	}
-	return path, nil
+	return parsePath(pathStr)
 }
 
 // checkPatchOperations applies the gateway's rules to a PATCH request before a
 // plugin sees it, because a plugin may apply the operations without
 // PatchProcessor: paths must be valid and must not target id or meta, and id
 // and meta are removed from the value of an operation without a path.
+//
+// It recognises the spellings the gateway's own parsers understand. A plugin
+// that parses paths itself must still refuse id and meta in its own grammar.
 func checkPatchOperations(patch *PatchOp) *SCIMError {
 	for i, op := range patch.Operations {
 		if op.Path != "" {
@@ -125,20 +148,37 @@ func checkPatchOperations(patch *PatchOp) *SCIMError {
 				}
 				return ErrInvalidPath(err.Error())
 			}
+			// The core schema URN as a path holds core attributes
+			if isCoreSchemaURN(op.Path) {
+				patch.Operations[i].Value = withoutReadOnly(op.Value)
+			}
 			continue
 		}
 
-		if values, ok := op.Value.(map[string]any); ok {
-			filtered := make(map[string]any, len(values))
-			for key, value := range values {
-				if !isReadOnlyAttribute(key) {
-					filtered[key] = value
-				}
-			}
-			patch.Operations[i].Value = filtered
-		}
+		patch.Operations[i].Value = withoutReadOnly(op.Value)
 	}
 	return nil
+}
+
+// withoutReadOnly returns a copy of a PATCH value without id and meta, in any
+// spelling, also inside a value keyed by the core schema URN. The client's map
+// is not modified.
+func withoutReadOnly(value any) any {
+	values, ok := value.(map[string]any)
+	if !ok {
+		return value
+	}
+	filtered := make(map[string]any, len(values))
+	for key, v := range values {
+		switch {
+		case targetsReadOnlyAttribute(key):
+		case isCoreSchemaURN(key):
+			filtered[key] = withoutReadOnly(v)
+		default:
+			filtered[key] = v
+		}
+	}
+	return filtered
 }
 
 // addToRoot adds attributes to the resource root
@@ -167,7 +207,7 @@ func (pp *PatchProcessor) addToRoot(resource any, value any) error {
 	for key, val := range valueMap {
 		// Read-only attributes are ignored rather than rejected: clients such as
 		// Okta send the resource's id along with the attributes they change
-		if isReadOnlyAttribute(key) {
+		if targetsReadOnlyAttribute(key) {
 			continue
 		}
 

@@ -79,7 +79,8 @@ Built-in limits prevent resource exhaustion. The server enforces them, and `Serv
 ### Read-Only and Write-Only Attributes
 
 - `password` is never returned (RFC 7643 section 4.1.1) and is not part of the ETag. Filters or `sortBy` on it are rejected with 400, because matching on it would let a client recover it. A PUT without a password keeps the stored one.
-- `id` and `meta` are assigned by the service provider. A client-supplied `id` or `meta` is ignored on create. A PATCH path into them, also when qualified with the core schema URN, is rejected with 400 `mutability` before the plugin sees the request, and they are removed from the value of a PATCH operation without a path.
+- `id` and `meta` are assigned by the service provider. A client-supplied `id` or `meta` is ignored on create. A PATCH path into them, in any casing and also when qualified with the core schema URN, is rejected with 400 `mutability` before the plugin sees the request, and they are removed from the value of a PATCH operation without a path.
+- These checks recognise the spellings the gateway's own parsers understand. A plugin that parses PATCH paths, filters or `sortBy` itself must still refuse `id`, `meta` and `password` in its own grammar.
 
 ### Input Validation
 

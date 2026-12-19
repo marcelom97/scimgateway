@@ -568,3 +568,19 @@ func TestSearchLogsPluginErrors(t *testing.T) {
 		t.Errorf("search did not log the plugin error; logs:\n%s", logs.String())
 	}
 }
+
+// RFC 7644's bulk example sends PATCH data without "schemas"; v1.1.0 accepted it
+func TestBulkPatchWithoutSchemasIsAccepted(t *testing.T) {
+	h := newSecurityGateway(t, testutil.NewMemoryPlugin("sec"), nil)
+	id := createUser(t, h, "sec", map[string]any{"userName": "alice"})
+
+	bulk := send(t, h, "POST", "/sec/Bulk", map[string]any{
+		"schemas": []string{bulkSchema},
+		"Operations": []any{map[string]any{"method": "PATCH", "path": "/Users/" + id, "data": map[string]any{
+			"Operations": []any{map[string]any{"op": "replace", "path": "displayName", "value": "Alice"}},
+		}}},
+	})
+	if ops, _ := decodeBody(t, bulk)["Operations"].([]any); len(ops) != 1 || ops[0].(map[string]any)["status"] != "204" {
+		t.Errorf("bulk PATCH without schemas: %s, want operation status 204", bulk.Body.String())
+	}
+}

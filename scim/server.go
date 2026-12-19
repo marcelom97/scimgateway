@@ -592,7 +592,7 @@ func (s *Server) replaceUser(w http.ResponseWriter, r *http.Request, plugin Plug
 
 	// GET never returns the password, so a client that reads, edits and puts
 	// a user back does not send it. Keep the stored one rather than clear it.
-	if user.Password == "" {
+	if user.Password == "" && currentUser != nil {
 		user.Password = currentUser.Password
 	}
 

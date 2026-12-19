@@ -332,7 +332,12 @@ func (s *Server) bulkPatchUser(r *http.Request, plugin PluginGetter, id string, 
 		return resp
 	}
 
-	// The same checks as PATCH outside bulk, before the plugin sees the request
+	// The same checks as PATCH outside bulk, before the plugin sees the request.
+	// RFC 7644's bulk example sends PATCH data without "schemas", so it is not
+	// required here.
+	if len(patch.Schemas) == 0 {
+		patch.Schemas = []string{SchemaPatchOp}
+	}
 	if err := NewValidator().ValidatePatchOp(&patch); err != nil {
 		resp.Status = "400"
 		resp.Response = map[string]any{"detail": err.Error()}
@@ -365,7 +370,12 @@ func (s *Server) bulkPatchGroup(r *http.Request, plugin PluginGetter, id string,
 		return resp
 	}
 
-	// The same checks as PATCH outside bulk, before the plugin sees the request
+	// The same checks as PATCH outside bulk, before the plugin sees the request.
+	// RFC 7644's bulk example sends PATCH data without "schemas", so it is not
+	// required here.
+	if len(patch.Schemas) == 0 {
+		patch.Schemas = []string{SchemaPatchOp}
+	}
 	if err := NewValidator().ValidatePatchOp(&patch); err != nil {
 		resp.Status = "400"
 		resp.Response = map[string]any{"detail": err.Error()}

@@ -159,3 +159,83 @@ func TestBulkBodyLimitAppliesOnlyToBulkEndpoint(t *testing.T) {
 		t.Errorf("PUT /test/Users/Bulk with a 2 MiB body got 413; the bulk limit applies only to /{plugin}/Bulk")
 	}
 }
+
+// RFC 7644 section 3.10: every facet of an attribute name is case-insensitive.
+// The gateway check exists for plugins that apply PATCH themselves, so it must
+// recognise every spelling such a plugin would resolve to id or meta.
+func TestCheckPatchOperationsRecognisesAllSpellingsOfReadOnlyAttributes(t *testing.T) {
+	for _, path := range []string{
+		"id", "ID", " id ", "meta", "Meta.Created", "id[value pr]",
+		"URN:ietf:params:scim:schemas:core:2.0:User:id",
+		"urn:ietf:params:scim:schemas:core:2.0:user:id",
+		"urn:ietf:params:scim:schemas:core:2.0:USER:ID",
+		"urn:ietf:params:scim:schemas:core:2.0:user:meta",
+		"urn:ietf:params:scim:schemas:core:2.0:Group:meta.lastModified",
+	} {
+		patch := &PatchOp{Operations: []PatchOperation{{Op: "replace", Path: path, Value: "x"}}}
+		if err := checkPatchOperations(patch); err == nil || err.ScimType != ScimTypeMutability {
+			t.Errorf("path %q: got %v, want 400 mutability", path, err)
+		}
+	}
+
+	containers := []PatchOperation{
+		{Op: "replace", Value: map[string]any{"ID": "x", "urn:ietf:params:scim:schemas:core:2.0:User:id": "x", "displayName": "kept"}},
+		{Op: "replace", Value: map[string]any{"urn:ietf:params:scim:schemas:core:2.0:User": map[string]any{"id": "x", "meta": nil, "displayName": "kept"}}},
+		{Op: "replace", Path: "urn:ietf:params:scim:schemas:core:2.0:user", Value: map[string]any{"Id": "x", "META": nil, "displayName": "kept"}},
+	}
+	for _, op := range containers {
+		patch := &PatchOp{Operations: []PatchOperation{op}}
+		if err := checkPatchOperations(patch); err != nil {
+			t.Errorf("%+v: got %v, want nil", op, err)
+			continue
+		}
+		if got := mustJSON(t, patch.Operations[0].Value); strings.Contains(strings.ToLower(got), `"id"`) ||
+			strings.Contains(strings.ToLower(got), `"meta"`) || strings.Contains(got, `:id"`) || !strings.Contains(got, "kept") {
+			t.Errorf("%+v: value after the check = %s, want id and meta removed and displayName kept", op, got)
+		}
+	}
+
+	// The extension's own attributes are not the resource's id or meta
+	ext := &PatchOp{Operations: []PatchOperation{{Op: "replace", Path: enterpriseURN + ":department", Value: "Eng"}}}
+	if err := checkPatchOperations(ext); err != nil {
+		t.Errorf("extension attribute rejected: %v", err)
+	}
+}
+
+// The checks must see every spelling a plugin with its own filter or sort
+// engine might resolve to the password, including what the built-in parser
+// leaves unread at the end of a filter
+func TestPasswordQueryChecksCoverAllSpellings(t *testing.T) {
+	rejected := []QueryParams{
+		{SortBy: "password"},
+		{SortBy: "urn:ietf:params:scim:schemas:core:2.0:User:password"},
+		{SortBy: "PASSWORD"},
+		{Filter: "userName eq \"a\"\ror password sw \"S\""},
+		{Filter: "userName eq \"a\"\u00a0or password sw \"S\""},
+		{Filter: `userName eq "a" || password sw "S"`},
+	}
+	for _, params := range rejected {
+		if err := checkQueryAttributes(params); err == nil {
+			t.Errorf("%+v: accepted, want 400", params)
+		}
+	}
+
+	// A fully parsed filter is judged by its attributes, not its values
+	if err := checkQueryAttributes(QueryParams{Filter: `displayName co "password"`}); err != nil {
+		t.Errorf("filter with password only in a value rejected: %v", err)
+	}
+}
+
+// nilUserPlugin returns no user and no error from GetUser
+type nilUserPlugin struct{ *mockPlugin }
+
+func (p *nilUserPlugin) GetUser(context.Context, string, []string) (*User, error) { return nil, nil }
+
+func TestReplaceUserWithNilCurrentUserDoesNotPanic(t *testing.T) {
+	srv := NewServer("http://localhost", &mockPluginManager{plugin: &nilUserPlugin{newMockPlugin()}})
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequest("PUT", "/test/Users/1", strings.NewReader(`{"userName":"alice"}`)))
+	if w.Code >= 500 && w.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d", w.Code)
+	}
+}

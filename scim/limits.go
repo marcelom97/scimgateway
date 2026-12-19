@@ -86,19 +86,27 @@ func normalizePaging(params *QueryParams) {
 // checkQueryAttributes rejects a filter or sortBy on an attribute that is never
 // returned. The password is write-only (RFC 7643 section 4.1.1), and matching or
 // ordering on it would let a client recover it one guess at a time.
+//
+// It recognises the spellings the gateway's own parser understands. A plugin
+// that parses filters or sortBy itself must still refuse the password.
 func checkQueryAttributes(params QueryParams) *SCIMError {
-	if pathReferencesAttribute(params.SortBy, "password") {
+	// sortBy is a single attribute name, so any mention of password is one,
+	// also qualified with the core schema URN
+	if passwordToken.MatchString(params.SortBy) {
 		return ErrInvalidValue("sortBy cannot use the password attribute")
 	}
 	if params.Filter == "" {
 		return nil
 	}
 
-	filter, err := NewFilterParser(params.Filter).Parse()
-	if err != nil {
-		// The built-in parser cannot read this filter, but a plugin may (for
-		// example URN-qualified attribute names), so it is passed on unless it
-		// mentions the password anywhere
+	parser := NewFilterParser(params.Filter)
+	filter, err := parser.Parse()
+	parser.skipWhitespace()
+	if err != nil || parser.pos < len(parser.input) {
+		// The built-in parser could not read all of this filter, but a plugin
+		// may (for example URN-qualified attribute names), so it is passed on
+		// unless it mentions the password anywhere. That includes what the
+		// parser left unread at the end.
 		if passwordToken.MatchString(params.Filter) {
 			return ErrInvalidFilter("filter cannot use the password attribute")
 		}

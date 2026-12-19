@@ -340,7 +340,8 @@ The gateway also protects your plugin from some client input:
 
 - `CreateUser` and `CreateGroup` get no `id` or `meta` from a POST: the client's values are cleared, so the plugin assigns them. On PUT, `id` is the one from the URL.
 - A PATCH whose path is malformed or targets `id` or `meta` is rejected before your plugin sees it, and `id` and `meta` are removed from the value of an operation without a path. Still update your backend by the `id` argument, not by the patched resource's `ID`.
-- `password` is removed from every response, and filters or `sortBy` on it are rejected. A PUT without a password passes the stored password to `CreateUser`, so the client does not clear it by omission.
+- `password` is removed from every response, and filters or `sortBy` on it are rejected. A PUT without a password passes the password your `GetUser` returned to `CreateUser`, so the client does not clear it by omission. If you store password hashes, return an empty `Password` from `GetUser`, or the hash would be stored as a new password.
+- These checks recognise the spellings the gateway's own parsers understand. If your plugin parses PATCH paths, filters or `sortBy` itself, it must still refuse `id`, `meta` and `password` in its own grammar.
 - The gateway does not modify the objects your plugin returns, so returning a stored object is safe from the gateway's side. Your plugin must still not modify an object it has returned while a request may be reading it.
 
 ### 5. Context Handling
