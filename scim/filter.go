@@ -505,6 +505,12 @@ func (p *FilterParser) parseValue() (any, error) {
 // multi-valued attribute it matches when any value does (RFC 7644 section
 // 3.4.2.2), and a complex value is compared by its "value" sub-attribute.
 func (ae *AttributeExpression) Matches(resource any) bool {
+	return ae.matches(resource, isIdentifierPath(ae.AttributePath))
+}
+
+// matches evaluates the expression; exact compares strings with case, as
+// for identifiers
+func (ae *AttributeExpression) matches(resource any, exact bool) bool {
 	// pr, and eq or ne with null, ask whether the attribute has a value:
 	// x eq null is not (x pr), and x ne null is x pr
 	if ae.Operator == "pr" || (ae.Value == nil && (ae.Operator == "eq" || ae.Operator == "ne")) {
@@ -518,11 +524,85 @@ func (ae *AttributeExpression) Matches(resource any) bool {
 		return false
 	}
 
+	compare := compareValues
+	if exact {
+		compare = compareValuesCaseExact
+	}
 	switch ae.Operator {
 	case "ne":
-		return !slices.ContainsFunc(values, func(v any) bool { return compareEqual(simpleValue(v), ae.Value) })
+		return !slices.ContainsFunc(values, func(v any) bool { return compare("eq", simpleValue(v), ae.Value) })
 	}
-	return slices.ContainsFunc(values, func(v any) bool { return compareValues(ae.Operator, simpleValue(v), ae.Value) })
+	return slices.ContainsFunc(values, func(v any) bool { return compare(ae.Operator, simpleValue(v), ae.Value) })
+}
+
+// isIdentifierPath reports whether a filter path names an identifier, which
+// is case-exact (RFC 7643 section 3.1): id, and the value or $ref of a
+// member or group reference. Other strings compare without case.
+func isIdentifierPath(path string) bool {
+	p := strings.ToLower(strings.TrimSpace(path))
+	for _, urn := range []string{SchemaUser, SchemaGroup} {
+		p = strings.TrimPrefix(p, strings.ToLower(urn)+":")
+	}
+	switch p {
+	case "id", "members.value", "members.$ref", "groups.value", "groups.$ref":
+		return true
+	}
+	return false
+}
+
+// referenceAttributes hold member and group references, whose value and $ref
+// are identifiers
+var referenceAttributes = map[string]bool{"members": true, "groups": true}
+
+// matchesReference evaluates a value filter on one member or group reference:
+// as Matches, but value and $ref compare with case
+func matchesReference(f Filter, resource any) bool {
+	switch x := f.(type) {
+	case *AttributeExpression:
+		p := strings.ToLower(strings.TrimSpace(x.AttributePath))
+		return x.matches(resource, p == "value" || p == "$ref")
+	case *LogicalExpression:
+		switch x.Operator {
+		case "and":
+			return matchesReference(x.Left, resource) && matchesReference(x.Right, resource)
+		case "or":
+			return matchesReference(x.Left, resource) || matchesReference(x.Right, resource)
+		case "not":
+			return !matchesReference(x.Left, resource)
+		}
+		return false
+	case *GroupExpression:
+		return matchesReference(x.Filter, resource)
+	}
+	return f.Matches(resource)
+}
+
+// compareValuesCaseExact is compareValues with strings compared with case
+func compareValuesCaseExact(op string, a, b any) bool {
+	aStr, aIsStr := simpleValue(a).(string)
+	bStr, bIsStr := simpleValue(b).(string)
+	if !aIsStr || !bIsStr {
+		return compareValues(op, a, b)
+	}
+	switch op {
+	case "eq":
+		return aStr == bStr
+	case "co":
+		return strings.Contains(aStr, bStr)
+	case "sw":
+		return strings.HasPrefix(aStr, bStr)
+	case "ew":
+		return strings.HasSuffix(aStr, bStr)
+	case "gt":
+		return aStr > bStr
+	case "ge":
+		return aStr >= bStr
+	case "lt":
+		return aStr < bStr
+	case "le":
+		return aStr <= bStr
+	}
+	return false
 }
 
 // Matches checks if a logical expression matches a resource
@@ -649,9 +729,13 @@ func attributeValuesFor(resource any, path string, presence bool) ([]any, bool) 
 		if err != nil || filter == nil {
 			return nil, false
 		}
+		match := filter.Matches
+		if n := len(fp.attrs); fp.schema == "" && n > 0 && referenceAttributes[strings.ToLower(fp.attrs[n-1])] {
+			match = func(v any) bool { return matchesReference(filter, v) }
+		}
 		matched := values[:0:0]
 		for _, v := range values {
-			if filter.Matches(v) {
+			if match(v) {
 				matched = append(matched, v)
 			}
 		}

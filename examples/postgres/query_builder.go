@@ -197,6 +197,20 @@ func (qb *QueryBuilder) attributeClause(expr *scim.AttributeExpression) string {
 		return ""
 	}
 
+	// id is case-exact (RFC 7643 section 3.1), as the gateway compares it
+	if strings.EqualFold(strings.TrimSpace(expr.AttributePath), "id") {
+		value, isString := expr.Value.(string)
+		switch {
+		case isString && expr.Operator == "eq":
+			return fmt.Sprintf("%s = %s", sqlPath, qb.nextParam(value))
+		case isString && expr.Operator == "ne":
+			return fmt.Sprintf("NOT COALESCE(%s = %s, false)", sqlPath, qb.nextParam(value))
+		default:
+			qb.untranslated = true // other comparisons of id are left to the gateway
+			return ""
+		}
+	}
+
 	switch expr.Operator {
 	case "eq":
 		return qb.buildEqualityClause(sqlPath, expr.Value, true)

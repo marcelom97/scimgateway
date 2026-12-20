@@ -429,6 +429,12 @@ func elementMatcher(filter Filter, attrType reflect.Type) func(any) bool {
 		return filter.Matches
 	}
 	elemType := attrType.Elem()
+	match := filter.Matches
+	// The value and $ref of member and group references are identifiers,
+	// which compare with case
+	if elemType == reflect.TypeFor[MemberRef]() || elemType == reflect.TypeFor[GroupRef]() {
+		match = func(v any) bool { return matchesReference(filter, v) }
+	}
 	return func(elem any) bool {
 		data, err := json.Marshal(elem)
 		if err != nil {
@@ -436,9 +442,9 @@ func elementMatcher(filter Filter, attrType reflect.Type) func(any) bool {
 		}
 		typed := reflect.New(elemType)
 		if err := json.Unmarshal(data, typed.Interface()); err != nil {
-			return filter.Matches(elem)
+			return match(elem)
 		}
-		return filter.Matches(typed.Interface())
+		return match(typed.Interface())
 	}
 }
 

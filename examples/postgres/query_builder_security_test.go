@@ -219,3 +219,12 @@ func TestQueryBuilderPathPastSimpleAttributeDoesNotPanic(t *testing.T) {
 		}()
 	}
 }
+
+// id is case-exact (RFC 7643 section 3.1), as the gateway compares it
+func TestQueryBuilderComparesIDWithCase(t *testing.T) {
+	qb := NewQueryBuilder("users", "data", UserAttributeMapping)
+	query, args := qb.Build(scim.QueryParams{Filter: `id eq "AbC"`})
+	if !strings.Contains(query, "WHERE id = ?") || len(args) != 1 || args[0] != "AbC" {
+		t.Errorf("query %s args %v, want id compared with case", query, args)
+	}
+}
