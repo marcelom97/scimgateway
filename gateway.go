@@ -36,6 +36,7 @@ type Gateway struct {
 	// registrations behind a pointer keeps Gateway comparable, as it was
 	reg *registrations
 
+	initMu     sync.Mutex // serialises Initialize
 	mu         sync.Mutex
 	httpServer *http.Server // the server Start runs, for Shutdown
 	stopped    bool         // Shutdown was called
@@ -77,9 +78,13 @@ func (g *Gateway) RegisterPlugin(p plugin.Plugin) {
 	g.reg.mu.Lock()
 	defer g.reg.mu.Unlock()
 	g.reg.count[p.Name()]++
-	// A plugin registered with RegisterPluginWithAuth keeps its authenticator
-	// when a new instance is registered under its name
+	// A plugin registered with RegisterPluginWithAuth keeps its
+	// authenticator, the one it has now, when a new instance is registered
+	// under its name
 	if authenticator, ok := g.reg.authenticators[p.Name()]; ok {
+		if current, has := g.pluginManager.GetAuthenticator(p.Name()); has {
+			authenticator = current
+		}
 		g.pluginManager.RegisterWithAuthenticator(p, authenticator)
 		return
 	}
@@ -166,6 +171,9 @@ func (g *Gateway) SetLogger(logger *slog.Logger) {
 
 // Initialize initializes the gateway (must be called before Start)
 func (g *Gateway) Initialize() error {
+	g.initMu.Lock()
+	defer g.initMu.Unlock()
+
 	// Validate configuration first
 	if err := g.validateConfig(); err != nil {
 		g.logger.Error("configuration validation failed", "error", err)

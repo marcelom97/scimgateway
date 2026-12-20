@@ -197,3 +197,42 @@ func TestServeHTTPDuringInitialize(t *testing.T) {
 	}
 	<-done
 }
+
+// Re-registering an instance used the authenticator cached at the first
+// registration, bringing back a credential replaced since
+func TestReRegistrationUsesTheCurrentAuthenticator(t *testing.T) {
+	gw := New(baseConfig())
+	if err := gw.RegisterPluginWithAuth(testutil.NewMemoryPlugin("p"), auth.NewBearerAuthenticator("old")); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	gw.PluginManager().RegisterWithAuthenticator(testutil.NewMemoryPlugin("p"), auth.NewBearerAuthenticator("new"))
+	gw.RegisterPlugin(testutil.NewMemoryPlugin("p"))
+	for token, want := range map[string]int{"old": http.StatusUnauthorized, "new": http.StatusOK} {
+		req := httptest.NewRequest("GET", "/p/Users", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		gw.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Errorf("token %s: %d, want %d", token, w.Code, want)
+		}
+	}
+}
+
+// Two Start calls on a gateway that is not initialized both initialize it;
+// that must not race. Run with -race.
+func TestConcurrentInitialize(t *testing.T) {
+	gw := New(baseConfig(config.PluginConfig{Name: "p", Auth: &config.AuthConfig{Type: "none"}}))
+	gw.RegisterPlugin(testutil.NewMemoryPlugin("p"))
+	done := make(chan error, 2)
+	for range 2 {
+		go func() { done <- gw.Initialize() }()
+	}
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+}
