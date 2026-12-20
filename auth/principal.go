@@ -31,6 +31,10 @@ type Principal struct {
 // with its own Authenticate. Such a type gives no principal unless it
 // implements AuthenticatePrincipal itself.
 //
+// A type that embeds a PrincipalAuthenticator of your own gets its
+// AuthenticatePrincipal promoted, which then decides; to add checks, override
+// AuthenticatePrincipal too, not only Authenticate.
+//
 // Use the principal for auditing and for choosing data, such as a tenant. The
 // gateway has already decided that the request is allowed.
 type PrincipalAuthenticator interface {
@@ -46,7 +50,8 @@ func WithPrincipal(ctx context.Context, p Principal) context.Context {
 }
 
 // FromContext returns the principal the authentication middleware stored for
-// the request, if its authenticator is a PrincipalAuthenticator
+// the request. There is one when the plugin's authenticator is a built-in
+// one or a PrincipalAuthenticator, and the request was accepted.
 func FromContext(ctx context.Context) (Principal, bool) {
 	p, ok := ctx.Value(principalKey{}).(Principal)
 	return p, ok

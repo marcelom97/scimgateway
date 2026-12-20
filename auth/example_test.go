@@ -9,13 +9,14 @@ import (
 	"github.com/marcelom97/scimgateway/auth"
 )
 
-// The middleware stores the caller that a PrincipalAuthenticator accepted in
-// the request context; plugin calls receive that context
+// The middleware stores the caller that the authenticator accepted in the
+// request context; plugin calls receive that context
 func ExampleFromContext() {
 	handler := auth.Middleware(auth.NewBasicAuthenticator("provisioner", "pw"))(
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			caller, _ := auth.FromContext(r.Context())
-			fmt.Println(caller.Scheme, caller.Subject)
+			if caller, ok := auth.FromContext(r.Context()); ok {
+				fmt.Println(caller.Scheme, caller.Subject)
+			}
 		}))
 
 	req := httptest.NewRequest("GET", "/hr/Users", nil)

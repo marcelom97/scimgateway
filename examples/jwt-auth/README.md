@@ -102,9 +102,11 @@ cfg := &config.Config{
 `JWTAuthenticator` implements `auth.PrincipalAuthenticator`, so the gateway stores the token's subject and claims in the request context that every plugin call receives:
 
 ```go
-principal, _ := auth.FromContext(ctx)
-clientID := principal.Subject          // the token's "sub"
-tenant, _ := principal.Claims["tid"].(string)
+if principal, ok := auth.FromContext(ctx); ok {
+    clientID := principal.Subject          // the token's "sub"
+    tenant, _ := principal.Claims["tid"].(string)
+    // ...
+}
 ```
 
 `ClaimsFromContext(ctx)` returns the same claims as `jwt.MapClaims`.

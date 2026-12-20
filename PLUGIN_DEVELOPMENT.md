@@ -630,7 +630,7 @@ func TestMyPlugin(t *testing.T) {
 
 It checks that a missing resource is `scim.ErrNotFound`, that `userName` is unique without case on create and rename, that a PATCH cannot remove `userName`, that returned resources are copies, and that a PATCH which fails changes nothing. The memory, SQLite and PostgreSQL examples pass it.
 
-The caller's identity, when the authenticator implements `auth.PrincipalAuthenticator`, is in every method's `ctx`: `caller, _ := auth.FromContext(ctx)`.
+The caller's identity is in every method's `ctx` when the plugin's authenticator is a built-in one or implements `auth.PrincipalAuthenticator`: `if caller, ok := auth.FromContext(ctx); ok { ... }`.
 
 ### Your own tests
 
