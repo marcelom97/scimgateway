@@ -344,7 +344,7 @@ func SortResources[T any](resources []T, sortBy, sortOrder string) []T {
 	for i := range sorted {
 		pairs[i] = resourceValue{
 			resource: sorted[i],
-			value:    getAttributeValue(sorted[i], sortBy),
+			value:    sortValue(sorted[i], sortBy),
 		}
 	}
 
@@ -365,18 +365,67 @@ func SortResources[T any](resources []T, sortBy, sortOrder string) []T {
 	return sorted
 }
 
+// sortValue returns the value a resource is sorted by (RFC 7644 section
+// 3.4.2.3): for a multi-valued attribute its primary value, if any, or else
+// its first value. It is nil when the resource has no value.
+func sortValue(resource any, sortBy string) any {
+	fp, ok := splitFilterPath(sortBy)
+	if !ok || fp.filter != "" {
+		return presentOrNil(getAttributeValue(resource, sortBy))
+	}
+	values := []any{resource}
+	if fp.schema != "" {
+		values = step(values, fp.schema, true)
+	}
+	for _, attr := range fp.attrs {
+		values = step(values, attr, true)
+		if len(values) > 1 {
+			values = []any{primaryOrFirst(values)}
+		}
+	}
+	for _, v := range values {
+		if isPresent(v) {
+			return presentOrNil(simpleValue(v))
+		}
+	}
+	return nil
+}
+
+// primaryOrFirst returns the value of a multi-valued attribute marked
+// primary, or else the first
+func primaryOrFirst(values []any) any {
+	for _, v := range values {
+		for _, p := range step([]any{v}, "primary", false) {
+			if compareEqual(p, true) {
+				return v
+			}
+		}
+	}
+	return values[0]
+}
+
+// presentOrNil returns nil for a value pr does not count, such as ""
+func presentOrNil(v any) any {
+	if !isPresent(v) {
+		return nil
+	}
+	return v
+}
+
 // compareForSort compares two values for sorting.
 //
 // Returns -1 if a < b, 0 if a == b, 1 if a > b.
 func compareForSort(a, b any) int {
+	// A resource with no value sorts after every value, so last when
+	// ascending and first when descending (RFC 7644 section 3.4.2.3)
 	if a == nil && b == nil {
 		return 0
 	}
 	if a == nil {
-		return -1
+		return 1
 	}
 	if b == nil {
-		return 1
+		return -1
 	}
 
 	// Strings sort ignoring case: userName and most other attributes are not
