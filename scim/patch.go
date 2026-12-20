@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -131,6 +132,10 @@ func applyWithoutPath(doc map[string]any, resourceType reflect.Type, op string, 
 			if err != nil {
 				return err
 			}
+			// Unknown attributes are ignored, as plain keys are
+			if path.readOnly() || !pathExists(resourceType, path) {
+				continue
+			}
 			if err := setAtPath(doc, resourceType, op, path, v); err != nil {
 				return err
 			}
@@ -228,7 +233,7 @@ func setAtPath(doc map[string]any, resourceType reflect.Type, op string, path *p
 		values := asList(value)
 		if op == "add" {
 			list, _ := existing.([]any)
-			obj[key] = appendMissing(list, values)
+			obj[key] = appendMissing(list, values, identifiedByValue(path.attr))
 		} else {
 			obj[key] = values
 		}
@@ -399,14 +404,7 @@ func removeAtPath(doc map[string]any, resourceType reflect.Type, path *patchPath
 
 	case withValue && multi:
 		list, _ := existing.([]any)
-		remove := asList(value)
-		kept := make([]any, 0, len(list))
-		for _, elem := range list {
-			if !slices.ContainsFunc(remove, func(r any) bool { return sameValue(elem, r) }) {
-				kept = append(kept, elem)
-			}
-		}
-		obj[key] = kept
+		obj[key] = removeValues(list, asList(value), identifiedByValue(path.attr))
 
 	default:
 		delete(obj, key)
@@ -467,10 +465,10 @@ func parsePatchPath(pathStr string) (*patchPath, error) {
 		// A known schema URN, alone or followed by ":" and an attribute.
 		// The URN itself contains dots ("2.0"), so it is matched as a whole.
 		for _, urn := range knownSchemas {
-			if strings.EqualFold(head, urn) && head == p {
+			if asciiEqualFold(head, urn) && head == p {
 				return &patchPath{schema: urn}, nil
 			}
-			if len(head) > len(urn) && strings.EqualFold(head[:len(urn)], urn) && head[len(urn)] == ':' {
+			if len(head) > len(urn) && asciiEqualFold(head[:len(urn)], urn) && head[len(urn)] == ':' {
 				path.schema = urn
 				rest = p[len(urn)+1:]
 				break
@@ -495,32 +493,75 @@ func parsePatchPath(pathStr string) (*patchPath, error) {
 
 	attr := parts[0]
 	if open := strings.IndexByte(attr, '['); open >= 0 {
-		if open == 0 || !strings.HasSuffix(attr, "]") {
+		if open == 0 || !strings.HasSuffix(attr, "]") || strings.Count(attr, "[") != 1 || strings.Count(attr, "]") != 1 {
 			return nil, ErrInvalidPath(fmt.Sprintf("invalid attribute in path %q", pathStr))
 		}
 		filterStr := strings.TrimSpace(attr[open+1 : len(attr)-1])
 		if filterStr == "" {
 			return nil, ErrInvalidFilter(fmt.Sprintf("empty filter in path %q", pathStr))
 		}
-		filter, err := NewFilterParser(filterStr).Parse()
+		parser := NewFilterParser(filterStr)
+		filter, err := parser.Parse()
 		if err != nil {
 			return nil, ErrInvalidFilter(fmt.Sprintf("invalid filter in path %q: %v", pathStr, err))
+		}
+		// A filter followed by anything the parser did not read would be
+		// applied without it, and select more values than the client meant
+		if parser.skipWhitespace(); parser.pos < len(parser.input) {
+			return nil, ErrInvalidFilter(fmt.Sprintf("unexpected input after the filter in path %q", pathStr))
 		}
 		path.filter = filter
 		attr = attr[:open]
 	}
-	path.attr = strings.TrimSpace(attr)
-	if path.attr == "" {
-		return nil, ErrInvalidPath(fmt.Sprintf("empty attribute name in path %q", pathStr))
+	path.attr = attr
+	if !isAttributeName(path.attr) {
+		return nil, ErrInvalidPath(fmt.Sprintf("invalid attribute name in path %q", pathStr))
 	}
 
 	if len(parts) == 2 {
-		path.sub = strings.TrimSpace(parts[1])
-		if path.sub == "" || strings.ContainsAny(path.sub, "[]") {
+		path.sub = parts[1]
+		if !isAttributeName(path.sub) {
 			return nil, ErrInvalidPath(fmt.Sprintf("invalid sub-attribute in path %q", pathStr))
 		}
 	}
+	if path.schema != "" && !schemaURNPattern.MatchString(path.schema) {
+		return nil, ErrInvalidPath(fmt.Sprintf("invalid schema URN in path %q", pathStr))
+	}
 	return path, nil
+}
+
+// readOnly reports whether the path targets id or meta of the resource itself.
+// It is decided on the parsed path, so every spelling the parser accepts is
+// covered, not only the ones a string comparison anticipates.
+func (p *patchPath) readOnly() bool {
+	return (p.schema == "" || isCoreSchemaURN(p.schema)) && isReadOnlyAttribute(p.attr)
+}
+
+// pathExists reports whether the resource has the attribute a path names.
+// Inside an extension object any attribute exists.
+func pathExists(resourceType reflect.Type, p *patchPath) bool {
+	t := resourceType
+	if p.schema != "" && !isCoreSchemaURN(p.schema) {
+		var ok bool
+		if t, _, ok = jsonField(resourceType, p.schema); !ok {
+			return false
+		}
+	}
+	if p.attr == "" {
+		return true
+	}
+	_, _, ok := jsonField(t, p.attr)
+	return ok
+}
+
+// attributeNamePattern is ATTRNAME of RFC 7644 section 3.10, plus "$ref"
+var attributeNamePattern = regexp.MustCompile(`^(\$ref|[A-Za-z][A-Za-z0-9_-]*)$`)
+
+// schemaURNPattern allows the ASCII characters of a schema URN, and no spaces
+var schemaURNPattern = regexp.MustCompile(`^[A-Za-z0-9:._-]+$`)
+
+func isAttributeName(name string) bool {
+	return attributeNamePattern.MatchString(name)
 }
 
 // jsonField returns the type and JSON name of the field of t that holds the
@@ -554,7 +595,7 @@ func jsonField(t reflect.Type, name string) (reflect.Type, string, bool) {
 				jsonName = n
 			}
 		}
-		if strings.EqualFold(jsonName, name) {
+		if asciiEqualFold(jsonName, name) {
 			return field.Type, jsonName, true
 		}
 	}
@@ -575,7 +616,7 @@ func findKey(obj map[string]any, name, fallback string) string {
 		return name
 	}
 	for key := range obj {
-		if strings.EqualFold(key, name) {
+		if asciiEqualFold(key, name) {
 			return key
 		}
 	}
@@ -608,31 +649,67 @@ func asList(value any) []any {
 	return []any{value}
 }
 
+// identifiedByValue reports whether the values of a multi-valued attribute are
+// identified by their "value" sub-attribute alone. A group member is the same
+// member whatever its display name; other values are the same when equal.
+func identifiedByValue(attr string) bool {
+	return asciiEqualFold(attr, "members")
+}
+
+// valueKey returns a key that identifies a value of a multi-valued attribute,
+// so that membership can be checked with a map instead of a scan
+func valueKey(value any, byValue bool) string {
+	if obj, ok := value.(map[string]any); ok && byValue {
+		if v, ok := obj[findKey(obj, "value", "value")]; ok {
+			return "v:" + canonicalJSON(v)
+		}
+	}
+	return "j:" + canonicalJSON(value)
+}
+
+// canonicalJSON encodes a JSON value with sorted object keys
+func canonicalJSON(value any) string {
+	data, _ := json.Marshal(value)
+	return string(data)
+}
+
 // appendMissing appends the values that list does not already contain
 // (RFC 7644 section 3.5.2.1: adding a value that exists makes no change)
-func appendMissing(list, values []any) []any {
+func appendMissing(list, values []any, byValue bool) []any {
+	present := make(map[string]bool, len(list)+len(values))
+	for _, existing := range list {
+		present[valueKey(existing, byValue)] = true
+	}
 	for _, v := range values {
-		if !slices.ContainsFunc(list, func(existing any) bool { return sameValue(existing, v) }) {
+		if key := valueKey(v, byValue); !present[key] {
+			present[key] = true
 			list = append(list, v)
 		}
 	}
 	return list
 }
 
-// sameValue reports whether two values of a multi-valued attribute are the
-// same. Complex values with a "value" sub-attribute, such as group members,
-// are the same when their "value" is.
-func sameValue(a, b any) bool {
-	aObj, aIsObj := a.(map[string]any)
-	bObj, bIsObj := b.(map[string]any)
-	if aIsObj && bIsObj {
-		av, aHas := aObj[findKey(aObj, "value", "value")]
-		bv, bHas := bObj[findKey(bObj, "value", "value")]
-		if aHas && bHas {
-			return reflect.DeepEqual(av, bv)
+// removeValues removes the given values from list. A value that has only a
+// "value" sub-attribute, as Microsoft Entra ID sends members to remove, matches
+// by that sub-attribute.
+func removeValues(list, remove []any, byValue bool) []any {
+	keys := make(map[string]bool, len(remove))
+	for _, r := range remove {
+		matchByValue := byValue
+		if obj, ok := r.(map[string]any); ok && len(obj) == 1 {
+			matchByValue = true
 		}
+		keys[valueKey(r, matchByValue)] = true
 	}
-	return reflect.DeepEqual(a, b)
+
+	kept := make([]any, 0, len(list))
+	for _, elem := range list {
+		if keys[valueKey(elem, true)] || keys[valueKey(elem, false)] {
+			continue
+		}
+		kept = append(kept, elem)
+	}
+	return kept
 }
 
 // valuesFromFilter returns the attributes a filter's equality comparisons set,
@@ -720,11 +797,32 @@ var readOnlyAttributes = []string{"id", "meta"}
 
 func isReadOnlyAttribute(name string) bool {
 	for _, attr := range readOnlyAttributes {
-		if strings.EqualFold(name, attr) {
+		if asciiEqualFold(name, attr) {
 			return true
 		}
 	}
 	return false
+}
+
+// asciiEqualFold compares names case-insensitively in ASCII only. Attribute
+// names and schema URNs are ASCII; Unicode folding would let "ſ" match "s".
+func asciiEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		ca, cb := a[i], b[i]
+		if 'A' <= ca && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if 'A' <= cb && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
 }
 
 // coreAttributeName returns the top-level core attribute a PATCH path or
@@ -755,7 +853,7 @@ func targetsReadOnlyAttribute(name string) bool {
 // which as a path or key holds core attributes
 func isCoreSchemaURN(name string) bool {
 	n := strings.TrimSpace(name)
-	return strings.EqualFold(n, SchemaUser) || strings.EqualFold(n, SchemaGroup)
+	return asciiEqualFold(n, SchemaUser) || asciiEqualFold(n, SchemaGroup)
 }
 
 // parseWritablePath parses a PATCH path and rejects paths into read-only attributes
@@ -763,7 +861,14 @@ func parseWritablePath(pathStr string) (*patchPath, error) {
 	if targetsReadOnlyAttribute(pathStr) {
 		return nil, ErrMutability(fmt.Sprintf("attribute %s is read-only", coreAttributeName(pathStr)))
 	}
-	return parsePatchPath(pathStr)
+	path, err := parsePatchPath(pathStr)
+	if err != nil {
+		return nil, err
+	}
+	if path.readOnly() {
+		return nil, ErrMutability(fmt.Sprintf("attribute %s is read-only", path.attr))
+	}
+	return path, nil
 }
 
 // checkPatchOperations applies the gateway's rules to a PATCH request before a
@@ -784,12 +889,20 @@ func checkPatchOperations(patch *PatchOp) *SCIMError {
 			}
 			// The core schema URN as a path holds core attributes
 			if isCoreSchemaURN(op.Path) {
-				patch.Operations[i].Value = withoutReadOnly(op.Value)
+				value, scimErr := withoutReadOnly(op.Value)
+				if scimErr != nil {
+					return scimErr
+				}
+				patch.Operations[i].Value = value
 			}
 			continue
 		}
 
-		patch.Operations[i].Value = withoutReadOnly(op.Value)
+		value, scimErr := withoutReadOnly(op.Value)
+		if scimErr != nil {
+			return scimErr
+		}
+		patch.Operations[i].Value = value
 	}
 	return nil
 }
@@ -797,22 +910,41 @@ func checkPatchOperations(patch *PatchOp) *SCIMError {
 // withoutReadOnly returns a copy of a PATCH value without id and meta, in any
 // spelling, also inside a value keyed by the core schema URN. The client's map
 // is not modified.
-func withoutReadOnly(value any) any {
+//
+// A key shaped like a path is parsed, and its read-only status decided on the
+// parsed path; a key that does not parse is an error.
+func withoutReadOnly(value any) (any, *SCIMError) {
 	values, ok := value.(map[string]any)
 	if !ok {
-		return value
+		return value, nil
 	}
 	filtered := make(map[string]any, len(values))
 	for key, v := range values {
 		switch {
 		case targetsReadOnlyAttribute(key):
 		case isCoreSchemaURN(key):
-			filtered[key] = withoutReadOnly(v)
+			inner, err := withoutReadOnly(v)
+			if err != nil {
+				return nil, err
+			}
+			filtered[key] = inner
+		case strings.ContainsAny(key, ".:["):
+			path, err := parsePatchPath(key)
+			if err != nil {
+				scimErr, _ := asSCIMError(err)
+				if scimErr == nil {
+					scimErr = ErrInvalidPath(err.Error())
+				}
+				return nil, scimErr
+			}
+			if !path.readOnly() {
+				filtered[key] = v
+			}
 		default:
 			filtered[key] = v
 		}
 	}
-	return filtered
+	return filtered, nil
 }
 
 // invalidValueError reports a value that does not fit the attribute as the

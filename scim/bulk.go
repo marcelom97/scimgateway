@@ -259,6 +259,9 @@ func runBulkOperation[T any](s *Server, bc *bulkContext, kind bulkKind[T], resp 
 			user.Active = Bool(true) // as POST /Users does
 		}
 		created, err := kind.create(ctx, resource)
+		if err == nil && created == nil {
+			err = errNoResource
+		}
 		if err != nil {
 			return s.bulkFailure(bc, resp, err, http.StatusInternalServerError, "internalError")
 		}
@@ -280,6 +283,9 @@ func runBulkOperation[T any](s *Server, bc *bulkContext, kind bulkKind[T], resp 
 			return s.bulkFailure(bc, resp, err, http.StatusNotFound, "")
 		}
 		replaced, err := kind.replace(ctx, id, existing, resource)
+		if err == nil && replaced == nil {
+			err = errNoResource
+		}
 		if err != nil {
 			return s.bulkFailure(bc, resp, err, http.StatusInternalServerError, "internalError")
 		}

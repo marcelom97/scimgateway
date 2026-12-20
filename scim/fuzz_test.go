@@ -61,10 +61,23 @@ func FuzzPatchPath(f *testing.F) {
 		f.Add(seed)
 	}
 
+	f.Add(SchemaUser + " :id")
+	f.Add("urn:ietf:paramſ:scim:schemas:core:2.0:User:meta")
+
 	f.Fuzz(func(t *testing.T, path string) {
 		for _, op := range []string{"add", "replace", "remove"} {
-			patch := &PatchOp{Operations: []PatchOperation{{Op: op, Path: path, Value: "x"}}}
-			_ = NewPatchProcessor().ApplyPatch(fuzzUser(), patch)
+			for _, patchOp := range []PatchOperation{
+				{Op: op, Path: path, Value: "x"},
+				{Op: op, Value: map[string]any{path: "x"}},
+			} {
+				user := fuzzUser()
+				user.Meta = &Meta{ResourceType: "User", Version: "v"}
+				_ = NewPatchProcessor().ApplyPatch(user, &PatchOp{Operations: []PatchOperation{patchOp}})
+				// No path, in any spelling, may change id or meta
+				if user.ID != "1" || user.Meta == nil || user.Meta.ResourceType != "User" || user.Meta.Version != "v" {
+					t.Fatalf("%+v changed id or meta: id %q meta %+v", patchOp, user.ID, user.Meta)
+				}
+			}
 		}
 	})
 }

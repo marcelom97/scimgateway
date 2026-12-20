@@ -97,8 +97,9 @@ func (v *Validator) validatePatchOperation(op PatchOperation) error {
 		return ErrNoTarget("path is required for remove operation")
 	}
 
-	// Add and Replace require a value (unless path targets specific attribute)
-	if (opLower == "add" || opLower == "replace") && op.Value == nil && op.Path == "" {
+	// Add and Replace require a value (RFC 7644 sections 3.5.2.1 and 3.5.2.3).
+	// Without one, a replace on a multi-valued attribute would clear it.
+	if (opLower == "add" || opLower == "replace") && op.Value == nil {
 		return ErrInvalidValue(fmt.Sprintf("value is required for %s operation", op.Op))
 	}
 

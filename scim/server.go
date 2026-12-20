@@ -468,6 +468,10 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, plugin Plugi
 		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
 		return
 	}
+	if created == nil {
+		s.handlePluginError(w, r, errNoResource, http.StatusInternalServerError, "internalError")
+		return
+	}
 	response := s.prepareUser(created, pluginName)
 
 	// Set location header
@@ -592,6 +596,10 @@ func (s *Server) replaceUser(w http.ResponseWriter, r *http.Request, plugin Plug
 	replaced, err := replaceUserResource(r.Context(), plugin, id, currentUser, &user)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
+		return
+	}
+	if replaced == nil {
+		s.handlePluginError(w, r, errNoResource, http.StatusInternalServerError, "internalError")
 		return
 	}
 
@@ -753,6 +761,10 @@ func (s *Server) createGroup(w http.ResponseWriter, r *http.Request, plugin Plug
 		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
 		return
 	}
+	if created == nil {
+		s.handlePluginError(w, r, errNoResource, http.StatusInternalServerError, "internalError")
+		return
+	}
 	response := s.prepareGroup(created, pluginName)
 
 	// Set location header
@@ -848,6 +860,10 @@ func (s *Server) replaceGroup(w http.ResponseWriter, r *http.Request, plugin Plu
 	replaced, err := replaceGroupResource(r.Context(), plugin, id, currentGroup, &group)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
+		return
+	}
+	if replaced == nil {
+		s.handlePluginError(w, r, errNoResource, http.StatusInternalServerError, "internalError")
 		return
 	}
 

@@ -66,6 +66,9 @@ func (s *Server) versioned(resource any) any {
 	return resource
 }
 
+// errNoResource stands in for a plugin that returned neither a resource nor an error
+var errNoResource = errors.New("plugin returned no resource and no error")
+
 // handlePluginError writes the response for an error a plugin returned.
 //
 // A *SCIMError, also when wrapped, is sent as it is. Any other error is logged,
@@ -80,16 +83,6 @@ func (s *Server) handlePluginError(w http.ResponseWriter, r *http.Request, err e
 	}
 	s.logPluginError(r, err, fallbackStatus)
 	s.handler.WriteError(w, fallbackStatus, genericDetail(fallbackStatus), fallbackScimType)
-}
-
-// clientDetail returns the error detail a client may see for a plugin error
-// inside a bulk response, logging errors whose text is not meant for clients
-func (s *Server) clientDetail(r *http.Request, err error, status int) string {
-	if scimErr, ok := asSCIMError(err); ok {
-		return scimErr.Detail
-	}
-	s.logPluginError(r, err, status)
-	return genericDetail(status)
 }
 
 func (s *Server) logPluginError(r *http.Request, err error, status int) {
