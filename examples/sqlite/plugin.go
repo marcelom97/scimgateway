@@ -5,14 +5,17 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/marcelom97/scimgateway/scim"
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // SQLitePlugin implements a SQLite-backed SCIM plugin
@@ -127,7 +130,7 @@ type groupRow struct {
 
 // NewSQLitePlugin creates a new SQLite plugin
 func NewSQLitePlugin(name string, dbPath string) (*SQLitePlugin, error) {
-	db, err := sqlx.Open("sqlite", dbPath)
+	db, err := sqlx.Open("sqlite", withConcurrencyPragmas(dbPath))
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
@@ -146,6 +149,17 @@ func NewSQLitePlugin(name string, dbPath string) (*SQLitePlugin, error) {
 	return plugin, nil
 }
 
+// withConcurrencyPragmas sets, on every connection, a busy timeout, so that a
+// write waits for another instead of failing with SQLITE_BUSY, and WAL mode,
+// so that reads do not block writes
+func withConcurrencyPragmas(dbPath string) string {
+	sep := "?"
+	if strings.Contains(dbPath, "?") {
+		sep = "&"
+	}
+	return dbPath + sep + "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+}
+
 // initSchema creates the database tables if they don't exist
 func (p *SQLitePlugin) initSchema() error {
 	queries := []string{
@@ -157,6 +171,10 @@ func (p *SQLitePlugin) initSchema() error {
 			updated_at TIMESTAMP NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_users_username ON users(username)`,
+		// userName is unique without case (RFC 7643 section 4.1.1). The index
+		// decides between concurrent writes, which the checks before an
+		// INSERT or UPDATE cannot. Creating it fails if duplicates exist.
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_unique ON users(LOWER(username))`,
 		`CREATE TABLE IF NOT EXISTS groups (
 			id TEXT PRIMARY KEY,
 			display_name TEXT NOT NULL,
@@ -165,6 +183,7 @@ func (p *SQLitePlugin) initSchema() error {
 			updated_at TIMESTAMP NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_groups_display_name ON groups(display_name)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_groups_display_name_unique ON groups(LOWER(display_name))`,
 	}
 
 	for _, query := range queries {
@@ -251,6 +270,9 @@ func (p *SQLitePlugin) CreateUser(ctx context.Context, user *scim.User) (*scim.U
 	}
 
 	if _, err := p.db.NamedExecContext(ctx, query, row); err != nil {
+		if isUniqueViolation(err) {
+			return nil, scim.ErrUniqueness(fmt.Sprintf("userName '%s' already exists", user.UserName))
+		}
 		return nil, internalError("failed to insert user", err)
 	}
 
@@ -311,6 +333,9 @@ func (p *SQLitePlugin) ModifyUser(ctx context.Context, id string, patch *scim.Pa
 	}
 
 	if _, err := p.db.NamedExecContext(ctx, query, row); err != nil {
+		if isUniqueViolation(err) {
+			return scim.ErrUniqueness(fmt.Sprintf("userName '%s' already exists", user.UserName))
+		}
 		return internalError("failed to update user", err)
 	}
 
@@ -401,6 +426,9 @@ func (p *SQLitePlugin) CreateGroup(ctx context.Context, group *scim.Group) (*sci
 	}
 
 	if _, err := p.db.NamedExecContext(ctx, query, row); err != nil {
+		if isUniqueViolation(err) {
+			return nil, scim.ErrUniqueness(fmt.Sprintf("displayName '%s' already exists", group.DisplayName))
+		}
 		return nil, internalError("failed to insert group", err)
 	}
 
@@ -461,6 +489,9 @@ func (p *SQLitePlugin) ModifyGroup(ctx context.Context, id string, patch *scim.P
 	}
 
 	if _, err := p.db.NamedExecContext(ctx, query, row); err != nil {
+		if isUniqueViolation(err) {
+			return scim.ErrUniqueness(fmt.Sprintf("displayName '%s' already exists", group.DisplayName))
+		}
 		return internalError("failed to update group", err)
 	}
 
@@ -489,6 +520,12 @@ func (p *SQLitePlugin) DeleteGroup(ctx context.Context, id string) error {
 // internalError logs a database error for the operator and returns an error
 // whose text is safe to send to clients. The gateway sends the detail of a
 // *scim.SCIMError as it is, and database errors can name hosts, tables and queries.
+// isUniqueViolation reports whether a write failed on a unique index
+func isUniqueViolation(err error) bool {
+	var sqliteErr *sqlite.Error
+	return errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+}
+
 func internalError(action string, err error) error {
 	log.Printf("%s: %v", action, err)
 	return scim.ErrInternalServer(action)
