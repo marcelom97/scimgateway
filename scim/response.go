@@ -3,6 +3,7 @@ package scim
 import (
 	"errors"
 	"net/http"
+	"slices"
 )
 
 // prepareUser returns the copy of a plugin's user that the server sends to the
@@ -17,6 +18,7 @@ func (s *Server) prepareUser(user *User, pluginName string) *User {
 		return nil
 	}
 	prepared := *user
+	ownUserData(&prepared)
 	prepared.Password = ""
 	if len(prepared.Schemas) == 0 {
 		// RFC 7643 section 3 requires schemas; a plugin may leave them out
@@ -35,6 +37,8 @@ func (s *Server) prepareGroup(group *Group, pluginName string) *Group {
 		return nil
 	}
 	prepared := *group
+	prepared.Schemas = slices.Clone(prepared.Schemas)
+	prepared.Members = slices.Clone(prepared.Members)
 	if len(prepared.Schemas) == 0 {
 		prepared.Schemas = []string{SchemaGroup}
 	}
@@ -159,4 +163,52 @@ func (s *Server) writeValidationError(w http.ResponseWriter, err error) {
 		scimType = scimErr.ScimType
 	}
 	s.handler.WriteError(w, http.StatusBadRequest, err.Error(), scimType)
+}
+
+// ownUserData gives a copied user its own lists, name, active flag and
+// extension data, so that a response shares nothing with the plugin's
+// object. The response is encoded after the plugin call returns, and a map
+// the plugin changes meanwhile would make Go stop the process.
+func ownUserData(u *User) {
+	u.Schemas = slices.Clone(u.Schemas)
+	if u.Name != nil {
+		name := *u.Name
+		u.Name = &name
+	}
+	if u.Active != nil {
+		active := *u.Active
+		u.Active = &active
+	}
+	u.Emails = slices.Clone(u.Emails)
+	u.PhoneNumbers = slices.Clone(u.PhoneNumbers)
+	u.IMs = slices.Clone(u.IMs)
+	u.Photos = slices.Clone(u.Photos)
+	u.Addresses = slices.Clone(u.Addresses)
+	u.Groups = slices.Clone(u.Groups)
+	u.Entitlements = slices.Clone(u.Entitlements)
+	u.Roles = slices.Clone(u.Roles)
+	u.X509Certificates = slices.Clone(u.X509Certificates)
+	if u.EnterpriseUser != nil {
+		u.EnterpriseUser = deepCopyJSON(u.EnterpriseUser).(map[string]any)
+	}
+}
+
+// deepCopyJSON copies a value of the JSON model: maps and lists are copied
+// all the way down
+func deepCopyJSON(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		copied := make(map[string]any, len(x))
+		for k, e := range x {
+			copied[k] = deepCopyJSON(e)
+		}
+		return copied
+	case []any:
+		copied := make([]any, len(x))
+		for i, e := range x {
+			copied[i] = deepCopyJSON(e)
+		}
+		return copied
+	}
+	return v
 }
