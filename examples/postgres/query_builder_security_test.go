@@ -49,6 +49,11 @@ func TestQueryBuilderReportsUntranslatableFilters(t *testing.T) {
 		`userName eq "a" or emails[type eq "work"] pr`,
 		`not (emails[type eq "work"] pr)`,
 		`this is not a filter`,
+		// A numeric cast fails with an error for any row whose value is not a
+		// number, so numeric comparisons are filtered in memory
+		`userName gt 5`,
+		`title eq 5`,
+		`meta.version gt 5`,
 	}
 	for _, filter := range untranslatable {
 		qb := NewQueryBuilder("users", "data", UserAttributeMapping)
@@ -64,7 +69,7 @@ func TestQueryBuilderReportsUntranslatableFilters(t *testing.T) {
 	for _, filter := range []string{
 		`userName eq "alice"`,
 		`userName sw "a" and (displayName co "b" or not (title pr))`,
-		`meta.version gt 5`,
+		`active eq true`,
 		"",
 	} {
 		qb := NewQueryBuilder("users", "data", UserAttributeMapping)

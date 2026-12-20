@@ -219,7 +219,7 @@ func (p *SQLitePlugin) CreateUser(ctx context.Context, user *scim.User) (*scim.U
 
 	var exists bool
 	// Check for existing username
-	err := p.db.GetContext(ctx, &exists, "SELECT EXISTS(SELECT 1 FROM users WHERE username = ?)", user.UserName)
+	err := p.db.GetContext(ctx, &exists, "SELECT EXISTS(SELECT 1 FROM users WHERE LOWER(username) = LOWER(?))", user.UserName)
 	if err != nil {
 		return nil, internalError("failed to check existing username", err)
 	}
@@ -288,7 +288,7 @@ func (p *SQLitePlugin) ModifyUser(ctx context.Context, id string, patch *scim.Pa
 
 	// A PATCH or a PUT can rename the user: keep userName unique, as CreateUser does
 	var taken bool
-	if err := p.db.GetContext(ctx, &taken, "SELECT EXISTS(SELECT 1 FROM users WHERE username = ? AND id <> ?)", user.UserName, id); err != nil {
+	if err := p.db.GetContext(ctx, &taken, "SELECT EXISTS(SELECT 1 FROM users WHERE LOWER(username) = LOWER(?) AND id <> ?)", user.UserName, id); err != nil {
 		return internalError("failed to check existing userName", err)
 	}
 	if taken {
@@ -369,7 +369,7 @@ func (p *SQLitePlugin) CreateGroup(ctx context.Context, group *scim.Group) (*sci
 
 	var exists bool
 	// Check for existing displayName
-	err := p.db.GetContext(ctx, &exists, "SELECT EXISTS(SELECT 1 FROM groups WHERE display_name = ?)", group.DisplayName)
+	err := p.db.GetContext(ctx, &exists, "SELECT EXISTS(SELECT 1 FROM groups WHERE LOWER(display_name) = LOWER(?))", group.DisplayName)
 	if err != nil {
 		return nil, internalError("failed to check existing displayName", err)
 	}
@@ -438,7 +438,7 @@ func (p *SQLitePlugin) ModifyGroup(ctx context.Context, id string, patch *scim.P
 
 	// A PATCH or a PUT can rename the group: keep displayName unique, as CreateGroup does
 	var taken bool
-	if err := p.db.GetContext(ctx, &taken, "SELECT EXISTS(SELECT 1 FROM groups WHERE display_name = ? AND id <> ?)", group.DisplayName, id); err != nil {
+	if err := p.db.GetContext(ctx, &taken, "SELECT EXISTS(SELECT 1 FROM groups WHERE LOWER(display_name) = LOWER(?) AND id <> ?)", group.DisplayName, id); err != nil {
 		return internalError("failed to check existing displayName", err)
 	}
 	if taken {

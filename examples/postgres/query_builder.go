@@ -166,15 +166,18 @@ func (qb *QueryBuilder) attributeClause(expr *scim.AttributeExpression) string {
 		return ""
 	}
 
-	// Ordering comparisons are numeric in SQL; strings and dates are not
+	// Ordering comparisons and comparisons with numbers need a numeric cast,
+	// which fails for every row whose value is not a number. They are left to
+	// the in-memory filter.
+	switch expr.Value.(type) {
+	case int64, float64:
+		qb.untranslated = true
+		return ""
+	}
 	switch expr.Operator {
 	case "gt", "ge", "lt", "le":
-		switch expr.Value.(type) {
-		case int64, float64:
-		default:
-			qb.untranslated = true
-			return ""
-		}
+		qb.untranslated = true
+		return ""
 	}
 
 	switch expr.Operator {

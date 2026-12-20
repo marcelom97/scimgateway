@@ -97,7 +97,8 @@ func TestPostgresListPagesOnceWithTotal(t *testing.T) {
 }
 
 // PUT is applied through ModifyUser, which did not check that the new
-// userName was free, so two users could share one
+// userName was free, so two users could share one. userName is
+// case-insensitive (RFC 7643 section 4.1.1), so ALICE is taken too.
 func TestPostgresRenameKeepsUserNameUnique(t *testing.T) {
 	h := postgresGateway(t)
 	pgRequest(t, h, "POST", "/pg/Users", map[string]any{"userName": "alice"})
@@ -108,6 +109,7 @@ func TestPostgresRenameKeepsUserNameUnique(t *testing.T) {
 		body   any
 	}{
 		{"PUT", map[string]any{"userName": "alice"}},
+		{"PUT", map[string]any{"userName": "ALICE"}},
 		{"PATCH", map[string]any{
 			"schemas":    []string{"urn:ietf:params:scim:api:messages:2.0:PatchOp"},
 			"Operations": []any{map[string]any{"op": "replace", "path": "userName", "value": "alice"}},

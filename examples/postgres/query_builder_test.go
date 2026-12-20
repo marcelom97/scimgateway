@@ -291,26 +291,34 @@ func TestQueryBuilder_FilterOperators(t *testing.T) {
 		{
 			name:     "gt greater than",
 			filter:   `age gt 18`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE (data->>'age')::numeric > ? ORDER BY created_at ASC",
-			wantArgs: []any{"18"},
+			// Numeric comparisons are filtered in memory: the cast fails for
+			// any row whose value is not a number
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC",
+			wantArgs: []any{},
 		},
 		{
 			name:     "ge greater than or equal",
 			filter:   `age ge 21`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE (data->>'age')::numeric >= ? ORDER BY created_at ASC",
-			wantArgs: []any{"21"},
+			// Numeric comparisons are filtered in memory: the cast fails for
+			// any row whose value is not a number
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC",
+			wantArgs: []any{},
 		},
 		{
 			name:     "lt less than",
 			filter:   `age lt 65`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE (data->>'age')::numeric < ? ORDER BY created_at ASC",
-			wantArgs: []any{"65"},
+			// Numeric comparisons are filtered in memory: the cast fails for
+			// any row whose value is not a number
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC",
+			wantArgs: []any{},
 		},
 		{
 			name:     "le less than or equal",
 			filter:   `age le 30`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE (data->>'age')::numeric <= ? ORDER BY created_at ASC",
-			wantArgs: []any{"30"},
+			// Numeric comparisons are filtered in memory: the cast fails for
+			// any row whose value is not a number
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC",
+			wantArgs: []any{},
 		},
 	}
 
