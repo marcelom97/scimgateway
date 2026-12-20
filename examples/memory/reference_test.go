@@ -12,7 +12,9 @@ import (
 
 	"github.com/marcelom97/scimgateway"
 	"github.com/marcelom97/scimgateway/config"
+	"github.com/marcelom97/scimgateway/plugin"
 	"github.com/marcelom97/scimgateway/scim"
+	"github.com/marcelom97/scimgateway/scimtest"
 )
 
 func memoryGateway(t *testing.T) http.Handler {
@@ -129,4 +131,10 @@ func TestFailedPatchLeavesTheUserUnchanged(t *testing.T) {
 	if got.Title != "before" {
 		t.Errorf("title = %q after a failed PATCH", got.Title)
 	}
+}
+
+// The plugin keeps the contract the gateway relies on, and passes the
+// requests Entra ID, Okta and OneLogin send
+func TestPluginContract(t *testing.T) {
+	scimtest.TestPlugin(t, func(t *testing.T) plugin.Plugin { return New("memory") })
 }

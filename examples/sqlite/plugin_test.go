@@ -11,6 +11,8 @@ import (
 
 	"github.com/marcelom97/scimgateway"
 	"github.com/marcelom97/scimgateway/config"
+	"github.com/marcelom97/scimgateway/plugin"
+	"github.com/marcelom97/scimgateway/scimtest"
 )
 
 func sqliteGateway(t *testing.T) http.Handler {
@@ -102,4 +104,17 @@ func TestSQLiteConcurrentCreatesKeepNamesUnique(t *testing.T) {
 			t.Errorf("%s: %d created, %d conflicts; want 1 and 7", tc.path, created, conflicts)
 		}
 	}
+}
+
+// The plugin keeps the contract the gateway relies on, and passes the
+// requests Entra ID, Okta and OneLogin send
+func TestPluginContract(t *testing.T) {
+	scimtest.TestPlugin(t, func(t *testing.T) plugin.Plugin {
+		p, err := NewSQLitePlugin("sqlite", filepath.Join(t.TempDir(), "scim.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { p.Close() })
+		return p
+	})
 }

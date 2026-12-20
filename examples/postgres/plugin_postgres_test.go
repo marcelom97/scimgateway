@@ -14,6 +14,8 @@ import (
 
 	"github.com/marcelom97/scimgateway"
 	"github.com/marcelom97/scimgateway/config"
+	"github.com/marcelom97/scimgateway/plugin"
+	"github.com/marcelom97/scimgateway/scimtest"
 )
 
 // These tests need a PostgreSQL database they may write to. Set
@@ -171,4 +173,24 @@ func TestPostgresConcurrentCreatesKeepNamesUnique(t *testing.T) {
 			t.Errorf("%s: %d created, %d conflicts; want 1 and %d", tc.path, created, conflicts, n-1)
 		}
 	}
+}
+
+// The plugin keeps the contract the gateway relies on, and passes the
+// requests Entra ID, Okta and OneLogin send
+func TestPostgresPluginContract(t *testing.T) {
+	dsn := os.Getenv("SCIMGATEWAY_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("SCIMGATEWAY_TEST_POSTGRES_DSN is not set")
+	}
+	scimtest.TestPlugin(t, func(t *testing.T) plugin.Plugin {
+		p, err := NewPostgresPlugin("pg", dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { p.Close() })
+		if _, err := p.db.Exec("TRUNCATE users, groups"); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	})
 }
