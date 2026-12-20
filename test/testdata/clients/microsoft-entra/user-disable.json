@@ -1,0 +1,84 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "user-disable",
+  "title": "Disable User (soft delete)",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#disable-user",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "as": "userId",
+      "from_fixture": "microsoft-entra/user-create.json"
+    }
+  ],
+  "notes": [
+    "The body lists Operations before schemas, as on the page.",
+    "The page shows no status line for this response; the validator list says 'HTTP 2xx success'. 200 is recorded because the example has a body.",
+    "Requirement table: 'The user object should be returned in a request whether or not the user is active. The only time the user shouldn't be returned is when it's hard deleted from the application.'",
+    "Reactivation (active=true) is required by the same table but the page shows no request for it.",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "set active to false",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "doc_literal_path": "/Users/5171a35d82074e068ce2",
+        "query": {},
+        "headers": {},
+        "body": {
+          "Operations": [
+            {
+              "op": "Replace",
+              "path": "active",
+              "value": false
+            }
+          ],
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "active",
+            "op": "equals",
+            "value": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "the disabled user is still returned by a query",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "filter": "userName eq \"Test_User_00aa00aa-bb11-cc22-dd33-44ee44ee44ee\""
+        },
+        "headers": {},
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "equals",
+            "value": 1
+          },
+          {
+            "path": "Resources[0].active",
+            "op": "equals",
+            "value": false
+          }
+        ]
+      },
+      "source_note": "Validator list 'Update Active Attribute to False': 'Disabled user should be returned on GET request' and 'Returned user record should have ACTIVE=FALSE'."
+    }
+  ]
+}

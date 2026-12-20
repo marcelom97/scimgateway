@@ -1,0 +1,73 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "group-create",
+  "title": "Create Group",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#create-group",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "notes": [
+    "The request's schemas array holds a second, non-IETF URN: http://schemas.microsoft.com/2006/11/ResourceManagement/ADSCIM/2.0/Group. A server that rejects unknown schema URNs fails this request.",
+    "'Groups are created with an empty members list.' Members follow in PATCH requests.",
+    "Groups must be unique on displayName for Entra; the validator expects 409 on a duplicate.",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "create group",
+      "request": {
+        "method": "POST",
+        "path": "/Groups",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:Group",
+            "http://schemas.microsoft.com/2006/11/ResourceManagement/ADSCIM/2.0/Group"
+          ],
+          "externalId": "8aa1a0c0-c4c3-4bc0-b4a5-2ef676900159",
+          "displayName": "displayName",
+          "meta": {
+            "resourceType": "Group"
+          }
+        }
+      },
+      "expect": {
+        "status": 201,
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:Group"
+          ],
+          "id": "927fa2c08dcb4a7fae9e",
+          "externalId": "8aa1a0c0-c4c3-4bc0-b4a5-2ef676900159",
+          "meta": {
+            "resourceType": "Group",
+            "created": "2018-03-27T19:59:26.000Z",
+            "lastModified": "2018-03-27T19:59:26.000Z"
+          },
+          "displayName": "displayName",
+          "members": []
+        },
+        "assertions": [
+          {
+            "path": "id",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "displayName",
+            "op": "equals",
+            "value": "displayName"
+          },
+          {
+            "path": "externalId",
+            "op": "equals",
+            "value": "8aa1a0c0-c4c3-4bc0-b4a5-2ef676900159"
+          }
+        ]
+      },
+      "capture": {
+        "groupId": "id"
+      }
+    }
+  ]
+}

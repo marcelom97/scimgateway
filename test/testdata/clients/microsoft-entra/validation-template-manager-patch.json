@@ -1,0 +1,202 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "validation-template-manager-patch",
+  "title": "Gallery validation template: SCIM_Update_Manager_Test (set, change, remove manager)",
+  "source_url": "https://github.com/AzureAD/SCIMReferenceCode/blob/master/Microsoft.SCIM.LogicAppValidationTemplate/StandardLogicApp/SCIMTests_Workflow.json",
+  "source_kind": "vendor-test-suite",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "as": "userId",
+      "note": "a user created with POST /Users"
+    },
+    {
+      "as": "managerId",
+      "note": "a second user"
+    },
+    {
+      "as": "secondManagerId",
+      "note": "a third user"
+    }
+  ],
+  "notes": [
+    "Bodies are the Compose_Manager_Set_Patch_Body, Compose_Manager_Change_Patch_Body and Compose_Manager_Remove_Patch_Body actions of SCIMTests_Workflow.json. The content type is the workflow parameter scimContentType, whose default in Orchestrator_Parameters.json is application/scim+json.",
+    "The template checks the result with GET /Users/{id} and reads either <enterprise URN>.manager.value or a top-level manager.value. Pass criteria are in https://github.com/AzureAD/SCIMReferenceCode/blob/master/Microsoft.SCIM.LogicAppValidationTemplate/StandardLogicApp/SCIM-Validation-Test-Overview.md: 'Each PATCH returns 200/204; GET after each operation confirms manager value matches expected'.",
+    "The test is skipped when the manager attribute is not in the target schema.",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "set manager: Add with a URN path and a complex value",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "query": {},
+        "headers": {
+          "Content-Type": "application/scim+json",
+          "Accept": "application/scim+json"
+        },
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Add",
+              "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager",
+              "value": {
+                "value": "{{managerId}}"
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.manager.value",
+            "op": "equals",
+            "value": "{{managerId}}"
+          }
+        ]
+      },
+      "alternative_body_when_not_verbose_patch": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "Add",
+            "value": {
+              "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager": {
+                "value": "{{managerId}}"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "change manager: replace the manager.value sub-attribute through a URN path",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "query": {},
+        "headers": {
+          "Content-Type": "application/scim+json",
+          "Accept": "application/scim+json"
+        },
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "replace",
+              "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager.value",
+              "value": "{{secondManagerId}}"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.manager.value",
+            "op": "equals",
+            "value": "{{secondManagerId}}"
+          }
+        ]
+      },
+      "alternative_body_when_not_verbose_patch": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "replace",
+            "value": {
+              "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager": {
+                "value": "{{secondManagerId}}"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "remove manager",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "query": {},
+        "headers": {
+          "Content-Type": "application/scim+json",
+          "Accept": "application/scim+json"
+        },
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "remove",
+              "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.manager",
+            "op": "absentOrEmpty"
+          }
+        ]
+      }
+    },
+    {
+      "name": "cleanup: the template deactivates its test users",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "query": {},
+        "headers": {
+          "Content-Type": "application/scim+json",
+          "Accept": "application/scim+json"
+        },
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "replace",
+              "path": "active",
+              "value": false
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ]
+      }
+    }
+  ]
+}

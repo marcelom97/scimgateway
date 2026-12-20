@@ -1,0 +1,75 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "user-patch-username",
+  "title": "Update User [Single-valued properties]",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#update-user-single-valued-properties",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "as": "userId",
+      "from_fixture": "microsoft-entra/user-create.json"
+    }
+  ],
+  "notes": [
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "replace userName, the joining property",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "doc_literal_path": "/Users/5171a35d82074e068ce2",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Replace",
+              "path": "userName",
+              "value": "5b50642d-79fc-4410-9e90-4c077cdd1a59@testuser.com"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "userName",
+            "op": "equals",
+            "value": "5b50642d-79fc-4410-9e90-4c077cdd1a59@testuser.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "validator follow-up: query by the new joining value",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "filter": "userName eq \"5b50642d-79fc-4410-9e90-4c077cdd1a59@testuser.com\""
+        },
+        "headers": {},
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "equals",
+            "value": 1
+          }
+        ]
+      },
+      "source_note": "Step from the SCIM Validator list 'Update Joining Property' on the same page; the page gives the request as GET /Users?filter={joiningProperty} eq \"newValue\"."
+    }
+  ]
+}

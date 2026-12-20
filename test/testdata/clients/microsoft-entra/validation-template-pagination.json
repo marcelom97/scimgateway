@@ -1,0 +1,98 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "validation-template-pagination",
+  "title": "Gallery validation template: credential check and SCIM_User_Pagination_Test",
+  "source_url": "https://github.com/AzureAD/SCIMReferenceCode/blob/master/Microsoft.SCIM.LogicAppValidationTemplate/StandardLogicApp/SCIMTests_Workflow.json",
+  "source_kind": "vendor-test-suite",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "note": "at least 11 users exist; the template creates throwaway users when there are fewer"
+    }
+  ],
+  "notes": [
+    "Next URL (action Compose_User_Next_Url): startIndex = response.startIndex + length(Resources), count=5, and the loop stops when Resources is empty or startIndex + length(Resources) is greater than totalResults.",
+    "Pass criteria (https://github.com/AzureAD/SCIMReferenceCode/blob/master/Microsoft.SCIM.LogicAppValidationTemplate/StandardLogicApp/SCIM-Validation-Test-Overview.md): 'At least 2 pages traversed; all pages return HTTP 200; response startIndex matches expected value (page * 5 + 1)'. The response must therefore echo startIndex and honour count=5.",
+    "The same test exists for /Groups and is optional.",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "credential validation request",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "startIndex": "1",
+          "count": "1"
+        },
+        "headers": {
+          "Accept": "application/scim+json"
+        },
+        "body": null
+      },
+      "expect": {
+        "status_any_of": [
+          200
+        ]
+      },
+      "source_note": "Action SCIM_Validate_Get_Users; any 2xx passes."
+    },
+    {
+      "name": "first page",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "startIndex": "1",
+          "count": "5"
+        },
+        "headers": {
+          "Accept": "application/scim+json"
+        },
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "startIndex",
+            "op": "equals",
+            "value": 1
+          },
+          {
+            "path": "Resources",
+            "op": "maxLength",
+            "value": 5
+          }
+        ]
+      }
+    },
+    {
+      "name": "second page: startIndex is the previous startIndex plus the number of resources returned",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "startIndex": "6",
+          "count": "5"
+        },
+        "headers": {
+          "Accept": "application/scim+json"
+        },
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "startIndex",
+            "op": "equals",
+            "value": 6
+          }
+        ]
+      }
+    }
+  ]
+}

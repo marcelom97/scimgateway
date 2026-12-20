@@ -1,0 +1,67 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "group-members-add",
+  "title": "Update Group [Add Members]",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#update-group-add-members",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "as": "groupId",
+      "from_fixture": "microsoft-entra/group-create.json"
+    },
+    {
+      "as": "userId",
+      "from_fixture": "microsoft-entra/user-create.json"
+    }
+  ],
+  "notes": [
+    "Each member value carries \"$ref\": null. A server must accept the null.",
+    "Gallery recommendation: 'Support updating multiple group memberships with a single PATCH request.'",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "add one member",
+      "request": {
+        "method": "PATCH",
+        "path": "/Groups/{{groupId}}",
+        "doc_literal_path": "/Groups/a99962b9f99d4c4fac67",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Add",
+              "path": "members",
+              "value": [
+                {
+                  "$ref": null,
+                  "value": "{{userId}}"
+                }
+              ]
+            }
+          ]
+        },
+        "doc_literal_member": "f648f8d5ea4e4cd38e9c"
+      },
+      "expect": {
+        "status": 204,
+        "status_any_of": [
+          204,
+          200
+        ],
+        "assertions_after_get": [
+          {
+            "path": "members[value eq \"{{userId}}\"]",
+            "op": "nonEmpty"
+          }
+        ]
+      }
+    }
+  ]
+}

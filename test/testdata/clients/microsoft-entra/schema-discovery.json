@@ -1,0 +1,57 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "schema-discovery",
+  "title": "Discover schema",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#schema-discovery",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "notes": [
+    "'/Schemas (Schema discovery)' rules on the page: 'Must return a list response', 'If a value isn't present, don't send null values', 'Property values should be camel cased (for example, readWrite)'.",
+    "Entra requests /Schemas when the provisioning configuration is saved and when the edit provisioning page is opened. Discovery only adds target attributes.",
+    "The gallery validation template fails every group test when /Schemas does not return the Group schema (https://github.com/AzureAD/SCIMReferenceCode/blob/master/Microsoft.SCIM.LogicAppValidationTemplate/StandardLogicApp/SCIM-Validation-Test-Overview.md).",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "list schemas",
+      "request": {
+        "method": "GET",
+        "path": "/Schemas",
+        "query": {},
+        "headers": {},
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "body_envelope": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+          ],
+          "itemsPerPage": 50,
+          "startIndex": 1,
+          "totalResults": 3
+        },
+        "assertions": [
+          {
+            "path": "schemas",
+            "op": "hasValue",
+            "value": "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+          },
+          {
+            "path": "Resources[id eq \"urn:ietf:params:scim:schemas:core:2.0:User\"]",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "Resources[id eq \"urn:ietf:params:scim:schemas:core:2.0:Group\"]",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "Resources[id eq \"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User\"]",
+            "op": "nonEmpty"
+          }
+        ]
+      }
+    }
+  ]
+}

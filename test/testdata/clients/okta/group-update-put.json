@@ -1,0 +1,70 @@
+{
+  "vendor": "okta",
+  "name": "group-update-put",
+  "title": "Update specific Group membership (PUT)",
+  "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "client_mode": "custom integration made with the App Integration Wizard (AIW)",
+  "preconditions": [
+    {
+      "as": "groupId",
+      "from_fixture": "okta/group-create.json"
+    },
+    {
+      "as": "userId",
+      "from_fixture": "okta/user-lookup-then-create.json"
+    }
+  ],
+  "notes": [
+    "The PUT body has no id.",
+    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
+    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
+    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
+  ],
+  "steps": [
+    {
+      "name": "replace the group with its new member list",
+      "request": {
+        "method": "PUT",
+        "path": "/Groups/{{groupId}}",
+        "doc_literal_path": "/Groups/abf4dd94-a4c0-4f67-89c9-76b03340cb9b",
+        "query": {},
+        "headers": {
+          "User-Agent": "Okta SCIM Client 1.0.0",
+          "Authorization": "<Authorization credentials>"
+        },
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:Group"
+          ],
+          "displayName": "Test SCIMv2",
+          "members": [
+            {
+              "value": "{{userId}}",
+              "display": "test.user@okta.local"
+            }
+          ]
+        },
+        "doc_literal_values": {
+          "userId": "23a35c27-23d3-4c03-b4c5-6443c09e7173"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "displayName",
+            "op": "equals",
+            "value": "Test SCIMv2"
+          },
+          {
+            "path": "members",
+            "op": "length",
+            "value": 1
+          }
+        ]
+      }
+    }
+  ]
+}

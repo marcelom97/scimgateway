@@ -1,0 +1,86 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "user-patch-replace-multiple-flag",
+  "title": "Replace multiple attributes with feature flag aadOptscim062020: path-less replace with dotted and URN keys",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/application-provisioning-config-problem-scim-compatibility#flags-to-alter-the-scim-behavior",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "client_mode": "tenant URL carries ?aadOptscim062020",
+  "preconditions": [
+    {
+      "as": "userId",
+      "from_fixture": "microsoft-entra/user-create.json"
+    }
+  ],
+  "notes": [
+    "Bodies only on the page; path and expected status are filled in.",
+    "The keys of the value map are attribute paths: 'name.givenName' is a dotted sub-attribute path and the last key is <extension URN>:<attribute>. They are not nested JSON objects.",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "one filtered replace plus one path-less replace whose value is a map",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "replace",
+              "path": "emails[type eq \"work\"].value",
+              "value": "TestMhvaes@test.microsoft.com"
+            },
+            {
+              "op": "replace",
+              "value": {
+                "displayName": "Bjfe",
+                "name.givenName": "Kkom",
+                "name.familyName": "Unua",
+                "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:employeeNumber": "Aklq"
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "displayName",
+            "op": "equals",
+            "value": "Bjfe"
+          },
+          {
+            "path": "name.givenName",
+            "op": "equals",
+            "value": "Kkom"
+          },
+          {
+            "path": "name.familyName",
+            "op": "equals",
+            "value": "Unua"
+          },
+          {
+            "path": "emails[type eq \"work\"].value",
+            "op": "equals",
+            "value": "TestMhvaes@test.microsoft.com"
+          },
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.employeeNumber",
+            "op": "equals",
+            "value": "Aklq"
+          }
+        ]
+      }
+    }
+  ]
+}

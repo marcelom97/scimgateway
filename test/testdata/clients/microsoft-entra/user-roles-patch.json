@@ -1,0 +1,138 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "user-roles-patch",
+  "title": "Provisioning roles: POST and PATCH shapes of the roles attribute",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/customize-application-attributes#provisioning-a-role-to-a-scim-app",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "notes": [
+    "The page shows request bodies only ('Example request (POST)', 'Example output (PATCH)'); paths and expected statuses are filled in.",
+    "The page states: 'The request formats in the PATCH and POST differ.' In the Add form the role's value is a string that holds JSON.",
+    "The three steps come from three different mapping expressions; a real tenant sends one of them.",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "SingleAppRoleAssignment: create with one role",
+      "request": {
+        "method": "POST",
+        "path": "/Users",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User"
+          ],
+          "externalId": "alias",
+          "userName": "alias@contoso.OnMicrosoft.com",
+          "active": true,
+          "displayName": "First Name Last Name",
+          "meta": {
+            "resourceType": "User"
+          },
+          "roles": [
+            {
+              "primary": true,
+              "type": "WindowsAzureActiveDirectoryRole",
+              "value": "Admin"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 201,
+        "assertions": [
+          {
+            "path": "id",
+            "op": "nonEmpty"
+          }
+        ]
+      },
+      "capture": {
+        "roleUserId": "id"
+      }
+    },
+    {
+      "name": "AppRoleAssignmentsComplex: PATCH Add roles, each value a JSON document inside a string",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{roleUserId}}",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Add",
+              "path": "roles",
+              "value": [
+                {
+                  "value": "{\"id\":\"06b07648-ecfe-589f-9d2f-6325724a46ee\",\"value\":\"Admin\",\"displayName\":\"Admin\"}"
+                },
+                {
+                  "value": "{\"id\":\"06b07648-ecfe-599f-9d2f-6325724a46ee\",\"value\":\"User\",\"displayName\":\"User\"}"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ]
+      }
+    },
+    {
+      "name": "AssertiveAppRoleAssignmentsComplex: PATCH replace roles with complex values",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{roleUserId}}",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "replace",
+              "path": "roles",
+              "value": [
+                {
+                  "primary": false,
+                  "type": "WindowsAzureActiveDirectoryRole",
+                  "display": "User",
+                  "value": "User"
+                },
+                {
+                  "primary": false,
+                  "type": "WindowsAzureActiveDirectoryRole",
+                  "display": "Test",
+                  "value": "Test"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "roles",
+            "op": "length",
+            "value": 2
+          }
+        ]
+      }
+    }
+  ]
+}

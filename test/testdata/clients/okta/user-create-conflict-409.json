@@ -1,0 +1,74 @@
+{
+  "vendor": "okta",
+  "name": "user-create-conflict-409",
+  "title": "Create Users: the user already exists",
+  "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "note": "a user with userName test.user@okta.local exists (okta/user-lookup-then-create.json)"
+    }
+  ],
+  "notes": [
+    "The page: 'the Service Provider needs to respond with an error schema to stop the provisioning job'.",
+    "The documented body has a numeric status; a compliant server sends the string \"409\".",
+    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
+    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
+    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
+  ],
+  "steps": [
+    {
+      "name": "create a user whose userName is taken",
+      "request": {
+        "method": "POST",
+        "path": "/Users",
+        "query": {},
+        "headers": {
+          "User-Agent": "Okta SCIM Client 1.0.0",
+          "Authorization": "<Authorization credentials>"
+        },
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User"
+          ],
+          "userName": "test.user@okta.local",
+          "name": {
+            "givenName": "Test",
+            "familyName": "User"
+          },
+          "emails": [
+            {
+              "primary": true,
+              "value": "test.user@okta.local",
+              "type": "work"
+            }
+          ],
+          "displayName": "Test User",
+          "locale": "en-US",
+          "externalId": "00ujl29u0le5T6Aj10h7",
+          "groups": [],
+          "password": "1mz050nq",
+          "active": true
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:Error"
+          ],
+          "detail": "User already exists in the database.",
+          "status": 409
+        },
+        "assertions": [
+          {
+            "path": "schemas",
+            "op": "hasValue",
+            "value": "urn:ietf:params:scim:api:messages:2.0:Error"
+          }
+        ]
+      }
+    }
+  ]
+}

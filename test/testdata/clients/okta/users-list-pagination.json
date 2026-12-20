@@ -1,0 +1,73 @@
+{
+  "vendor": "okta",
+  "name": "users-list-pagination",
+  "title": "Retrieve Users (import)",
+  "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "notes": [
+    "'The itemsPerPage, startIndex, and totalResults values need to be exchanged as integers, not as strings.'",
+    "'The SCIM server must consistently return the same ordering of results for the requests, regardless of which values are provided for the count and startIndex pagination references.'",
+    "The same paging is used for GET /Groups.",
+    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
+    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
+    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
+  ],
+  "steps": [
+    {
+      "name": "first page",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "raw_query": "startIndex=1&count=100",
+        "query": {
+          "startIndex": "1",
+          "count": "100"
+        },
+        "headers": {
+          "User-Agent": "Okta SCIM Client 1.0.0",
+          "Authorization": "<Authorization credentials>"
+        },
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "isNumber"
+          },
+          {
+            "path": "startIndex",
+            "op": "isNumber"
+          },
+          {
+            "path": "itemsPerPage",
+            "op": "isNumber"
+          }
+        ]
+      }
+    },
+    {
+      "name": "next page when totalResults is above 100",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "raw_query": "startIndex=101&count=100",
+        "query": {
+          "startIndex": "101",
+          "count": "100"
+        },
+        "headers": {
+          "User-Agent": "Okta SCIM Client 1.0.0",
+          "Authorization": "<Authorization credentials>"
+        },
+        "body": null
+      },
+      "expect": {
+        "status": 200
+      },
+      "source_note": "The page describes this request in prose only: 'the startIndex becomes startIndex+100 and is passed as a query parameter along with count in a new request'."
+    }
+  ]
+}

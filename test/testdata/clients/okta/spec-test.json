@@ -1,0 +1,490 @@
+{
+  "vendor": "okta",
+  "name": "spec-test",
+  "title": "Okta SCIM 2.0 SPEC test (Runscope): the required checks before OIN submission",
+  "source_url": "https://developer.okta.com/standards/SCIM/SCIMFiles/Okta-SCIM-20-SPEC-Test.json",
+  "source_kind": "vendor-test-suite",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "note": "at least one user exists before the run ('Create at least one user in your SCIM server before running the Okta SCIM API test suite')"
+    },
+    {
+      "note": "variables are set by the suite's initial script: randomGivenName 'Runscope' + 3 digits, randomFamilyName one capital + 8 lower-case letters + 3 digits, randomEmail = randomUsername = givenName + familyName + '@atko.com', randomUsernameCaps the same in upper case, InvalidUserEmail 'abcdefgh@atko.com', UserIdThatDoesNotExist '010101001010101011001010101011' (https://developer.okta.com/standards/SCIM/SCIMFiles/Initial_Script_Spec.txt)"
+    }
+  ],
+  "notes": [
+    "Every request carries an Authorization header taken from the suite's variables; it is left out here. The 401 step runs with the same header names, so how the suite invalidates the credentials is not visible in the file.",
+    "The two POST requests use Content-Type: application/json, not application/scim+json. The GET requests send a Content-Type header although they have no body.",
+    "Filters in this file are written unencoded in the URL: /Users?filter=userName eq \"value\".",
+    "The status assertions in the error steps compare with the Runscope 'equal' comparison, so a string \"404\" in the body passes.",
+    "The second POST sets the e-mail value to the user name; the duplicate is the userName.",
+    "Guide: https://developer.okta.com/docs/guides/scim-provisioning-integration-prepare/main/#test-your-scim-api"
+  ],
+  "steps": [
+    {
+      "name": "Required Test: Test Users endpoint",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "count": "1",
+          "startIndex": "1"
+        },
+        "headers": {
+          "Accept-Charset": "utf-8",
+          "Content-Type": "application/scim+json; charset=utf-8",
+          "Accept": "application/scim+json",
+          "User-Agent": "OKTA SCIM Integration"
+        },
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "Resources",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "schemas",
+            "op": "hasValue",
+            "value": "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+          },
+          {
+            "path": "itemsPerPage",
+            "op": "isNumber"
+          },
+          {
+            "path": "startIndex",
+            "op": "isNumber"
+          },
+          {
+            "path": "totalResults",
+            "op": "isNumber"
+          },
+          {
+            "path": "Resources[0].id",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "Resources[0].name.familyName",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "Resources[0].name.givenName",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "Resources[0].userName",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "Resources[0].active",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "Resources[0].emails[0].value",
+            "op": "nonEmpty"
+          }
+        ]
+      },
+      "capture": {
+        "ISVUserid": "Resources[0].id"
+      }
+    },
+    {
+      "name": "Required Test: Get Users/{{id}}",
+      "request": {
+        "method": "GET",
+        "path": "/Users/{{ISVUserid}}",
+        "query": {},
+        "headers": {
+          "Accept-Charset": "utf-8",
+          "Content-Type": "application/scim+json; charset=utf-8",
+          "Accept": "application/scim+json",
+          "User-Agent": "OKTA SCIM Integration"
+        },
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "id",
+            "op": "equals",
+            "value": "{{ISVUserid}}"
+          },
+          {
+            "path": "name.familyName",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "name.givenName",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "userName",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "active",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "emails[0].value",
+            "op": "nonEmpty"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Required Test: Test invalid User by username",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "filter": "userName eq \"{{InvalidUserEmail}}\""
+        },
+        "headers": {
+          "Accept-Charset": "utf-8",
+          "Content-Type": "application/scim+json; charset=utf-8",
+          "Accept": "application/scim+json",
+          "User-Agent": "OKTA SCIM Integration"
+        },
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "schemas",
+            "op": "hasValue",
+            "value": "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+          },
+          {
+            "path": "totalResults",
+            "op": "equals",
+            "value": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "Required Test: Test invalid User by ID",
+      "request": {
+        "method": "GET",
+        "path": "/Users/{{UserIdThatDoesNotExist}}",
+        "query": {},
+        "headers": {
+          "Accept-Charset": "utf-8",
+          "Content-Type": "application/scim+json; charset=utf-8",
+          "Accept": "application/scim+json",
+          "User-Agent": "OKTA SCIM Integration"
+        },
+        "body": null
+      },
+      "expect": {
+        "status": 404,
+        "assertions": [
+          {
+            "path": "detail",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "schemas",
+            "op": "hasValue",
+            "value": "urn:ietf:params:scim:api:messages:2.0:Error"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Required Test: Make sure random user doesn't exist",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "filter": "userName eq \"{{randomEmail}}\""
+        },
+        "headers": {
+          "Accept-Charset": "utf-8",
+          "Content-Type": "application/scim+json; charset=utf-8",
+          "Accept": "application/scim+json",
+          "User-Agent": "OKTA SCIM Integration"
+        },
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "equals",
+            "value": 0
+          },
+          {
+            "path": "schemas",
+            "op": "hasValue",
+            "value": "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Required Test: Create Okta user with realistic values",
+      "request": {
+        "method": "POST",
+        "path": "/Users",
+        "query": {},
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/scim+json; charset=utf-8"
+        },
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User"
+          ],
+          "userName": "{{randomUsername}}",
+          "name": {
+            "givenName": "{{randomGivenName}}",
+            "familyName": "{{randomFamilyName}}"
+          },
+          "emails": [
+            {
+              "primary": true,
+              "value": "{{randomEmail}}",
+              "type": "work"
+            }
+          ],
+          "displayName": "{{randomGivenName}} {{randomFamilyName}}",
+          "active": true
+        }
+      },
+      "expect": {
+        "status": 201,
+        "assertions": [
+          {
+            "path": "active",
+            "op": "equals",
+            "value": true
+          },
+          {
+            "path": "id",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "name.familyName",
+            "op": "equals",
+            "value": "{{randomFamilyName}}"
+          },
+          {
+            "path": "name.givenName",
+            "op": "equals",
+            "value": "{{randomGivenName}}"
+          },
+          {
+            "path": "schemas",
+            "op": "contains",
+            "value": "urn:ietf:params:scim:schemas:core:2.0:User"
+          },
+          {
+            "path": "userName",
+            "op": "equals",
+            "value": "{{randomUsername}}"
+          }
+        ]
+      },
+      "capture": {
+        "idUserOne": "id",
+        "randomUserEmail": "emails[0].value"
+      }
+    },
+    {
+      "name": "Required Test: Verify that user was created",
+      "request": {
+        "method": "GET",
+        "path": "/Users/{{idUserOne}}",
+        "query": {},
+        "headers": {
+          "Accept-Charset": "utf-8",
+          "Content-Type": "application/scim+json; charset=utf-8",
+          "Accept": "application/scim+json",
+          "User-Agent": "OKTA SCIM Integration"
+        },
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "userName",
+            "op": "equals",
+            "value": "{{randomUsername}}"
+          },
+          {
+            "path": "name.familyName",
+            "op": "equals",
+            "value": "{{randomFamilyName}}"
+          },
+          {
+            "path": "name.givenName",
+            "op": "equals",
+            "value": "{{randomGivenName}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Required Test: Expect failure when recreating user with same values",
+      "request": {
+        "method": "POST",
+        "path": "/Users",
+        "query": {},
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/scim+json; charset=utf-8"
+        },
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User"
+          ],
+          "userName": "{{randomUsername}}",
+          "name": {
+            "givenName": "{{randomGivenName}}",
+            "familyName": "{{randomFamilyName}}"
+          },
+          "emails": [
+            {
+              "primary": true,
+              "value": "{{randomUsername}}",
+              "type": "work"
+            }
+          ],
+          "displayName": "{{randomGivenName}} {{randomFamilyName}}",
+          "active": true
+        }
+      },
+      "expect": {
+        "status": 409
+      }
+    },
+    {
+      "name": "Required Test: Username Case Sensitivity Check",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "filter": "userName eq \"{{randomUsernameCaps}}\""
+        },
+        "headers": {
+          "Accept-Charset": "utf-8",
+          "Content-Type": "application/scim+json; charset=utf-8",
+          "Accept": "application/scim+json",
+          "User-Agent": "OKTA SCIM Integration"
+        },
+        "body": null
+      },
+      "expect": {
+        "status": 200
+      },
+      "source_note": "The file asserts only the status. randomUsernameCaps is the user name in upper case."
+    },
+    {
+      "name": "Optional Test: Verify Groups endpoint",
+      "request": {
+        "method": "GET",
+        "path": "/Groups",
+        "query": {},
+        "headers": {
+          "Accept-Charset": "utf-8",
+          "Content-Type": "application/scim+json; charset=utf-8",
+          "Accept": "application/scim+json",
+          "User-Agent": "OKTA SCIM Integration"
+        },
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "Resources",
+            "op": "isArrayWhenTotalResultsAtLeast1"
+          }
+        ],
+        "response_time_ms_below": 600
+      }
+    },
+    {
+      "name": "Required Test: Check status 401",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "filter": "userName eq \"{{randomUsernameCaps}}\""
+        },
+        "headers": {
+          "Accept": "application/scim+json",
+          "Accept-Charset": "utf-8",
+          "Content-Type": "application/scim+json; charset=utf-8",
+          "User-Agent": "OKTA SCIM Integration"
+        },
+        "auth": "none or invalid",
+        "body": null
+      },
+      "expect": {
+        "status": 401,
+        "assertions": [
+          {
+            "path": "detail",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "status",
+            "op": "equals",
+            "value": "401"
+          },
+          {
+            "path": "schemas",
+            "op": "hasValue",
+            "value": "urn:ietf:params:scim:api:messages:2.0:Error"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Required Test: Check status 404",
+      "request": {
+        "method": "GET",
+        "path": "/Users/00919288221112222",
+        "query": {},
+        "headers": {
+          "Accept-Charset": "utf-8",
+          "Content-Type": "application/scim+json; charset=utf-8",
+          "Accept": "application/scim+json",
+          "User-Agent": "OKTA SCIM Integration"
+        },
+        "body": null
+      },
+      "expect": {
+        "status": 404,
+        "assertions": [
+          {
+            "path": "detail",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "status",
+            "op": "equals",
+            "value": "404"
+          },
+          {
+            "path": "schemas",
+            "op": "hasValue",
+            "value": "urn:ietf:params:scim:api:messages:2.0:Error"
+          }
+        ]
+      }
+    }
+  ]
+}

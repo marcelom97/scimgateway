@@ -1,0 +1,68 @@
+{
+  "vendor": "onelogin",
+  "name": "group-membership-patch-scim11",
+  "title": "Patch a user into or out of a group (SCIM 1.1 shape)",
+  "source_url": "https://developers.onelogin.com/scim/implement-scim-api",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "notes": [
+    "This is the SCIM 1.1 PATCH format: no Operations array, and a member is removed with an operation key on the member. A SCIM 2.0 server is not required to accept it and scimgateway does not; the fixture documents the dialect, it is not a SCIM 2.0 conformance case.",
+    "The page is inconsistent: the sample body uses \"operation\":\"remove\" and the parameter list says \"operation\": \"delete\".",
+    "The expected 204 comes from the flow description: 'Your SCIM API returns a 204 No Content status to confirm that the user was patched into the group.'",
+    "The body was reassembled from line-by-line quotes of the page, because the fetch tool returns quotes of at most 125 characters.",
+    "After the PATCH, OneLogin sends GET /Users/{id} to confirm the membership, according to the same page."
+  ],
+  "steps": [
+    {
+      "name": "add a member",
+      "request": {
+        "method": "PATCH",
+        "path": "/Groups/{{groupId}}",
+        "query": {},
+        "headers": {
+          "Authorization": "Bearer <token>",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "schemas": [
+            "urn:scim:schemas:core:1.0"
+          ],
+          "members": [
+            {
+              "value": "XU0JCG4EGJX"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 204
+      }
+    },
+    {
+      "name": "remove a member",
+      "request": {
+        "method": "PATCH",
+        "path": "/Groups/{{groupId}}",
+        "query": {},
+        "headers": {
+          "Authorization": "Bearer <token>",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "schemas": [
+            "urn:scim:schemas:core:1.0"
+          ],
+          "members": [
+            {
+              "value": "XU0JCG4EGJX",
+              "operation": "remove"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 204
+      }
+    }
+  ]
+}

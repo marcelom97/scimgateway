@@ -1,0 +1,88 @@
+{
+  "vendor": "okta",
+  "name": "group-membership-patch",
+  "title": "Update specific Group membership (PATCH): remove one member, add another",
+  "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "client_mode": "OIN integration",
+  "preconditions": [
+    {
+      "as": "groupId",
+      "from_fixture": "okta/group-create.json"
+    },
+    {
+      "as": "addedUserId",
+      "note": "an existing user"
+    },
+    {
+      "as": "removedUserId",
+      "note": "a user id; in the page's example nothing says it is a current member"
+    }
+  ],
+  "notes": [
+    "Both operations are in one request. The remove has no value; the member is selected by the filter in the path.",
+    "The added member carries display, the user's Okta user name.",
+    "'Okta doesn't require the list of users to be returned, but it does require the other details about the Group.' A 204 is also accepted.",
+    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
+    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
+    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
+  ],
+  "steps": [
+    {
+      "name": "remove by value filter, then add with a value array",
+      "request": {
+        "method": "PATCH",
+        "path": "/Groups/{{groupId}}",
+        "doc_literal_path": "/Groups/abf4dd94-a4c0-4f67-89c9-76b03340cb9b",
+        "query": {},
+        "headers": {
+          "User-Agent": "Okta SCIM Client 1.0.0",
+          "Authorization": "<Authorization credentials>"
+        },
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "remove",
+              "path": "members[value eq \"{{removedUserId}}\"]"
+            },
+            {
+              "op": "add",
+              "path": "members",
+              "value": [
+                {
+                  "value": "{{addedUserId}}",
+                  "display": "test.user@okta.local"
+                }
+              ]
+            }
+          ]
+        },
+        "doc_literal_values": {
+          "removedUserId": "89bb1940-b905-4575-9e7f-6f887cfb368e",
+          "addedUserId": "23a35c27-23d3-4c03-b4c5-6443c09e7173"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "members[value eq \"{{addedUserId}}\"]",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "members[value eq \"{{removedUserId}}\"]",
+            "op": "absent"
+          }
+        ]
+      }
+    }
+  ]
+}

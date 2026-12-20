@@ -1,0 +1,99 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "validation-template-null-update",
+  "title": "Gallery validation template: SCIM_Null_Update_Test (empty string, then null)",
+  "source_url": "https://github.com/AzureAD/SCIMReferenceCode/blob/master/Microsoft.SCIM.LogicAppValidationTemplate/StandardLogicApp/SCIMTests_Workflow.json",
+  "source_kind": "vendor-test-suite",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "as": "userId",
+      "note": "a user created with POST /Users whose optional mapped attributes have values"
+    },
+    {
+      "as": "attributePath",
+      "note": "the template sends one operation per mapped target attribute, for example displayName, title, name.givenName, emails[type eq \"work\"].value or <enterprise URN>:department. It leaves out userName, active, externalId, roles, reference attributes and attributes /Schemas marks required."
+    }
+  ],
+  "notes": [
+    "Operations come from the Compose_Null_Patch_Op action ({\"op\":\"replace\",\"path\":<target>,\"value\":\"\"}) and the Select_Null_Patch_Ops_Phase2 action (value null). When the tenant does not use verbose PATCH, scalar attributes are batched into one path-less {\"op\":\"replace\",\"value\":{<path>:\"\", ...}} operation.",
+    "Pass criteria (https://github.com/AzureAD/SCIMReferenceCode/blob/master/Microsoft.SCIM.LogicAppValidationTemplate/StandardLogicApp/SCIM-Validation-Test-Overview.md): 'Phase 1 PATCH returns 200/204 and all target attributes are null/empty in verification GET; Phase 2 PATCH returns 200/204 and attributes remain null/empty'.",
+    "A server that rejects an empty string or a null value with 400 fails this mandatory test.",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "phase 1: replace optional attributes with the empty string",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "query": {},
+        "headers": {
+          "Content-Type": "application/scim+json",
+          "Accept": "application/scim+json"
+        },
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "replace",
+              "path": "{{attributePath}}",
+              "value": ""
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "{{attributePath}}",
+            "op": "absentOrEmpty"
+          }
+        ]
+      }
+    },
+    {
+      "name": "phase 2: replace the same attributes with null",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "query": {},
+        "headers": {
+          "Content-Type": "application/scim+json",
+          "Accept": "application/scim+json"
+        },
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "replace",
+              "path": "{{attributePath}}",
+              "value": null
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "{{attributePath}}",
+            "op": "absentOrEmpty"
+          }
+        ]
+      }
+    }
+  ]
+}

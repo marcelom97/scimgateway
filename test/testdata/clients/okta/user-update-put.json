@@ -1,0 +1,132 @@
+{
+  "vendor": "okta",
+  "name": "user-update-put",
+  "title": "Update a specific User (PUT): GET, then PUT the whole resource",
+  "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "as": "userId",
+      "from_fixture": "okta/user-lookup-then-create.json"
+    }
+  ],
+  "notes": [
+    "The PUT body is what the GET returned plus the change: it carries id, meta, an empty groups array, emails[].display and no password and no externalId.",
+    "'For any custom app integrations created using the App Integration Wizard (AIW), all updates to a user object are handled using a PUT method request.' OIN integrations use PUT for profile updates and PATCH for activation, deactivation and password sync.",
+    "The GET before the PUT returns name.middleName as an empty string in the example.",
+    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
+    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
+    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
+  ],
+  "steps": [
+    {
+      "name": "retrieve the user",
+      "request": {
+        "method": "GET",
+        "path": "/Users/{{userId}}",
+        "doc_literal_path": "/Users/23a35c27-23d3-4c03-b4c5-6443c09e7173",
+        "query": {},
+        "headers": {
+          "User-Agent": "Okta SCIM Client 1.0.0",
+          "Authorization": "<Authorization credentials>"
+        },
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "id",
+            "op": "equals",
+            "value": "{{userId}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "replace the user with the modified representation",
+      "request": {
+        "method": "PUT",
+        "path": "/Users/{{userId}}",
+        "doc_literal_path": "/Users/23a35c27-23d3-4c03-b4c5-6443c09e7173",
+        "query": {},
+        "headers": {
+          "User-Agent": "Okta SCIM Client 1.0.0",
+          "Authorization": "<Authorization credentials>"
+        },
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User"
+          ],
+          "id": "23a35c27-23d3-4c03-b4c5-6443c09e7173",
+          "userName": "test.user@okta.local",
+          "name": {
+            "givenName": "Another",
+            "middleName": "Excited",
+            "familyName": "User"
+          },
+          "emails": [
+            {
+              "primary": true,
+              "value": "test.user@okta.local",
+              "type": "work",
+              "display": "test.user@okta.local"
+            }
+          ],
+          "active": true,
+          "groups": [],
+          "meta": {
+            "resourceType": "User"
+          }
+        },
+        "body_note": "id in the body is the literal of the page; replace it with {{userId}} when replaying"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User"
+          ],
+          "id": "23a35c27-23d3-4c03-b4c5-6443c09e7173",
+          "userName": "test.user@okta.local",
+          "name": {
+            "givenName": "Another",
+            "middleName": "Excited",
+            "familyName": "User"
+          },
+          "emails": [
+            {
+              "primary": true,
+              "value": "test.user@okta.local",
+              "type": "work",
+              "display": "test.user@okta.local"
+            }
+          ],
+          "active": true,
+          "groups": [],
+          "meta": {
+            "resourceType": "User"
+          }
+        },
+        "assertions": [
+          {
+            "path": "name.middleName",
+            "op": "equals",
+            "value": "Excited"
+          },
+          {
+            "path": "name.givenName",
+            "op": "equals",
+            "value": "Another"
+          },
+          {
+            "path": "active",
+            "op": "equals",
+            "value": true
+          }
+        ]
+      }
+    }
+  ]
+}

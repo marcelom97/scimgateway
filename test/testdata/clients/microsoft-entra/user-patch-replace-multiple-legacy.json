@@ -1,0 +1,106 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "user-patch-replace-multiple-legacy",
+  "title": "Replace multiple attributes, default (non-flag) behaviour: one operation per attribute",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/application-provisioning-config-problem-scim-compatibility#flags-to-alter-the-scim-behavior",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "as": "userId",
+      "from_fixture": "microsoft-entra/user-create.json"
+    }
+  ],
+  "notes": [
+    "Bodies only on the page; path and expected status are filled in.",
+    "The enterprise attribute is addressed by a full URN path, <schema URN>:employeeNumber.",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "six Replace operations with paths",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Replace",
+              "path": "displayName",
+              "value": "Pvlo"
+            },
+            {
+              "op": "Replace",
+              "path": "emails[type eq \"work\"].value",
+              "value": "TestBcwqnm@test.microsoft.com"
+            },
+            {
+              "op": "Replace",
+              "path": "name.givenName",
+              "value": "Gtfd"
+            },
+            {
+              "op": "Replace",
+              "path": "name.familyName",
+              "value": "Pkqf"
+            },
+            {
+              "op": "Replace",
+              "path": "externalId",
+              "value": "Eqpj"
+            },
+            {
+              "op": "Replace",
+              "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:employeeNumber",
+              "value": "Eqpj"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "displayName",
+            "op": "equals",
+            "value": "Pvlo"
+          },
+          {
+            "path": "emails[type eq \"work\"].value",
+            "op": "equals",
+            "value": "TestBcwqnm@test.microsoft.com"
+          },
+          {
+            "path": "name.givenName",
+            "op": "equals",
+            "value": "Gtfd"
+          },
+          {
+            "path": "name.familyName",
+            "op": "equals",
+            "value": "Pkqf"
+          },
+          {
+            "path": "externalId",
+            "op": "equals",
+            "value": "Eqpj"
+          },
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.employeeNumber",
+            "op": "equals",
+            "value": "Eqpj"
+          }
+        ]
+      }
+    }
+  ]
+}

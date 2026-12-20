@@ -1,0 +1,95 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "group-get-excluded-members",
+  "title": "Get Group and Get Group by displayName, both with excludedAttributes=members",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#get-group",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "as": "groupId",
+      "from_fixture": "microsoft-entra/group-create.json"
+    }
+  ],
+  "notes": [
+    "Query order on the page: ?excludedAttributes=members&filter=displayName eq \"displayName\".",
+    "Requirement table: the server must support 'The filter excludedAttributes=members when querying the group resource'.",
+    "The documented responses have trailing commas, which are invalid JSON.",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "get group by id without members",
+      "request": {
+        "method": "GET",
+        "path": "/Groups/{{groupId}}",
+        "doc_literal_path": "/Groups/40734ae655284ad3abcc",
+        "query": {
+          "excludedAttributes": "members"
+        },
+        "headers": {},
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "id",
+            "op": "equals",
+            "value": "{{groupId}}"
+          },
+          {
+            "path": "displayName",
+            "op": "equals",
+            "value": "displayName"
+          },
+          {
+            "path": "members",
+            "op": "absent"
+          }
+        ]
+      }
+    },
+    {
+      "name": "query group by displayName without members",
+      "request": {
+        "method": "GET",
+        "path": "/Groups",
+        "query": {
+          "excludedAttributes": "members",
+          "filter": "displayName eq \"displayName\""
+        },
+        "headers": {},
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "body_envelope": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+          ],
+          "totalResults": 1,
+          "startIndex": 1,
+          "itemsPerPage": 20
+        },
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "equals",
+            "value": 1
+          },
+          {
+            "path": "Resources[0].displayName",
+            "op": "equals",
+            "value": "displayName"
+          },
+          {
+            "path": "Resources[0].members",
+            "op": "absent"
+          }
+        ]
+      }
+    }
+  ]
+}

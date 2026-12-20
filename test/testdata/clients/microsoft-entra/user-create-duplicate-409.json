@@ -1,0 +1,99 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "user-create-duplicate-409",
+  "title": "SCIM Validator: Create Duplicate User",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/scim-validator-tutorial#note-validations-performed-by-scim-validator",
+  "source_kind": "vendor-test-suite-description",
+  "retrieved": "2026-12-20",
+  "notes": [
+    "The validator page gives the sequence and the status codes only: 'Return HTTP 201 on first create request', 'Return HTTP 409 on second create request'. It shows no payload, so the Create User body of the tutorial is reused here (body_from: https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#create-user).",
+    "The same pair of checks exists for groups ('Create Duplicate Group').",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "first create",
+      "request": {
+        "method": "POST",
+        "path": "/Users",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User",
+            "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+          ],
+          "externalId": "0a21f0f2-8d2a-4f8e-bf98-7363c4aed4ef",
+          "userName": "Test_User_00aa00aa-bb11-cc22-dd33-44ee44ee44ee",
+          "active": true,
+          "emails": [
+            {
+              "primary": true,
+              "type": "work",
+              "value": "Test_User_11bb11bb-cc22-dd33-ee44-55ff55ff55ff@testuser.com"
+            }
+          ],
+          "meta": {
+            "resourceType": "User"
+          },
+          "name": {
+            "formatted": "givenName familyName",
+            "familyName": "familyName",
+            "givenName": "givenName"
+          },
+          "roles": []
+        }
+      },
+      "expect": {
+        "status": 201,
+        "assertions": [
+          {
+            "path": "id",
+            "op": "nonEmpty"
+          }
+        ]
+      },
+      "capture": {
+        "userId": "id"
+      }
+    },
+    {
+      "name": "second create with the identical payload",
+      "request": {
+        "method": "POST",
+        "path": "/Users",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User",
+            "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+          ],
+          "externalId": "0a21f0f2-8d2a-4f8e-bf98-7363c4aed4ef",
+          "userName": "Test_User_00aa00aa-bb11-cc22-dd33-44ee44ee44ee",
+          "active": true,
+          "emails": [
+            {
+              "primary": true,
+              "type": "work",
+              "value": "Test_User_11bb11bb-cc22-dd33-ee44-55ff55ff55ff@testuser.com"
+            }
+          ],
+          "meta": {
+            "resourceType": "User"
+          },
+          "name": {
+            "formatted": "givenName familyName",
+            "familyName": "familyName",
+            "givenName": "givenName"
+          },
+          "roles": []
+        }
+      },
+      "expect": {
+        "status": 409
+      }
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "user-custom-extension-representation",
+  "title": "Resource representation with a custom schema extension",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/customize-application-attributes#provisioning-a-custom-extension-attribute-to-a-scim-compliant-application",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "notes": [
+    "The page shows this JSON as an 'Example representation of a user with an extension attribute', not as a request. It is recorded as a POST body so a test can check that custom extension data survives a round trip; id and meta of the page's example are left out. request_documented is false.",
+    "The custom extension URN is NOT in the schemas array. The page says: 'The custom extension schema header is omitted in the example because it isn't sent in requests from the Microsoft Entra SCIM client.'",
+    "Attribute names must follow urn:ietf:params:scim:schemas:extension:CustomExtensionName:2.0:User:CustomAttribute. Custom attributes can't be referential, multi-value or complex-typed outside gallery apps.",
+    "scimgateway v1.3.0 drops this extension object; this fixture is expected to fail until v2.",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "documented representation of a user with a custom extension attribute",
+      "request_documented": false,
+      "request": {
+        "method": "POST",
+        "path": "/Users",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User",
+            "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+          ],
+          "userName": "bjensen",
+          "externalId": "bjensen",
+          "name": {
+            "formatted": "Ms. Barbara J Jensen III",
+            "familyName": "Jensen",
+            "givenName": "Barbara"
+          },
+          "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+            "employeeNumber": "701984",
+            "costCenter": "4130",
+            "organization": "Universal Studios",
+            "division": "Theme Park",
+            "department": "Tour Operations",
+            "manager": {
+              "value": "26118915-6090-4610-87e4-49d8ca9f808d",
+              "$ref": "../Users/26118915-6090-4610-87e4-49d8ca9f808d",
+              "displayName": "John Smith"
+            }
+          },
+          "urn:ietf:params:scim:schemas:extension:CustomExtensionName:2.0:User": {
+            "CustomAttribute": "701984"
+          }
+        }
+      },
+      "expect": {
+        "status": 201,
+        "assertions": [
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:CustomExtensionName:2.0:User.CustomAttribute",
+            "op": "equals",
+            "value": "701984"
+          }
+        ]
+      }
+    }
+  ]
+}

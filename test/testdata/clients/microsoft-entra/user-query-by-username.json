@@ -1,0 +1,104 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "user-query-by-username",
+  "title": "Get User by query, with and without a match",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#get-user-by-query",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "as": "userId",
+      "from_fixture": "microsoft-entra/user-create.json"
+    }
+  ],
+  "notes": [
+    "The page writes the query unencoded: GET /Users?filter=userName eq \"...\". The value holds a space in the second request.",
+    "Gallery requirement: 'Return a successful response with zero results when a query doesn't match a user. Don't return a bad request.' (https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/app-gallery-user-provisioning-requirements)",
+    "Entra uses only the operators eq and and, and also queries externalId and emails[type eq \"work\"].value when those are matching attributes.",
+    "The documented responses show itemsPerPage 20 with 1 and 0 resources; do not assert on itemsPerPage.",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "query by userName, one match",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "filter": "userName eq \"Test_User_00aa00aa-bb11-cc22-dd33-44ee44ee44ee\""
+        },
+        "headers": {},
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "body_envelope": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+          ],
+          "totalResults": 1,
+          "startIndex": 1,
+          "itemsPerPage": 20
+        },
+        "assertions": [
+          {
+            "path": "schemas",
+            "op": "hasValue",
+            "value": "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+          },
+          {
+            "path": "totalResults",
+            "op": "equals",
+            "value": 1
+          },
+          {
+            "path": "Resources[0].userName",
+            "op": "equals",
+            "value": "Test_User_00aa00aa-bb11-cc22-dd33-44ee44ee44ee"
+          },
+          {
+            "path": "Resources[0].id",
+            "op": "nonEmpty"
+          }
+        ]
+      }
+    },
+    {
+      "name": "query by userName, no match",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "filter": "userName eq \"non-existent user\""
+        },
+        "headers": {},
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+          ],
+          "totalResults": 0,
+          "Resources": [],
+          "startIndex": 1,
+          "itemsPerPage": 20
+        },
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "equals",
+            "value": 0
+          },
+          {
+            "path": "Resources",
+            "op": "equals",
+            "value": []
+          }
+        ]
+      }
+    }
+  ]
+}

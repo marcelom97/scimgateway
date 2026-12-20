@@ -1,0 +1,34 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "group-delete",
+  "title": "Delete Group",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#delete-group",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "as": "groupId",
+      "from_fixture": "microsoft-entra/group-create.json"
+    }
+  ],
+  "notes": [
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "delete",
+      "request": {
+        "method": "DELETE",
+        "path": "/Groups/{{groupId}}",
+        "doc_literal_path": "/Groups/cdb1ce18f65944079d37",
+        "query": {},
+        "headers": {},
+        "body": null
+      },
+      "expect": {
+        "status": 204
+      }
+    }
+  ]
+}

@@ -1,0 +1,89 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "user-patch-add-single-value",
+  "title": "Add a single-value string attribute, with and without the feature flag",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/application-provisioning-config-problem-scim-compatibility#flags-to-alter-the-scim-behavior",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "as": "userId",
+      "from_fixture": "microsoft-entra/user-create.json"
+    }
+  ],
+  "notes": [
+    "Bodies only on the page; path and expected status are filled in.",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "without feature flag",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Add",
+              "path": "nickName",
+              "value": "Babs"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "nickName",
+            "op": "equals",
+            "value": "Babs"
+          }
+        ]
+      }
+    },
+    {
+      "name": "with feature flag aadOptscim062020",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "add",
+              "path": "nickName",
+              "value": "Babs"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "nickName",
+            "op": "equals",
+            "value": "Babs"
+          }
+        ]
+      }
+    }
+  ]
+}

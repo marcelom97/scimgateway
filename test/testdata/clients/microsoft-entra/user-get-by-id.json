@@ -1,0 +1,80 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "user-get-by-id",
+  "title": "Get User: found and not found",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#get-user",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "as": "userId",
+      "from_fixture": "microsoft-entra/user-create.json"
+    }
+  ],
+  "notes": [
+    "The page says of the 404 body: 'The detail isn't required, only status.'",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "get an existing user",
+      "request": {
+        "method": "GET",
+        "path": "/Users/{{userId}}",
+        "doc_literal_path": "/Users/5d48a0a8e9f04aa38008",
+        "query": {},
+        "headers": {},
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "id",
+            "op": "equals",
+            "value": "{{userId}}"
+          },
+          {
+            "path": "schemas",
+            "op": "hasValue",
+            "value": "urn:ietf:params:scim:schemas:core:2.0:User"
+          }
+        ]
+      }
+    },
+    {
+      "name": "get a user that does not exist",
+      "request": {
+        "method": "GET",
+        "path": "/Users/5171a35d82074e068ce2",
+        "doc_literal_path": "/Users/5171a35d82074e068ce2",
+        "query": {},
+        "headers": {},
+        "body": null
+      },
+      "expect": {
+        "status": 404,
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:Error"
+          ],
+          "status": "404",
+          "detail": "Resource 23B51B0E5D7AE9110A49411D@7cca31655d49f3640a494224 not found"
+        },
+        "assertions": [
+          {
+            "path": "schemas",
+            "op": "hasValue",
+            "value": "urn:ietf:params:scim:api:messages:2.0:Error"
+          },
+          {
+            "path": "status",
+            "op": "equals",
+            "value": "404"
+          }
+        ]
+      }
+    }
+  ]
+}

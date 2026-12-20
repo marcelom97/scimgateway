@@ -1,0 +1,66 @@
+{
+  "vendor": "okta",
+  "name": "user-deactivate-patch",
+  "title": "Update a specific User (PATCH): deactivate",
+  "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "client_mode": "OIN integration (AIW custom integrations send a PUT with active false instead)",
+  "preconditions": [
+    {
+      "as": "userId",
+      "from_fixture": "okta/user-lookup-then-create.json"
+    }
+  ],
+  "notes": [
+    "The operation has no path; active is a boolean inside the value object.",
+    "'The SCIM server response to PATCH method requests can also be an HTTP 204 response, with no body returned.'",
+    "'Okta doesn't perform DELETE operations on user objects in your SCIM app.' Deactivation and unassignment both set active to false.",
+    "The page names 'Activating a user' as a PATCH operation too but shows no request for it.",
+    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
+    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
+    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
+  ],
+  "steps": [
+    {
+      "name": "deactivate: path-less replace with a value map",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "doc_literal_path": "/Users/23a35c27-23d3-4c03-b4c5-6443c09e7173",
+        "query": {},
+        "headers": {
+          "User-Agent": "Okta SCIM Client 1.0.0",
+          "Authorization": "<Authorization credentials>"
+        },
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "replace",
+              "value": {
+                "active": false
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions": [
+          {
+            "path": "active",
+            "op": "equals",
+            "value": false
+          }
+        ]
+      }
+    }
+  ]
+}

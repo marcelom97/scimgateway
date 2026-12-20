@@ -1,0 +1,80 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "user-patch-multivalued-and-name",
+  "title": "Update User [Multi-valued properties]",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#update-user-multi-valued-properties",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "as": "userId",
+      "from_fixture": "microsoft-entra/user-create.json"
+    }
+  ],
+  "notes": [
+    "op is capitalised ('Replace'). The tutorial says: 'Don't require a case-sensitive match on structural elements in SCIM, in particular PATCH op operation values'.",
+    "The tutorial also says: 'It isn't necessary to include the entire resource in the PATCH response.'",
+    "The documented response shows name.formatted recomputed to 'givenName updatedFamilyName'; that is the sample server's choice, not asserted here.",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "replace the work e-mail value and the family name",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "doc_literal_path": "/Users/6764549bef60420686bc",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Replace",
+              "path": "emails[type eq \"work\"].value",
+              "value": "updatedEmail@microsoft.com"
+            },
+            {
+              "op": "Replace",
+              "path": "name.familyName",
+              "value": "updatedFamilyName"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "emails[0].value",
+            "op": "equals",
+            "value": "updatedEmail@microsoft.com"
+          },
+          {
+            "path": "emails[0].type",
+            "op": "equals",
+            "value": "work"
+          },
+          {
+            "path": "emails[0].primary",
+            "op": "equals",
+            "value": true
+          },
+          {
+            "path": "name.familyName",
+            "op": "equals",
+            "value": "updatedFamilyName"
+          },
+          {
+            "path": "name.givenName",
+            "op": "equals",
+            "value": "givenName"
+          }
+        ]
+      }
+    }
+  ]
+}

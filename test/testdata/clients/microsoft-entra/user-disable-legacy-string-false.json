@@ -1,0 +1,91 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "user-disable-legacy-string-false",
+  "title": "Disable User, default (non-flag) behaviour: active as the string \"False\"",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/application-provisioning-config-problem-scim-compatibility#flags-to-alter-the-scim-behavior",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "client_mode": "step 1: default job without the flag; step 2: tenant URL carries ?aadOptscim062020",
+  "preconditions": [
+    {
+      "as": "userId",
+      "from_fixture": "microsoft-entra/user-create.json"
+    }
+  ],
+  "notes": [
+    "The page shows only the request bodies, no paths and no responses. Path and expected status are filled in from the tutorial's Disable User example.",
+    "The page's table still lists the compliant PATCH behaviour as not fixed ('No', 'TBD', 'use feature flag'), so a server must accept both forms.",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "without feature flag: value is the string \"False\" and op is capitalised",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Replace",
+              "path": "active",
+              "value": "False"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "active",
+            "op": "equals",
+            "value": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "with feature flag aadOptscim062020: boolean false and lower-case op",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "replace",
+              "path": "active",
+              "value": false
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "active",
+            "op": "equals",
+            "value": false
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "vendor": "okta",
+  "name": "group-lookup-by-displayname",
+  "title": "Retrieve Groups: look a group up by displayName",
+  "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "as": "groupId",
+      "from_fixture": "okta/group-create.json"
+    }
+  ],
+  "notes": [
+    "The display name holds a space, encoded as %20 inside the quoted value.",
+    "'Okta uses the GET /Groups request with a group name filter when you want to update a group, but the external group ID isn't known.'",
+    "The match example on the page returns a group named 'Test SCIMv1' with meta.version 'v1.0' and a trailing comma; it is not reproduced here.",
+    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
+    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
+    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
+  ],
+  "steps": [
+    {
+      "name": "filter by displayName",
+      "request": {
+        "method": "GET",
+        "path": "/Groups",
+        "raw_query": "filter=displayName%20eq%20%22Test%20SCIMv2%22&startIndex=1&count=100",
+        "query": {
+          "filter": "displayName eq \"Test SCIMv2\"",
+          "startIndex": "1",
+          "count": "100"
+        },
+        "headers": {
+          "User-Agent": "Okta SCIM Client 1.0.0",
+          "Authorization": "<Authorization credentials>"
+        },
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "schemas",
+            "op": "hasValue",
+            "value": "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+          },
+          {
+            "path": "totalResults",
+            "op": "equals",
+            "value": 1
+          },
+          {
+            "path": "Resources[0].id",
+            "op": "nonEmpty"
+          }
+        ],
+        "documented_no_match": {
+          "status": 200,
+          "body": {
+            "schemas": [
+              "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+            ],
+            "totalResults": 0,
+            "startIndex": 1,
+            "itemsPerPage": 0,
+            "Resources": []
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,103 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "user-create",
+  "title": "Create User",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#create-user",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "notes": [
+    "The request lists the enterprise extension URN in schemas but sends no enterprise attributes, sends meta.resourceType, and sends an empty roles array.",
+    "The documented response has a trailing comma inside name, which is invalid JSON; it is removed here.",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "create user",
+      "request": {
+        "method": "POST",
+        "path": "/Users",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User",
+            "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+          ],
+          "externalId": "0a21f0f2-8d2a-4f8e-bf98-7363c4aed4ef",
+          "userName": "Test_User_00aa00aa-bb11-cc22-dd33-44ee44ee44ee",
+          "active": true,
+          "emails": [
+            {
+              "primary": true,
+              "type": "work",
+              "value": "Test_User_11bb11bb-cc22-dd33-ee44-55ff55ff55ff@testuser.com"
+            }
+          ],
+          "meta": {
+            "resourceType": "User"
+          },
+          "name": {
+            "formatted": "givenName familyName",
+            "familyName": "familyName",
+            "givenName": "givenName"
+          },
+          "roles": []
+        }
+      },
+      "expect": {
+        "status": 201,
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User"
+          ],
+          "id": "48af03ac28ad4fb88478",
+          "externalId": "0a21f0f2-8d2a-4f8e-bf98-7363c4aed4ef",
+          "meta": {
+            "resourceType": "User",
+            "created": "2018-03-27T19:59:26.000Z",
+            "lastModified": "2018-03-27T19:59:26.000Z"
+          },
+          "userName": "Test_User_00aa00aa-bb11-cc22-dd33-44ee44ee44ee",
+          "name": {
+            "formatted": "givenName familyName",
+            "familyName": "familyName",
+            "givenName": "givenName"
+          },
+          "active": true,
+          "emails": [
+            {
+              "value": "Test_User_11bb11bb-cc22-dd33-ee44-55ff55ff55ff@testuser.com",
+              "type": "work",
+              "primary": true
+            }
+          ]
+        },
+        "assertions": [
+          {
+            "path": "id",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "userName",
+            "op": "equals",
+            "value": "Test_User_00aa00aa-bb11-cc22-dd33-44ee44ee44ee"
+          },
+          {
+            "path": "externalId",
+            "op": "equals",
+            "value": "0a21f0f2-8d2a-4f8e-bf98-7363c4aed4ef"
+          },
+          {
+            "path": "active",
+            "op": "equals",
+            "value": true
+          }
+        ]
+      },
+      "capture": {
+        "userId": "id"
+      }
+    }
+  ]
+}

@@ -1,0 +1,571 @@
+package test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/marcelom97/scimgateway/internal/testutil"
+)
+
+// The fixtures in testdata/clients are request sequences that Microsoft Entra
+// ID, Okta and OneLogin document or ship in their own test suites; see
+// testdata/clients/INDEX.md for the format and the sources. This test replays
+// each one against the gateway with the in-memory plugin.
+
+type clientFixture struct {
+	Vendor        string            `json:"vendor"`
+	Name          string            `json:"name"`
+	Title         string            `json:"title"`
+	SourceURL     string            `json:"source_url"`
+	Preconditions []fixturePrecond  `json:"preconditions"`
+	Steps         []fixtureStep     `json:"steps"`
+	ClientMode    string            `json:"client_mode"`
+	Notes         []string          `json:"notes"`
+	Extra         map[string]any    `json:"-"`
+	Captured      map[string]string `json:"-"`
+}
+
+type fixturePrecond struct {
+	As          string `json:"as"`
+	FromFixture string `json:"from_fixture"`
+	Note        string `json:"note"`
+}
+
+type fixtureStep struct {
+	Name    string            `json:"name"`
+	Request fixtureRequest    `json:"request"`
+	Expect  fixtureExpect     `json:"expect"`
+	Capture map[string]string `json:"capture"`
+}
+
+type fixtureRequest struct {
+	Method   string            `json:"method"`
+	Path     string            `json:"path"`
+	Query    map[string]string `json:"query"`
+	RawQuery string            `json:"raw_query"`
+	Headers  map[string]string `json:"headers"`
+	Body     any               `json:"body"`
+	Auth     string            `json:"auth"`
+}
+
+type fixtureExpect struct {
+	Status             int                `json:"status"`
+	StatusAnyOf        []int              `json:"status_any_of"`
+	Assertions         []fixtureAssertion `json:"assertions"`
+	AssertionsAfterGet []fixtureAssertion `json:"assertions_after_get"`
+}
+
+type fixtureAssertion struct {
+	Path  string `json:"path"`
+	Op    string `json:"op"`
+	Value any    `json:"value"`
+}
+
+const fixtureDir = "testdata/clients"
+
+// knownClientFailures are fixtures the gateway does not pass yet, each with the
+// reason. A fixture listed here that starts to pass fails the test, so the
+// list stays current.
+var knownClientFailures = map[string]string{
+	"microsoft-entra/user-custom-extension-representation.json": "attributes of custom schema extensions are dropped; planned for v2",
+	"onelogin/group-membership-patch-scim11.json":               "SCIM 1.1 is not supported; the fixture is a sample of OneLogin's older dialect",
+}
+
+// skippedClientFixtures cannot be replayed from their requests alone
+var skippedClientFixtures = map[string]string{
+	"okta/user-lifecycle-crud-test.json": "it checks the server after lifecycle changes that Okta makes with requests the fixture does not hold",
+}
+
+// fixtureSeeds are the variables a fixture's source defines outside its
+// requests, such as the Okta test suite's initial script
+var fixtureSeeds = map[string]map[string]string{
+	"okta/spec-test.json": {
+		"randomGivenName":        "Runscope123",
+		"randomFamilyName":       "Abcdefghi123",
+		"randomEmail":            "Runscope123Abcdefghi123@atko.com",
+		"randomUsername":         "Runscope123Abcdefghi123@atko.com",
+		"randomUsernameCaps":     "RUNSCOPE123ABCDEFGHI123@ATKO.COM",
+		"InvalidUserEmail":       "abcdefgh@atko.com",
+		"UserIdThatDoesNotExist": "010101001010101011001010101011",
+	},
+	"okta/user-lifecycle-crud-test.json": {
+		"okta_user_email":            "crud.user@atko.com",
+		"okta_user_firstname":        "Crud",
+		"okta_user_firstname_update": "CrudUpdated",
+		"okta_user_lastname":         "User",
+	},
+	"onelogin/connection-check-and-user-lookup.json": {
+		"userName": "onelogin.user@example.com",
+	},
+}
+
+func TestClientFixtures(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join(fixtureDir, "*", "*.json"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no fixtures in %s: %v", fixtureDir, err)
+	}
+	sort.Strings(files)
+	for _, file := range files {
+		name, _ := filepath.Rel(fixtureDir, file)
+		name = filepath.ToSlash(name)
+		t.Run(name, func(t *testing.T) {
+			if reason, ok := skippedClientFixtures[name]; ok {
+				t.Skip(reason)
+			}
+			r := &fixtureRunner{t: t, h: newSecurityGateway(t, testutil.NewMemoryPlugin("c"), nil), prefix: "/c"}
+			failures := r.run(name, map[string]string{})
+			reason, known := knownClientFailures[name]
+			switch {
+			case known && len(failures) == 0:
+				t.Errorf("listed as a known failure (%s) but passes now: remove it from knownClientFailures", reason)
+			case known:
+				t.Logf("known failure (%s):\n%s", reason, strings.Join(failures, "\n"))
+			case len(failures) > 0:
+				t.Errorf("%s\n%s", r.title, strings.Join(failures, "\n"))
+			}
+		})
+	}
+}
+
+type fixtureRunner struct {
+	t      *testing.T
+	h      http.Handler
+	prefix string
+	title  string
+}
+
+// run replays a fixture and returns its failures; vars receives what the
+// fixture captures, so that another fixture can use it as a precondition
+func (r *fixtureRunner) run(name string, vars map[string]string) []string {
+	data, err := os.ReadFile(filepath.Join(fixtureDir, name))
+	if err != nil {
+		return []string{err.Error()}
+	}
+	var fx clientFixture
+	if err := json.Unmarshal(data, &fx); err != nil {
+		return []string{fmt.Sprintf("%s: %v", name, err)}
+	}
+	if r.title == "" {
+		r.title = fx.Title + " (" + fx.SourceURL + ")"
+	}
+	for k, v := range fixtureSeeds[name] {
+		vars[k] = v
+	}
+
+	var failures []string
+	for _, pre := range fx.Preconditions {
+		if pre.FromFixture != "" {
+			sub := map[string]string{}
+			if f := r.run(pre.FromFixture, sub); len(f) > 0 {
+				return append(failures, fmt.Sprintf("precondition %s failed: %s", pre.FromFixture, strings.Join(f, "; ")))
+			}
+			if pre.As != "" {
+				vars[pre.As] = sub[pre.As]
+			}
+			continue
+		}
+		if pre.As != "" {
+			vars[pre.As] = r.setUp(pre.As)
+		}
+	}
+	r.setUpNotes(name, vars)
+
+	for i, step := range fx.Steps {
+		if step.Request.Auth != "" {
+			continue // the gateway under test has no authentication
+		}
+		failures = append(failures, r.step(fmt.Sprintf("step %d %q", i+1, step.Name), step, vars)...)
+	}
+	return failures
+}
+
+// setUp creates what a precondition without a fixture describes
+func (r *fixtureRunner) setUp(as string) string {
+	switch {
+	case as == "attributePath":
+		return "displayName"
+	case strings.Contains(strings.ToLower(as), "group"):
+		return r.create("/Groups", map[string]any{"displayName": "group " + as})
+	default:
+		return r.create("/Users", map[string]any{"userName": as + "@example.com", "displayName": "Display " + as})
+	}
+}
+
+// setUpNotes creates what a fixture's preconditions describe only in words
+func (r *fixtureRunner) setUpNotes(name string, vars map[string]string) {
+	switch name {
+	case "microsoft-entra/validation-template-pagination.json":
+		for i := range 11 {
+			r.create("/Users", map[string]any{"userName": fmt.Sprintf("page%02d@example.com", i)})
+		}
+	case "okta/spec-test.json":
+		// The suite reads the first user's name and e-mail
+		r.create("/Users", map[string]any{
+			"userName": "existing@atko.com",
+			"name":     map[string]any{"givenName": "Existing", "familyName": "User"},
+			"emails":   []any{map[string]any{"value": "existing@atko.com", "type": "work", "primary": true}},
+		})
+	case "okta/user-create-conflict-409.json":
+		if f := r.run("okta/user-lookup-then-create.json", map[string]string{}); len(f) > 0 {
+			r.t.Fatalf("set-up okta/user-lookup-then-create.json: %s", strings.Join(f, "; "))
+		}
+	case "microsoft-entra/group-members-remove.json":
+		group := r.create("/Groups", map[string]any{"displayName": "members-remove"})
+		user := r.create("/Users", map[string]any{"userName": "member@example.com"})
+		vars["groupId"], vars["userId"] = group, user
+	case "onelogin/group-membership-patch-scim11.json":
+		vars["groupId"] = r.create("/Groups", map[string]any{"displayName": "onelogin group"})
+	}
+	if name == "microsoft-entra/group-members-remove.json" {
+		r.do("PATCH", "/Groups/"+vars["groupId"], "", map[string]any{
+			"schemas":    []string{"urn:ietf:params:scim:api:messages:2.0:PatchOp"},
+			"Operations": []any{map[string]any{"op": "add", "path": "members", "value": []any{map[string]any{"value": vars["userId"]}}}},
+		}, nil)
+	}
+}
+
+func (r *fixtureRunner) create(endpoint string, body map[string]any) string {
+	rec := r.do("POST", endpoint, "", body, nil)
+	var created map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	id, _ := created["id"].(string)
+	if rec.Code != http.StatusCreated || id == "" {
+		r.t.Fatalf("set-up POST %s: %d %s", endpoint, rec.Code, rec.Body.String())
+	}
+	return id
+}
+
+func (r *fixtureRunner) step(label string, step fixtureStep, vars map[string]string) []string {
+	req := step.Request
+	query := substitute(req.RawQuery, vars)
+	if query == "" && len(req.Query) > 0 {
+		values := url.Values{}
+		for k, v := range req.Query {
+			values.Set(k, substitute(v, vars))
+		}
+		query = values.Encode()
+	}
+	rec := r.do(req.Method, substitute(req.Path, vars), query, substituteAny(req.Body, vars), req.Headers)
+
+	var failures []string
+	fail := func(format string, args ...any) {
+		failures = append(failures, label+": "+fmt.Sprintf(format, args...))
+	}
+
+	want := step.Expect.StatusAnyOf
+	if step.Expect.Status != 0 {
+		want = append(want, step.Expect.Status)
+	}
+	if len(want) > 0 && !containsInt(want, rec.Code) {
+		fail("%s %s: status %d, want %v: %s", req.Method, req.Path, rec.Code, want, truncate(rec.Body.String()))
+		return failures
+	}
+
+	var body any
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	for _, a := range step.Expect.Assertions {
+		if msg := checkAssertion(body, a, vars); msg != "" {
+			fail("%s", msg)
+		}
+	}
+	if len(step.Expect.AssertionsAfterGet) > 0 {
+		get := r.do("GET", substitute(req.Path, vars), "", nil, nil)
+		var after any
+		_ = json.Unmarshal(get.Body.Bytes(), &after)
+		for _, a := range step.Expect.AssertionsAfterGet {
+			if msg := checkAssertion(after, a, vars); msg != "" {
+				fail("after GET: %s", msg)
+			}
+		}
+	}
+	for name, path := range step.Capture {
+		if v, ok := lookup(body, path); ok {
+			vars[name] = fmt.Sprint(v)
+		} else {
+			fail("capture %s: %s not in the response", name, path)
+		}
+	}
+	return failures
+}
+
+func (r *fixtureRunner) do(method, path, query string, body any, headers map[string]string) *httptest.ResponseRecorder {
+	var reader *bytes.Reader
+	if body == nil {
+		reader = bytes.NewReader(nil)
+	} else {
+		data, _ := json.Marshal(body)
+		reader = bytes.NewReader(data)
+	}
+	target := r.prefix + path
+	if query != "" {
+		target += "?" + query
+	}
+	req := httptest.NewRequest(method, target, reader)
+	for k, v := range headers {
+		if !strings.EqualFold(k, "Authorization") {
+			req.Header.Set(k, v)
+		}
+	}
+	rec := httptest.NewRecorder()
+	r.h.ServeHTTP(rec, req)
+	return rec
+}
+
+var variablePattern = regexp.MustCompile(`\{\{(\w+)\}\}`)
+
+func substitute(s string, vars map[string]string) string {
+	return variablePattern.ReplaceAllStringFunc(s, func(m string) string {
+		if v, ok := vars[m[2:len(m)-2]]; ok {
+			return v
+		}
+		return m
+	})
+}
+
+func substituteAny(v any, vars map[string]string) any {
+	switch x := v.(type) {
+	case string:
+		return substitute(x, vars)
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = substituteAny(e, vars)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[substitute(k, vars)] = substituteAny(e, vars)
+		}
+		return out
+	}
+	return v
+}
+
+// checkAssertion returns a failure message, or "" when the assertion holds
+func checkAssertion(body any, a fixtureAssertion, vars map[string]string) string {
+	path := substitute(a.Path, vars)
+	want := substituteAny(a.Value, vars)
+	got, found := lookup(body, path)
+	describe := func() string {
+		return fmt.Sprintf("%s %s %v: got %s", path, a.Op, want, truncate(jsonString(got, found)))
+	}
+
+	switch a.Op {
+	case "equals":
+		if !found || !jsonEqual(got, want) {
+			return describe()
+		}
+	case "nonEmpty":
+		if isEmpty(got, found) {
+			return describe()
+		}
+	case "absent":
+		if found && got != nil {
+			return describe()
+		}
+	case "absentOrEmpty":
+		if !isEmpty(got, found) {
+			return describe()
+		}
+	case "isNumber":
+		if _, ok := got.(float64); !ok {
+			return describe()
+		}
+	case "length", "maxLength":
+		list, ok := got.([]any)
+		n, _ := want.(float64)
+		if !ok || (a.Op == "length" && float64(len(list)) != n) || (a.Op == "maxLength" && float64(len(list)) > n) {
+			return describe()
+		}
+	case "hasValue":
+		list, _ := got.([]any)
+		for _, e := range list {
+			if jsonEqual(e, want) {
+				return ""
+			}
+			if m, ok := e.(map[string]any); ok && jsonEqual(m["value"], want) {
+				return ""
+			}
+		}
+		return describe()
+	case "contains":
+		if list, ok := got.([]any); ok {
+			for _, e := range list {
+				if jsonEqual(e, want) {
+					return ""
+				}
+			}
+			return describe()
+		}
+		s, _ := got.(string)
+		w, _ := want.(string)
+		if !strings.Contains(s, w) {
+			return describe()
+		}
+	case "isArrayWhenTotalResultsAtLeast1":
+		total, _ := lookup(body, "totalResults")
+		if n, _ := total.(float64); n >= 1 {
+			if _, ok := got.([]any); !ok {
+				return describe()
+			}
+		}
+	default:
+		return fmt.Sprintf("%s: unknown assertion operator %q", path, a.Op)
+	}
+	return ""
+}
+
+var filterSegment = regexp.MustCompile(`^(\w*)\[(\w+) eq "([^"]*)"\]$`)
+var indexSegment = regexp.MustCompile(`^(\w*)\[(\d+)\]$`)
+
+// lookup follows a path such as Resources[0].emails[type eq "work"].value or
+// <extension URN>.attribute through a decoded JSON value
+func lookup(v any, path string) (any, bool) {
+	for path != "" {
+		obj, isObj := v.(map[string]any)
+		// An extension URN is one key, although it holds dots
+		if isObj && strings.HasPrefix(path, "urn:") {
+			matched := false
+			for key, inner := range obj {
+				if path == key || strings.HasPrefix(path, key+".") {
+					v, path, matched = inner, strings.TrimPrefix(strings.TrimPrefix(path, key), "."), true
+					break
+				}
+			}
+			if !matched {
+				return nil, false
+			}
+			continue
+		}
+		segment, rest := splitSegment(path)
+		path = rest
+		if m := filterSegment.FindStringSubmatch(segment); m != nil {
+			if m[1] != "" {
+				if !isObj {
+					return nil, false
+				}
+				v = obj[m[1]]
+			}
+			list, _ := v.([]any)
+			found := false
+			for _, e := range list {
+				if em, ok := e.(map[string]any); ok && fmt.Sprint(em[m[2]]) == m[3] {
+					v, found = e, true
+					break
+				}
+			}
+			if !found {
+				return nil, false
+			}
+			continue
+		}
+		if m := indexSegment.FindStringSubmatch(segment); m != nil {
+			if m[1] != "" {
+				if !isObj {
+					return nil, false
+				}
+				v = obj[m[1]]
+			}
+			list, _ := v.([]any)
+			var i int
+			fmt.Sscan(m[2], &i)
+			if i >= len(list) {
+				return nil, false
+			}
+			v = list[i]
+			continue
+		}
+		if !isObj {
+			return nil, false
+		}
+		next, ok := obj[segment]
+		if !ok {
+			return nil, false
+		}
+		v = next
+	}
+	return v, true
+}
+
+// splitSegment splits the first segment off a path, at a dot outside brackets
+// and quotes
+func splitSegment(path string) (string, string) {
+	inBracket, inQuote := false, false
+	for i := 0; i < len(path); i++ {
+		switch c := path[i]; {
+		case inQuote:
+			if c == '"' {
+				inQuote = false
+			}
+		case c == '"':
+			inQuote = true
+		case c == '[':
+			inBracket = true
+		case c == ']':
+			inBracket = false
+		case c == '.' && !inBracket:
+			return path[:i], path[i+1:]
+		}
+	}
+	return path, ""
+}
+
+func isEmpty(v any, found bool) bool {
+	if !found || v == nil {
+		return true
+	}
+	switch x := v.(type) {
+	case string:
+		return x == ""
+	case []any:
+		return len(x) == 0
+	case map[string]any:
+		return len(x) == 0
+	}
+	return false
+}
+
+func jsonEqual(a, b any) bool {
+	na, _ := json.Marshal(a)
+	nb, _ := json.Marshal(b)
+	var x, y any
+	_ = json.Unmarshal(na, &x)
+	_ = json.Unmarshal(nb, &y)
+	return reflect.DeepEqual(x, y)
+}
+
+func jsonString(v any, found bool) string {
+	if !found {
+		return "<absent>"
+	}
+	data, _ := json.Marshal(v)
+	return string(data)
+}
+
+func containsInt(list []int, n int) bool {
+	for _, v := range list {
+		if v == n {
+			return true
+		}
+	}
+	return false
+}
+
+func truncate(s string) string {
+	if len(s) > 300 {
+		return s[:300] + "..."
+	}
+	return s
+}

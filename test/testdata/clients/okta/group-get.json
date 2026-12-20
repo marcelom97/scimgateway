@@ -1,0 +1,51 @@
+{
+  "vendor": "okta",
+  "name": "group-get",
+  "title": "Retrieve specific Groups",
+  "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "as": "groupId",
+      "from_fixture": "okta/group-create.json"
+    }
+  ],
+  "notes": [
+    "Okta's examples send no excludedAttributes parameter; the documented response includes members.",
+    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
+    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
+    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
+  ],
+  "steps": [
+    {
+      "name": "get group by id",
+      "request": {
+        "method": "GET",
+        "path": "/Groups/{{groupId}}",
+        "doc_literal_path": "/Groups/abf4dd94-a4c0-4f67-89c9-76b03340cb9b",
+        "query": {},
+        "headers": {
+          "User-Agent": "Okta SCIM Client 1.0.0",
+          "Authorization": "<Authorization credentials>"
+        },
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "id",
+            "op": "equals",
+            "value": "{{groupId}}"
+          },
+          {
+            "path": "displayName",
+            "op": "equals",
+            "value": "Test SCIMv2"
+          }
+        ]
+      }
+    }
+  ]
+}

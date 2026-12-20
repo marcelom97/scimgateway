@@ -1,0 +1,35 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "user-delete",
+  "title": "Delete User (hard delete)",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#delete-user",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "as": "userId",
+      "from_fixture": "microsoft-entra/user-create.json"
+    }
+  ],
+  "notes": [
+    "Entra sends DELETE when the user is hard-deleted in the directory (30 days after a soft delete, or on manual permanent deletion). A disable is a PATCH of active. Source: https://learn.microsoft.com/en-us/entra/identity/app-provisioning/how-provisioning-works#deprovisioning",
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "delete",
+      "request": {
+        "method": "DELETE",
+        "path": "/Users/{{userId}}",
+        "doc_literal_path": "/Users/5171a35d82074e068ce2",
+        "query": {},
+        "headers": {},
+        "body": null
+      },
+      "expect": {
+        "status": 204
+      }
+    }
+  ]
+}

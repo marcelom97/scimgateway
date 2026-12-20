@@ -1,0 +1,104 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "group-members-remove",
+  "title": "Update Group [Remove Members]: default form with a value array, and feature-flag form with a filter path",
+  "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#update-group-remove-members",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "preconditions": [
+    {
+      "as": "groupId",
+      "from_fixture": "microsoft-entra/group-create.json"
+    },
+    {
+      "as": "userId",
+      "from_fixture": "microsoft-entra/user-create.json"
+    },
+    {
+      "note": "the user is a member of the group before each step (microsoft-entra/group-members-add.json)"
+    }
+  ],
+  "notes": [
+    "Request headers are not shown in the Microsoft examples. The tutorial says Entra sends one OAuth bearer token and that every response must have Content-Type: application/scim+json.",
+    "Each Microsoft example is independent and uses its own literal id. The literal id from the page is kept in doc_literal_path; path uses a variable so the step can be replayed."
+  ],
+  "steps": [
+    {
+      "name": "default: Remove with path members and the members to remove in value",
+      "request": {
+        "method": "PATCH",
+        "path": "/Groups/{{groupId}}",
+        "doc_literal_path": "/Groups/a99962b9f99d4c4fac67",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Remove",
+              "path": "members",
+              "value": [
+                {
+                  "$ref": null,
+                  "value": "{{userId}}"
+                }
+              ]
+            }
+          ]
+        },
+        "doc_literal_member": "f648f8d5ea4e4cd38e9c"
+      },
+      "expect": {
+        "status": 204,
+        "status_any_of": [
+          204,
+          200
+        ],
+        "assertions_after_get": [
+          {
+            "path": "members[value eq \"{{userId}}\"]",
+            "op": "absent"
+          }
+        ]
+      },
+      "source_note": "Only the named member is removed. A server that ignores value and clears members loses every other member."
+    },
+    {
+      "name": "with feature flag aadOptscim062020: remove with a value filter in the path and no value",
+      "request": {
+        "method": "PATCH",
+        "path": "/Groups/{{groupId}}",
+        "query": {},
+        "headers": {},
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "remove",
+              "path": "members[value eq \"{{userId}}\"]"
+            }
+          ]
+        },
+        "doc_literal_member": "7f4bc1a3-285e-48ae-8202-5accb43efb0e"
+      },
+      "expect": {
+        "status_any_of": [
+          204,
+          200
+        ],
+        "assertions_after_get": [
+          {
+            "path": "members[value eq \"{{userId}}\"]",
+            "op": "absent"
+          }
+        ]
+      },
+      "source_url": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/application-provisioning-config-problem-scim-compatibility#flags-to-alter-the-scim-behavior",
+      "source_note": "Body from the compatibility page ('Requests made to remove a group member', 'With feature flag'). The same page shows the non-flag form as {\"op\":\"Remove\",\"path\":\"members\",\"value\":[{\"value\":\"u1091\"}]}, without $ref."
+    }
+  ]
+}

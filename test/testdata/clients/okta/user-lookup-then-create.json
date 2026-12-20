@@ -1,0 +1,159 @@
+{
+  "vendor": "okta",
+  "name": "user-lookup-then-create",
+  "title": "Create Users: determine if the user exists, then create",
+  "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+  "source_kind": "official-docs",
+  "retrieved": "2026-12-20",
+  "notes": [
+    "The POST carries password and an empty groups array. The page says: 'Okta sends the password parameter in a create user request, even if password sync isn't enabled. This parameter acts as a placeholder for legacy provisioning platforms'.",
+    "groups is read-only for a SCIM server (RFC 7643 section 4.1.2); the request still holds \"groups\": [], and the documented response echoes it.",
+    "The 'password absent' assertion is not on the Okta page; it follows RFC 7643 (password is never returned).",
+    "An empty response body makes Okta fail the task with 'Create new user returned empty user.'",
+    "The documented 404 alternative for a filter without a match has a numeric status (404) in the body; RFC 7644 section 3.12 defines status as a string.",
+    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
+    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
+    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
+  ],
+  "steps": [
+    {
+      "name": "look the user up by userName",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "raw_query": "filter=userName%20eq%20%22test.user%40okta.local%22&startIndex=1&count=100",
+        "query": {
+          "filter": "userName eq \"test.user@okta.local\"",
+          "startIndex": "1",
+          "count": "100"
+        },
+        "headers": {
+          "User-Agent": "Okta SCIM Client 1.0.0",
+          "Authorization": "<Authorization credentials>"
+        },
+        "body": null
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+          ],
+          "totalResults": 0,
+          "startIndex": 1,
+          "itemsPerPage": 0,
+          "Resources": []
+        },
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "equals",
+            "value": 0
+          },
+          {
+            "path": "Resources",
+            "op": "equals",
+            "value": []
+          }
+        ],
+        "documented_alternative": {
+          "status": 404,
+          "body": {
+            "schemas": [
+              "urn:ietf:params:scim:api:messages:2.0:Error"
+            ],
+            "detail": "User not found",
+            "status": 404
+          }
+        }
+      }
+    },
+    {
+      "name": "create the user",
+      "request": {
+        "method": "POST",
+        "path": "/Users",
+        "query": {},
+        "headers": {
+          "User-Agent": "Okta SCIM Client 1.0.0",
+          "Authorization": "<Authorization credentials>"
+        },
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User"
+          ],
+          "userName": "test.user@okta.local",
+          "name": {
+            "givenName": "Test",
+            "familyName": "User"
+          },
+          "emails": [
+            {
+              "primary": true,
+              "value": "test.user@okta.local",
+              "type": "work"
+            }
+          ],
+          "displayName": "Test User",
+          "locale": "en-US",
+          "externalId": "00ujl29u0le5T6Aj10h7",
+          "groups": [],
+          "password": "1mz050nq",
+          "active": true
+        }
+      },
+      "expect": {
+        "status": 201,
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User"
+          ],
+          "id": "23a35c27-23d3-4c03-b4c5-6443c09e7173",
+          "userName": "test.user@okta.local",
+          "name": {
+            "givenName": "Test",
+            "familyName": "User"
+          },
+          "emails": [
+            {
+              "primary": true,
+              "value": "test.user@okta.local",
+              "type": "work"
+            }
+          ],
+          "displayName": "Test User",
+          "locale": "en-US",
+          "externalId": "00ujl29u0le5T6Aj10h7",
+          "active": true,
+          "groups": [],
+          "meta": {
+            "resourceType": "User"
+          }
+        },
+        "assertions": [
+          {
+            "path": "id",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "userName",
+            "op": "equals",
+            "value": "test.user@okta.local"
+          },
+          {
+            "path": "active",
+            "op": "equals",
+            "value": true
+          },
+          {
+            "path": "password",
+            "op": "absent"
+          }
+        ]
+      },
+      "capture": {
+        "userId": "id"
+      }
+    }
+  ]
+}
