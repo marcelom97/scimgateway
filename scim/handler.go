@@ -47,6 +47,9 @@ func (h *Handler) WriteError(w http.ResponseWriter, status int, detail string, s
 func (h *Handler) WriteJSON(w http.ResponseWriter, status int, data any) {
 	body, err := json.Marshal(data)
 	if err != nil {
+		// The headers set for the resource do not describe an error
+		w.Header().Del("ETag")
+		w.Header().Del("Location")
 		h.WriteError(w, http.StatusInternalServerError, "the response could not be encoded", "")
 		return
 	}

@@ -573,15 +573,18 @@ func (p *PostgresPlugin) HealthCheck(ctx context.Context) error {
 	return nil
 }
 
+// isUniqueViolation reports whether a write failed on one of the unique
+// name indexes. A conflict on the primary key, the generated id, is not a
+// name conflict.
+func isUniqueViolation(err error) bool {
+	var pqErr *pq.Error
+	return errors.As(err, &pqErr) && pqErr.Code == "23505" &&
+		(pqErr.Constraint == "idx_users_username_unique" || pqErr.Constraint == "idx_groups_display_name_unique")
+}
+
 // internalError logs a database error for the operator and returns an error
 // whose text is safe to send to clients. The gateway sends the detail of a
 // *scim.SCIMError as it is, and database errors can name hosts, tables and queries.
-// isUniqueViolation reports whether a write failed on a unique index
-func isUniqueViolation(err error) bool {
-	var pqErr *pq.Error
-	return errors.As(err, &pqErr) && pqErr.Code == "23505"
-}
-
 func internalError(action string, err error) error {
 	log.Printf("%s: %v", action, err)
 	return scim.ErrInternalServer(action)

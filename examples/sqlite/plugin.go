@@ -517,15 +517,16 @@ func (p *SQLitePlugin) DeleteGroup(ctx context.Context, id string) error {
 	return nil
 }
 
-// internalError logs a database error for the operator and returns an error
-// whose text is safe to send to clients. The gateway sends the detail of a
-// *scim.SCIMError as it is, and database errors can name hosts, tables and queries.
-// isUniqueViolation reports whether a write failed on a unique index
+// isUniqueViolation reports whether a write failed on a unique index. A
+// conflict on the primary key, the generated id, has another code.
 func isUniqueViolation(err error) bool {
 	var sqliteErr *sqlite.Error
 	return errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
 }
 
+// internalError logs a database error for the operator and returns an error
+// whose text is safe to send to clients. The gateway sends the detail of a
+// *scim.SCIMError as it is, and database errors can name hosts, tables and queries.
 func internalError(action string, err error) error {
 	log.Printf("%s: %v", action, err)
 	return scim.ErrInternalServer(action)

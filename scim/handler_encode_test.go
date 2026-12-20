@@ -31,3 +31,14 @@ func TestWriteJSONWritesTheBody(t *testing.T) {
 		t.Errorf("Content-Type %q", ct)
 	}
 }
+
+// The 500 must not keep headers that described the response that failed
+func TestEncodingFailureDropsResourceHeaders(t *testing.T) {
+	rec := httptest.NewRecorder()
+	rec.Header().Set("ETag", `W/"x"`)
+	rec.Header().Set("Location", "http://localhost/test/Users/1")
+	NewHandler("http://localhost").WriteJSON(rec, http.StatusCreated, map[string]any{"bad": make(chan int)})
+	if rec.Header().Get("ETag") != "" || rec.Header().Get("Location") != "" {
+		t.Errorf("headers kept: %v", rec.Header())
+	}
+}
