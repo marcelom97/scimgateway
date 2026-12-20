@@ -18,7 +18,7 @@ This guide walks you through creating custom SCIM plugins for the scimgateway li
 A SCIM plugin connects the gateway to your backend identity store (database, LDAP, API, etc.). The plugin architecture is designed to be simple yet flexible:
 
 - **Simple approach**: Return all data, let the adapter handle filtering/pagination
-- **Optimized approach**: Process filters natively in your backend for better performance
+- **Optimized approach**: Implement the optional `scim.UserQuerier` and `scim.GroupQuerier` to filter, sort and page in your backend
 
 The adapter layer automatically handles:
 - SCIM filter processing
@@ -179,22 +179,35 @@ func (p *MyPlugin) GetUsers(ctx context.Context, params scim.QueryParams) ([]*sc
 
 **Best for**: Large datasets, SQL/NoSQL backends, performance-critical applications
 
+`GetUsers` must return every user, because the adapter filters, sorts and pages its result. To do that work in your backend, also implement the optional `scim.UserQuerier` (and `scim.GroupQuerier` for groups). The adapter then calls `QueryUsers` instead and uses its result as it is:
+
 ```go
-func (p *MyPlugin) GetUsers(ctx context.Context, params scim.QueryParams) ([]*scim.User, error) {
-    // Convert SCIM filter to native query
-    if params.Filter != "" {
-        sqlWhere := convertFilterToSQL(params.Filter)
-        return p.db.QueryUsers(ctx, sqlWhere)
+// QueryUsers implements scim.UserQuerier
+func (p *MyPlugin) QueryUsers(ctx context.Context, params scim.QueryParams) (*scim.ListResponse[*scim.User], error) {
+    where, args, ok := convertFilterToSQL(params.Filter)
+    if !ok {
+        // A filter you cannot translate exactly: filter all users in memory
+        users, err := p.fetchAllUsers(ctx)
+        if err != nil {
+            return nil, err
+        }
+        return scim.ProcessListQuery(users, params)
     }
-    
-    // Apply pagination at database level
-    if params.StartIndex > 0 || params.Count > 0 {
-        return p.db.QueryUsersWithPagination(ctx, params.StartIndex, params.Count)
+
+    total, err := p.db.CountUsers(ctx, where, args)
+    if err != nil {
+        return nil, err
     }
-    
-    return p.fetchAllUsers(ctx)
+    // params.StartIndex is 1-based; params.Count is the page size
+    users, err := p.db.QueryUsers(ctx, where, args, params.SortBy, params.SortOrder, params.StartIndex-1, params.Count)
+    if err != nil {
+        return nil, err
+    }
+    return &scim.ListResponse[*scim.User]{TotalResults: total, Resources: users}, nil
 }
 ```
+
+`Resources` is the requested page and `TotalResults` counts every matching user. Apply the whole filter or none of it: dropping one side of an `and` or `or` changes which users match. `examples/postgres` implements both interfaces.
 
 **Pros**:
 - Much better performance with large datasets
@@ -205,6 +218,21 @@ func (p *MyPlugin) GetUsers(ctx context.Context, params scim.QueryParams) ([]*sc
 - More complex implementation
 - Need to parse/convert SCIM filters
 - Must ensure converted queries match SCIM semantics exactly
+
+### Replacing resources on PUT
+
+PUT never deletes a resource. By default the gateway applies a PUT through `ModifyUser` or `ModifyGroup`, as one PATCH request that removes the attributes the client left out and sets the ones it sent. To replace a resource in one call instead, implement the optional `scim.UserReplacer` or `scim.GroupReplacer`:
+
+```go
+// ReplaceUser implements scim.UserReplacer
+func (p *MyPlugin) ReplaceUser(ctx context.Context, id string, user *scim.User) (*scim.User, error) {
+    // user is the complete new user; user.ID is id and user.Meta is nil.
+    // Keep meta.created, set meta.lastModified, and return the stored user.
+    return p.db.ReplaceUser(ctx, id, user)
+}
+```
+
+Return an error made with `scim.ErrNotImplemented` to let the gateway fall back to `ModifyUser`.
 
 ## Design Philosophy & API Decisions
 

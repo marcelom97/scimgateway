@@ -24,7 +24,6 @@ This library implements the complete SCIM 2.0 specification as defined in:
 #### Groups (RFC 7643 Section 4.2)
 - ✅ Core attributes: `id`, `displayName`, `members`
 - ✅ Group membership management
-- ✅ Circular membership detection
 - ✅ Full CRUD operations
 
 ### Query Operations (RFC 7644 Section 3.4.2)
@@ -104,10 +103,12 @@ All PATCH operations are fully implemented:
 ### Bulk Operations (RFC 7644 Section 3.7)
 
 - ✅ Multiple operations in single request
-- ✅ All HTTP methods: GET, POST, PUT, PATCH, DELETE
+- ✅ Methods: POST, PUT, PATCH, DELETE (GET is not supported in bulk)
 - ✅ `bulkId` reference handling
-- ✅ `bulkId` resolution in later operations
-- ✅ Circular dependency detection
+- ✅ `bulkId` resolution in later operations; an unresolved `bulkId` fails its operation with 409
+- ✅ Circular dependency detection, answered with 409 (Section 3.7.1)
+- ✅ `version` checked like `If-Match`
+- ✅ Operation errors keep their status and are SCIM error responses
 - ✅ `failOnErrors` support
 - ✅ Individual operation error responses
 - ✅ Proper status codes per operation
