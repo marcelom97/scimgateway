@@ -18,7 +18,14 @@ func (s *Server) prepareUser(user *User, pluginName string) *User {
 	}
 	prepared := *user
 	prepared.Password = ""
-	prepared.Meta = s.prepareMeta(user.Meta, pluginName, "Users", user.ID)
+	if len(prepared.Schemas) == 0 {
+		// RFC 7643 section 3 requires schemas; a plugin may leave them out
+		prepared.Schemas = []string{SchemaUser}
+		if len(prepared.EnterpriseUser) > 0 {
+			prepared.Schemas = append(prepared.Schemas, schemaEnterpriseUser)
+		}
+	}
+	prepared.Meta = s.prepareMeta(user.Meta, pluginName, "Users", "User", user.ID)
 	return &prepared
 }
 
@@ -28,17 +35,25 @@ func (s *Server) prepareGroup(group *Group, pluginName string) *Group {
 		return nil
 	}
 	prepared := *group
-	prepared.Meta = s.prepareMeta(group.Meta, pluginName, "Groups", group.ID)
+	if len(prepared.Schemas) == 0 {
+		prepared.Schemas = []string{SchemaGroup}
+	}
+	prepared.Meta = s.prepareMeta(group.Meta, pluginName, "Groups", "Group", group.ID)
 	return &prepared
 }
 
-func (s *Server) prepareMeta(meta *Meta, pluginName, resourceType, id string) *Meta {
-	if meta == nil {
-		return nil
+// prepareMeta returns a copy of a resource's meta with its location, and
+// with its resource type when the plugin left it out
+func (s *Server) prepareMeta(meta *Meta, pluginName, endpoint, resourceType, id string) *Meta {
+	prepared := Meta{}
+	if meta != nil {
+		prepared = *meta
 	}
-	prepared := *meta
+	if prepared.ResourceType == "" {
+		prepared.ResourceType = resourceType
+	}
 	if id != "" {
-		prepared.Location = s.handler.GetResourceLocation(pluginName, resourceType, id)
+		prepared.Location = s.handler.GetResourceLocation(pluginName, endpoint, id)
 	}
 	return &prepared
 }

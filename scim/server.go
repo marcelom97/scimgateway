@@ -458,7 +458,7 @@ func (s *Server) getUsers(w http.ResponseWriter, r *http.Request, plugin PluginG
 	if countOnly {
 		listQuery.Count = 1
 	}
-	response, err := plugin.GetUsers(r.Context(), listQuery)
+	response, err := listUsers(r.Context(), plugin, listQuery)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
 		return
@@ -564,7 +564,9 @@ func (s *Server) getUser(w http.ResponseWriter, r *http.Request, plugin PluginGe
 		return
 	}
 
-	user, err := plugin.GetUser(r.Context(), id, params.Attributes)
+	// The whole resource, whatever the client selects: the ETag is a hash of
+	// all of it, and attributes are selected after
+	user, err := getUser(r.Context(), plugin, id)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
@@ -641,7 +643,7 @@ func (s *Server) writeResource(w http.ResponseWriter, status int, resource any, 
 // replaceUser handles PUT /plugin/Users/{id}
 func (s *Server) replaceUser(w http.ResponseWriter, r *http.Request, plugin PluginGetter, pluginName string, id string) {
 	// Get current resource to check ETag preconditions
-	currentUser, err := plugin.GetUser(r.Context(), id, nil)
+	currentUser, err := getUser(r.Context(), plugin, id)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
@@ -686,7 +688,7 @@ func (s *Server) replaceUser(w http.ResponseWriter, r *http.Request, plugin Plug
 // modifyUser handles PATCH /plugin/Users/{id}
 func (s *Server) modifyUser(w http.ResponseWriter, r *http.Request, plugin PluginGetter, pluginName string, id string) {
 	// Get current resource to check ETag preconditions
-	currentUser, err := plugin.GetUser(r.Context(), id, nil)
+	currentUser, err := getUser(r.Context(), plugin, id)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
@@ -722,7 +724,7 @@ func (s *Server) modifyUser(w http.ResponseWriter, r *http.Request, plugin Plugi
 	}
 
 	// Return updated user
-	user, err := plugin.GetUser(r.Context(), id, nil)
+	user, err := getUser(r.Context(), plugin, id)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
@@ -735,7 +737,7 @@ func (s *Server) modifyUser(w http.ResponseWriter, r *http.Request, plugin Plugi
 // deleteUser handles DELETE /plugin/Users/{id}
 func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, plugin PluginGetter, pluginName string, id string) {
 	// Get current resource to check ETag preconditions
-	currentUser, err := plugin.GetUser(r.Context(), id, nil)
+	currentUser, err := getUser(r.Context(), plugin, id)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
@@ -770,7 +772,7 @@ func (s *Server) getGroups(w http.ResponseWriter, r *http.Request, plugin Plugin
 	if countOnly {
 		listQuery.Count = 1
 	}
-	response, err := plugin.GetGroups(r.Context(), listQuery)
+	response, err := listGroups(r.Context(), plugin, listQuery)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
 		return
@@ -866,7 +868,8 @@ func (s *Server) getGroup(w http.ResponseWriter, r *http.Request, plugin PluginG
 		return
 	}
 
-	group, err := plugin.GetGroup(r.Context(), id, params.Attributes)
+	// The whole resource: see getUser above
+	group, err := getGroup(r.Context(), plugin, id)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
@@ -914,7 +917,7 @@ func (s *Server) getGroup(w http.ResponseWriter, r *http.Request, plugin PluginG
 // replaceGroup handles PUT /plugin/Groups/{id}
 func (s *Server) replaceGroup(w http.ResponseWriter, r *http.Request, plugin PluginGetter, pluginName string, id string) {
 	// Get current resource to check ETag preconditions
-	currentGroup, err := plugin.GetGroup(r.Context(), id, nil)
+	currentGroup, err := getGroup(r.Context(), plugin, id)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
@@ -959,7 +962,7 @@ func (s *Server) replaceGroup(w http.ResponseWriter, r *http.Request, plugin Plu
 // modifyGroup handles PATCH /plugin/Groups/{id}
 func (s *Server) modifyGroup(w http.ResponseWriter, r *http.Request, plugin PluginGetter, pluginName string, id string) {
 	// Get current resource to check ETag preconditions
-	currentGroup, err := plugin.GetGroup(r.Context(), id, nil)
+	currentGroup, err := getGroup(r.Context(), plugin, id)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
@@ -995,7 +998,7 @@ func (s *Server) modifyGroup(w http.ResponseWriter, r *http.Request, plugin Plug
 	}
 
 	// Return updated group
-	group, err := plugin.GetGroup(r.Context(), id, nil)
+	group, err := getGroup(r.Context(), plugin, id)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
@@ -1008,7 +1011,7 @@ func (s *Server) modifyGroup(w http.ResponseWriter, r *http.Request, plugin Plug
 // deleteGroup handles DELETE /plugin/Groups/{id}
 func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request, plugin PluginGetter, pluginName string, id string) {
 	// Get current resource to check ETag preconditions
-	currentGroup, err := plugin.GetGroup(r.Context(), id, nil)
+	currentGroup, err := getGroup(r.Context(), plugin, id)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return

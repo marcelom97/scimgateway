@@ -141,7 +141,7 @@ func (s *Server) userKind(bc *bulkContext) bulkKind[User] {
 	v := NewValidator()
 	return bulkKind[User]{
 		endpoint: "Users",
-		get:      func(ctx context.Context, id string) (*User, error) { return bc.plugin.GetUser(ctx, id, nil) },
+		get:      func(ctx context.Context, id string) (*User, error) { return getUser(ctx, bc.plugin, id) },
 		create:   bc.plugin.CreateUser,
 		replace: func(ctx context.Context, id string, current, user *User) (*User, error) {
 			return replaceUserResource(ctx, bc.plugin, id, current, user)
@@ -159,7 +159,7 @@ func (s *Server) groupKind(bc *bulkContext) bulkKind[Group] {
 	v := NewValidator()
 	return bulkKind[Group]{
 		endpoint: "Groups",
-		get:      func(ctx context.Context, id string) (*Group, error) { return bc.plugin.GetGroup(ctx, id, nil) },
+		get:      func(ctx context.Context, id string) (*Group, error) { return getGroup(ctx, bc.plugin, id) },
 		create:   bc.plugin.CreateGroup,
 		replace: func(ctx context.Context, id string, current, group *Group) (*Group, error) {
 			return replaceGroupResource(ctx, bc.plugin, id, current, group)

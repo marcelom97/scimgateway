@@ -95,8 +95,8 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin Plu
 		query.Count = 1
 	}
 
-	users := func(q QueryParams) (*ListResponse[*User], error) { return plugin.GetUsers(r.Context(), q) }
-	groups := func(q QueryParams) (*ListResponse[*Group], error) { return plugin.GetGroups(r.Context(), q) }
+	users := func(q QueryParams) (*ListResponse[*User], error) { return listUsers(r.Context(), plugin, q) }
+	groups := func(q QueryParams) (*ListResponse[*Group], error) { return listGroups(r.Context(), plugin, q) }
 
 	var page []any
 	var total int

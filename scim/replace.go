@@ -64,7 +64,7 @@ func replaceUserResource(ctx context.Context, plugin PluginGetter, id string, cu
 	if err := plugin.ModifyUser(ctx, id, patch); err != nil {
 		return nil, err
 	}
-	return plugin.GetUser(ctx, id, nil)
+	return getUser(ctx, plugin, id)
 }
 
 // replaceGroupResource is replaceUserResource for groups
@@ -86,7 +86,7 @@ func replaceGroupResource(ctx context.Context, plugin PluginGetter, id string, c
 	if err := plugin.ModifyGroup(ctx, id, patch); err != nil {
 		return nil, err
 	}
-	return plugin.GetGroup(ctx, id, nil)
+	return getGroup(ctx, plugin, id)
 }
 
 // replacementPatch returns the PATCH request that turns current into
