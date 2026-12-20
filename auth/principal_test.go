@@ -103,14 +103,79 @@ func TestEmbeddedAuthenticatorKeepsItsOwnAuthenticate(t *testing.T) {
 		}
 	}
 
-	// When the wrapper's own check passes, the principal is still there
-	allowed := &networkBearer{BearerAuthenticator: NewBearerAuthenticator("token"), allowed: true}
-	var got Principal
-	h := Middleware(allowed)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got, _ = FromContext(r.Context()) }))
-	req := httptest.NewRequest("GET", "/p/Users", nil)
-	req.Header.Set("Authorization", "Bearer token")
-	h.ServeHTTP(httptest.NewRecorder(), req)
-	if got.Scheme != "Bearer" {
-		t.Errorf("principal %+v", got)
+}
+
+// rotatingBearer embeds the current token's authenticator and also accepts
+// the previous token
+type rotatingBearer struct {
+	*BearerAuthenticator
+	previous string
+}
+
+func (rb *rotatingBearer) Authenticate(r *http.Request) error {
+	if r.Header.Get("Authorization") == "Bearer "+rb.previous {
+		return nil
+	}
+	return rb.BearerAuthenticator.Authenticate(r)
+}
+
+// userTable embeds BasicAuthenticator for its scheme and checks its own users
+type userTable struct {
+	*BasicAuthenticator
+	users map[string]string
+}
+
+func (u *userTable) Authenticate(r *http.Request) error {
+	name, password, ok := r.BasicAuth()
+	if !ok || u.users[name] != password {
+		return errors.New("invalid credentials")
+	}
+	return nil
+}
+
+// A type that embeds a built-in authenticator and accepts more than it, as
+// before v1.4, still accepts: its own Authenticate decides both ways
+func TestEmbeddedAuthenticatorThatAcceptsMore(t *testing.T) {
+	for name, tc := range map[string]struct {
+		a      Authenticator
+		header string
+	}{
+		"rotated-out token": {&rotatingBearer{BearerAuthenticator: NewBearerAuthenticator("new"), previous: "old"}, "Bearer old"},
+		"own user table":    {&userTable{BasicAuthenticator: NewBasicAuthenticator("x", "y"), users: map[string]string{"okta": "pw1"}}, "Basic " + base64.StdEncoding.EncodeToString([]byte("okta:pw1"))},
+	} {
+		called := false
+		h := Middleware(tc.a)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true }))
+		req := httptest.NewRequest("GET", "/p/Users", nil)
+		req.Header.Set("Authorization", tc.header)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || !called {
+			t.Errorf("%s: %d, want 200", name, w.Code)
+		}
+	}
+}
+
+// countingPrincipal counts its calls: a PrincipalAuthenticator is asked once
+// per request, so one-time tokens keep working
+type countingPrincipal struct{ authenticate, principal int }
+
+func (c *countingPrincipal) Authenticate(r *http.Request) error { c.authenticate++; return nil }
+func (c *countingPrincipal) AuthenticatePrincipal(r *http.Request) (Principal, error) {
+	c.principal++
+	return Principal{Subject: "s"}, nil
+}
+
+func TestPrincipalAuthenticatorIsCalledOnce(t *testing.T) {
+	for name, wrap := range map[string]func(Authenticator) Authenticator{
+		"alone":        func(a Authenticator) Authenticator { return a },
+		"inside multi": func(a Authenticator) Authenticator { return NewMultiAuthenticator(a) },
+	} {
+		c := &countingPrincipal{}
+		var got Principal
+		h := Middleware(wrap(c))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got, _ = FromContext(r.Context()) }))
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+		if c.authenticate+c.principal != 1 || c.principal != 1 || got.Subject != "s" {
+			t.Errorf("%s: Authenticate %d, AuthenticatePrincipal %d calls, principal %+v", name, c.authenticate, c.principal, got)
+		}
 	}
 }

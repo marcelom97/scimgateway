@@ -20,9 +20,16 @@ type Principal struct {
 }
 
 // PrincipalAuthenticator is an Authenticator that also says who the caller
-// is. The authentication middleware calls Authenticate, which decides, and
-// then AuthenticatePrincipal, and puts the principal in the request context,
-// which reaches every plugin call; plugins read it with FromContext.
+// is. The authentication middleware calls AuthenticatePrincipal instead of
+// Authenticate, once per request; it decides, and the middleware puts the
+// principal in the request context, which reaches every plugin call. Plugins
+// read it with FromContext.
+//
+// The built-in BasicAuthenticator, BearerAuthenticator and
+// MultiAuthenticator name the caller too, without this method, so that a
+// type that embeds one of them and overrides Authenticate keeps deciding
+// with its own Authenticate. Such a type gives no principal unless it
+// implements AuthenticatePrincipal itself.
 //
 // Use the principal for auditing and for choosing data, such as a tenant. The
 // gateway has already decided that the request is allowed.
@@ -45,58 +52,47 @@ func FromContext(ctx context.Context) (Principal, bool) {
 	return p, ok
 }
 
-// authenticate runs an authenticator's Authenticate, and then, when it is a
-// PrincipalAuthenticator, asks it for the principal.
+// authenticate decides a request and names its caller when it can.
 //
-// Authenticate always decides. A type that embeds a built-in authenticator
-// and overrides Authenticate with checks of its own gets the embedded
-// AuthenticatePrincipal promoted, which runs the embedded Authenticate only;
-// calling it alone would skip the override's checks.
+// A PrincipalAuthenticator is asked once, with AuthenticatePrincipal. The
+// built-in authenticators are recognised by their exact type, so a type that
+// embeds one and overrides Authenticate is treated as any other
+// Authenticator: its Authenticate decides, and it gives no principal.
 func authenticate(a Authenticator, r *http.Request) (Principal, bool, error) {
-	if err := a.Authenticate(r); err != nil {
-		return Principal{}, false, err
+	switch x := a.(type) {
+	case PrincipalAuthenticator:
+		p, err := x.AuthenticatePrincipal(r)
+		return p, err == nil, err
+	case *BasicAuthenticator:
+		if err := x.Authenticate(r); err != nil {
+			return Principal{}, false, err
+		}
+		return Principal{Subject: x.Username, Scheme: "Basic"}, true, nil
+	case *BearerAuthenticator:
+		if err := x.Authenticate(r); err != nil {
+			return Principal{}, false, err
+		}
+		// A shared token names no one
+		return Principal{Scheme: "Bearer"}, true, nil
+	case *MultiAuthenticator:
+		return x.authenticate(r)
 	}
-	pa, ok := a.(PrincipalAuthenticator)
-	if !ok {
-		return Principal{}, false, nil
-	}
-	p, err := pa.AuthenticatePrincipal(r)
-	if err != nil {
-		return Principal{}, false, err
-	}
-	return p, true, nil
+	return Principal{}, false, a.Authenticate(r)
 }
 
-// AuthenticatePrincipal validates Basic credentials and names the user
-func (ba *BasicAuthenticator) AuthenticatePrincipal(r *http.Request) (Principal, error) {
-	if err := ba.Authenticate(r); err != nil {
-		return Principal{}, err
-	}
-	return Principal{Subject: ba.Username, Scheme: "Basic"}, nil
-}
-
-// AuthenticatePrincipal validates the bearer token. A shared token names no
-// one, so the subject is empty.
-func (ba *BearerAuthenticator) AuthenticatePrincipal(r *http.Request) (Principal, error) {
-	if err := ba.Authenticate(r); err != nil {
-		return Principal{}, err
-	}
-	return Principal{Scheme: "Bearer"}, nil
-}
-
-// AuthenticatePrincipal tries each authenticator until one succeeds, and
-// returns its principal: empty when that authenticator gives none
-func (ma *MultiAuthenticator) AuthenticatePrincipal(r *http.Request) (Principal, error) {
+// authenticate tries each authenticator until one accepts, and returns its
+// principal, if it gives one
+func (ma *MultiAuthenticator) authenticate(r *http.Request) (Principal, bool, error) {
 	if len(ma.Authenticators) == 0 {
-		return Principal{}, fmt.Errorf("no authenticators configured")
+		return Principal{}, false, fmt.Errorf("no authenticators configured")
 	}
 	var lastErr error
 	for _, a := range ma.Authenticators {
-		p, _, err := authenticate(a, r)
+		p, identified, err := authenticate(a, r)
 		if err == nil {
-			return p, nil
+			return p, identified, nil
 		}
 		lastErr = err
 	}
-	return Principal{}, lastErr
+	return Principal{}, false, lastErr
 }
