@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -62,5 +63,54 @@ func TestPrincipalContextRoundTrip(t *testing.T) {
 	ctx := WithPrincipal(context.Background(), Principal{Subject: "s", Claims: map[string]any{"tenant": "t1"}})
 	if p, ok := FromContext(ctx); !ok || p.Subject != "s" || p.Claims["tenant"] != "t1" {
 		t.Errorf("got %+v %v", p, ok)
+	}
+}
+
+// networkBearer embeds BearerAuthenticator and adds its own check: it
+// promotes AuthenticatePrincipal, which must not replace its Authenticate
+type networkBearer struct {
+	*BearerAuthenticator
+	allowed bool
+}
+
+func (n *networkBearer) Authenticate(r *http.Request) error {
+	if !n.allowed {
+		return errors.New("network not allowed")
+	}
+	return n.BearerAuthenticator.Authenticate(r)
+}
+
+type refusingMulti struct{ *MultiAuthenticator }
+
+func (refusingMulti) Authenticate(r *http.Request) error { return errors.New("refused") }
+
+// An authenticator that embeds a built-in one and overrides Authenticate kept
+// its check before v1.4; the principal path must not bypass it
+func TestEmbeddedAuthenticatorKeepsItsOwnAuthenticate(t *testing.T) {
+	for name, a := range map[string]Authenticator{
+		"bearer wrapper": &networkBearer{BearerAuthenticator: NewBearerAuthenticator("token")},
+		"multi wrapper":  refusingMulti{NewMultiAuthenticator(NewBearerAuthenticator("token"))},
+		"inside multi":   NewMultiAuthenticator(&networkBearer{BearerAuthenticator: NewBearerAuthenticator("token")}),
+	} {
+		called := false
+		h := Middleware(a)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true }))
+		req := httptest.NewRequest("GET", "/p/Users", nil)
+		req.Header.Set("Authorization", "Bearer token")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized || called {
+			t.Errorf("%s: %d, handler called %v; want 401", name, w.Code, called)
+		}
+	}
+
+	// When the wrapper's own check passes, the principal is still there
+	allowed := &networkBearer{BearerAuthenticator: NewBearerAuthenticator("token"), allowed: true}
+	var got Principal
+	h := Middleware(allowed)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got, _ = FromContext(r.Context()) }))
+	req := httptest.NewRequest("GET", "/p/Users", nil)
+	req.Header.Set("Authorization", "Bearer token")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if got.Scheme != "Bearer" {
+		t.Errorf("principal %+v", got)
 	}
 }

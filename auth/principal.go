@@ -20,9 +20,9 @@ type Principal struct {
 }
 
 // PrincipalAuthenticator is an Authenticator that also says who the caller
-// is. The authentication middleware calls AuthenticatePrincipal instead of
-// Authenticate and puts the principal in the request context, which reaches
-// every plugin call; plugins read it with FromContext.
+// is. The authentication middleware calls Authenticate, which decides, and
+// then AuthenticatePrincipal, and puts the principal in the request context,
+// which reaches every plugin call; plugins read it with FromContext.
 //
 // Use the principal for auditing and for choosing data, such as a tenant. The
 // gateway has already decided that the request is allowed.
@@ -45,14 +45,26 @@ func FromContext(ctx context.Context) (Principal, bool) {
 	return p, ok
 }
 
-// authenticate runs an authenticator, and returns the principal when it is
-// a PrincipalAuthenticator
+// authenticate runs an authenticator's Authenticate, and then, when it is a
+// PrincipalAuthenticator, asks it for the principal.
+//
+// Authenticate always decides. A type that embeds a built-in authenticator
+// and overrides Authenticate with checks of its own gets the embedded
+// AuthenticatePrincipal promoted, which runs the embedded Authenticate only;
+// calling it alone would skip the override's checks.
 func authenticate(a Authenticator, r *http.Request) (Principal, bool, error) {
-	if pa, ok := a.(PrincipalAuthenticator); ok {
-		p, err := pa.AuthenticatePrincipal(r)
-		return p, err == nil, err
+	if err := a.Authenticate(r); err != nil {
+		return Principal{}, false, err
 	}
-	return Principal{}, false, a.Authenticate(r)
+	pa, ok := a.(PrincipalAuthenticator)
+	if !ok {
+		return Principal{}, false, nil
+	}
+	p, err := pa.AuthenticatePrincipal(r)
+	if err != nil {
+		return Principal{}, false, err
+	}
+	return p, true, nil
 }
 
 // AuthenticatePrincipal validates Basic credentials and names the user
