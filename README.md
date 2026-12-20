@@ -664,7 +664,7 @@ This library is fully compliant with SCIM 2.0 specifications:
 - ✅ All comparison operators: `eq`, `ne`, `co`, `sw`, `ew`, `pr`, `gt`, `ge`, `lt`, `le`
 - ✅ Logical operators: `and`, `or`, `not` with proper precedence
 - ✅ Complex attribute paths: `emails[type eq "work"].value`
-- ✅ Case-sensitive value comparisons (as per spec)
+- ✅ Case-insensitive value comparisons (a deliberate deviation for Microsoft Entra ID compatibility; see COMPLIANCE.md)
 
 **Query Parameters:**
 - ✅ `attributes` and `excludedAttributes` with mutual exclusivity enforcement
@@ -757,15 +757,15 @@ err := gw.Initialize()
 
 ## Known Limitations
 
-- **Case Sensitivity**: SCIM attribute names are case-insensitive per spec, but this implementation treats them as case-sensitive. Use the exact attribute names as defined in the schema (e.g., `userName`, not `username`).
+- **Case Sensitivity**: Attribute names are case-insensitive, as the spec requires. String values in filters also compare case-insensitively, a deliberate deviation for Microsoft Entra ID compatibility (see COMPLIANCE.md).
 
-- **Attribute Path Complexity**: Complex filter paths like `emails[type eq "work" and primary eq true].value` are supported, but deeply nested paths (3+ levels) may have performance implications with large datasets.
+- **Filter Limits**: Filters are limited to 64 KiB, 64 levels of parentheses and 100 comparisons.
 
 - **Request Limits**: By default, request bodies are limited to 10 MiB, bulk requests to 1 MiB and 1,000 operations, and pages to 1,000 results. Change them with `config.GatewayConfig.Limits`, or `scim.Server.SetLimits` when you use the `scim` package directly. See [SECURITY.md](SECURITY.md#operation-limits) for all limits.
 
 - **ETag and Versioning**: The ETag is a hash of the resource as the gateway returns it, without `meta.version` and the password, and `meta.version` in single-resource responses holds the same value. It changes whenever a returned attribute changes, including `meta.lastModified`. The `If-Match` check and the write are separate plugin calls, so two concurrent writes with the same ETag can both succeed. `meta.version` holds the ETag, `W/"<hash>"`, in every response, including lists and search.
 
-- **Schema Extensions**: SCIM schema extensions are supported for data storage and retrieval, but custom schema definitions cannot be added to the `/Schemas` endpoint without code changes.
+- **Schema Extensions**: The enterprise User extension is supported. Attributes of other extensions are dropped, and custom schemas cannot be added to `/Schemas` without code changes.
 
 - **Internationalization**: String comparisons in filters use Go's default string comparison, which may not handle all Unicode normalization cases as expected.
 

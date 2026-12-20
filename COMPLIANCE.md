@@ -37,11 +37,11 @@ All filter operators are fully implemented and tested:
 - ✅ `co` (contains) - **Case-insensitive** substring search
 - ✅ `sw` (starts with) - **Case-insensitive**
 - ✅ `ew` (ends with) - **Case-insensitive**
-- ✅ `pr` (present) - Attribute exists
-- ✅ `gt` (greater than) - Numeric/date comparison
-- ✅ `ge` (greater than or equal)
-- ✅ `lt` (less than)
-- ✅ `le` (less than or equal)
+- ✅ `pr` (present) - Attribute has a value; false for an empty multi-valued attribute
+- ✅ `gt`, `ge`, `lt`, `le` - Strings lexicographically (case-insensitive), DateTime chronologically, numbers numerically
+- ✅ Multi-valued attributes match when any value does; a complex multi-valued attribute without a sub-attribute compares its `value` (`emails co "example.com"`)
+- ✅ String values are JSON strings, with escapes such as `\"`
+- ✅ Input after a complete filter is rejected with `invalidFilter`
 
 **Logical Operators:**
 - ✅ `and` - Logical AND with proper precedence
@@ -54,16 +54,21 @@ All filter operators are fully implemented and tested:
 - ✅ Multi-valued with filter: `emails[type eq "work"]`
 - ✅ Multi-valued with nested access: `emails[type eq "work"].value`
 - ✅ Multiple conditions: `emails[type eq "work" and primary eq true].value`
+- ✅ A value path alone is a filter: `emails[type eq "work" and value co "@example.com"]`
+- ✅ Any character in quoted values, including `@`, `-` and brackets
+- ✅ Schema-qualified names: `urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department`
+- ✅ Multi-valued sub-attributes: `emails.value`, `emails.type`
 
 #### Sorting (RFC 7644 Section 3.4.2.3)
 - ✅ `sortBy` - Any attribute path including nested attributes
 - ✅ `sortOrder` - `ascending` or `descending`
-- ✅ Stable sorting for consistent results
+- ✅ Stable sorting for consistent results; strings sort case-insensitively, DateTime chronologically
 - ✅ Works with simple and complex attributes
+- ✅ Without `sortBy`, lists are ordered by `meta.created` and then `id`, so pages are consistent
 
 #### Pagination (RFC 7644 Section 3.4.2.4)
 - ✅ `startIndex` - 1-based index (SCIM spec requirement), **always included** in responses
-- ✅ `count` - Number of results per page
+- ✅ `count` - Number of results per page; `count=0` (or negative) returns only `totalResults`
 - ✅ `totalResults` - Total number of matching resources
 - ✅ `itemsPerPage` - **Always included** in responses (even when 0) for Microsoft SCIM validator compatibility
 - ✅ Proper handling of out-of-range indices
