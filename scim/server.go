@@ -586,29 +586,15 @@ func (s *Server) replaceUser(w http.ResponseWriter, r *http.Request, plugin Plug
 		return
 	}
 
-	// The id comes from the URL, and meta from the service provider
-	user.ID = id
-	user.Meta = nil
-
-	// GET never returns the password, so a client that reads, edits and puts
-	// a user back does not send it. Keep the stored one rather than clear it.
-	if user.Password == "" && currentUser != nil {
-		user.Password = currentUser.Password
-	}
-
-	// Delete and recreate (simple replace strategy)
-	if err := plugin.DeleteUser(r.Context(), id); err != nil {
-		s.handlePluginError(w, r, err, http.StatusNotFound, "")
-		return
-	}
-
-	created, err := plugin.CreateUser(r.Context(), &user)
+	// The id comes from the URL and meta from the service provider. The user
+	// is replaced in place, never deleted and created again.
+	replaced, err := replaceUserResource(r.Context(), plugin, id, currentUser, &user)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
 		return
 	}
 
-	response := s.prepareUser(created, pluginName)
+	response := s.prepareUser(replaced, pluginName)
 	s.writeResource(w, http.StatusOK, response, response.Meta)
 }
 
@@ -855,23 +841,15 @@ func (s *Server) replaceGroup(w http.ResponseWriter, r *http.Request, plugin Plu
 		return
 	}
 
-	// The id comes from the URL, and meta from the service provider
-	group.ID = id
-	group.Meta = nil
-
-	// Delete and recreate (simple replace strategy)
-	if err := plugin.DeleteGroup(r.Context(), id); err != nil {
-		s.handlePluginError(w, r, err, http.StatusNotFound, "")
-		return
-	}
-
-	created, err := plugin.CreateGroup(r.Context(), &group)
+	// The id comes from the URL and meta from the service provider. The group
+	// is replaced in place, never deleted and created again.
+	replaced, err := replaceGroupResource(r.Context(), plugin, id, currentGroup, &group)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
 		return
 	}
 
-	response := s.prepareGroup(created, pluginName)
+	response := s.prepareGroup(replaced, pluginName)
 	s.writeResource(w, http.StatusOK, response, response.Meta)
 }
 

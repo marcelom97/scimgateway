@@ -271,17 +271,21 @@ func (s *Server) bulkUpdateUser(r *http.Request, plugin PluginGetter, id string,
 		resp.Response = map[string]any{"detail": "Invalid user data"}
 		return resp
 	}
-
-	// Send the attributes the client gave, not the decoded struct: that would
-	// also carry "id": "" and "schemas": null. checkPatchOperations removes id
-	// and meta, which the client cannot change.
-	patch := &PatchOp{
-		Schemas:    []string{SchemaPatchOp},
-		Operations: []PatchOperation{{Op: "replace", Value: map[string]any(op.Data)}},
+	if err := NewValidator().ValidateUser(&user); err != nil {
+		resp.Status = "400"
+		resp.Response = map[string]any{"detail": err.Error()}
+		return resp
 	}
-	checkPatchOperations(patch)
 
-	if err := plugin.ModifyUser(r.Context(), id, patch); err != nil {
+	current, err := plugin.GetUser(r.Context(), id, nil)
+	if err != nil {
+		resp.Status = "404"
+		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusNotFound)}
+		return resp
+	}
+
+	// The same replacement as PUT outside bulk: in place, never a merge
+	if _, err := replaceUserResource(r.Context(), plugin, id, current, &user); err != nil {
 		resp.Status = "400"
 		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusBadRequest)}
 		return resp
@@ -301,17 +305,20 @@ func (s *Server) bulkUpdateGroup(r *http.Request, plugin PluginGetter, id string
 		resp.Response = map[string]any{"detail": "Invalid group data"}
 		return resp
 	}
-
-	// Send the attributes the client gave, not the decoded struct: that would
-	// also carry "id": "" and "schemas": null. checkPatchOperations removes id
-	// and meta, which the client cannot change.
-	patch := &PatchOp{
-		Schemas:    []string{SchemaPatchOp},
-		Operations: []PatchOperation{{Op: "replace", Value: map[string]any(op.Data)}},
+	if err := NewValidator().ValidateGroup(&group); err != nil {
+		resp.Status = "400"
+		resp.Response = map[string]any{"detail": err.Error()}
+		return resp
 	}
-	checkPatchOperations(patch)
 
-	if err := plugin.ModifyGroup(r.Context(), id, patch); err != nil {
+	current, err := plugin.GetGroup(r.Context(), id, nil)
+	if err != nil {
+		resp.Status = "404"
+		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusNotFound)}
+		return resp
+	}
+
+	if _, err := replaceGroupResource(r.Context(), plugin, id, current, &group); err != nil {
 		resp.Status = "400"
 		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusBadRequest)}
 		return resp

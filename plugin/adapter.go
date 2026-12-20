@@ -107,6 +107,24 @@ func (am *AdaptedManager) List() []string {
 	return am.manager.List()
 }
 
+// ReplaceUser implements scim.UserReplacer. It calls the plugin's ReplaceUser
+// when the plugin implements scim.UserReplacer; otherwise it reports that it is
+// not implemented, and the server replaces the user through ModifyUser.
+func (a *Adapter) ReplaceUser(ctx context.Context, id string, user *scim.User) (*scim.User, error) {
+	if replacer, ok := a.plugin.(scim.UserReplacer); ok {
+		return replacer.ReplaceUser(ctx, id, user)
+	}
+	return nil, scim.ErrNotImplemented("ReplaceUser")
+}
+
+// ReplaceGroup implements scim.GroupReplacer, as ReplaceUser does for users
+func (a *Adapter) ReplaceGroup(ctx context.Context, id string, group *scim.Group) (*scim.Group, error) {
+	if replacer, ok := a.plugin.(scim.GroupReplacer); ok {
+		return replacer.ReplaceGroup(ctx, id, group)
+	}
+	return nil, scim.ErrNotImplemented("ReplaceGroup")
+}
+
 // AuthenticationSchemes implements scim.AuthenticationSchemeProvider.
 // It reports the schemes of the plugin's authenticator, the first one as primary.
 // The result is empty if the plugin has no authentication or its authenticator
