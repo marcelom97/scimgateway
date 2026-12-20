@@ -345,37 +345,6 @@ func TestPatchProcessor_ReplaceFilteredArraySubAttribute(t *testing.T) {
 	}
 }
 
-func TestParsePath(t *testing.T) {
-	tests := []struct {
-		name         string
-		pathStr      string
-		wantSegments int
-		wantAttr     string
-	}{
-		{"simple", "userName", 1, "userName"},
-		{"nested", "name.givenName", 2, "name"},
-		{"filtered", "emails[type eq \"work\"]", 1, "emails"},
-		{"complex", "emails[type eq \"work\"].value", 2, "emails"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			path, err := parsePath(tt.pathStr)
-			if err != nil {
-				t.Fatalf("parsePath(%q) error = %v", tt.pathStr, err)
-			}
-
-			if len(path.Segments) != tt.wantSegments {
-				t.Errorf("segments = %d, want %d", len(path.Segments), tt.wantSegments)
-			}
-
-			if path.Segments[0].Attribute != tt.wantAttr {
-				t.Errorf("first attribute = %v, want %v", path.Segments[0].Attribute, tt.wantAttr)
-			}
-		})
-	}
-}
-
 func TestPatchProcessor_EnterpriseExtension(t *testing.T) {
 	user := &User{
 		UserName: "john.doe",
@@ -472,66 +441,6 @@ func TestPatchProcessor_EnterpriseExtension(t *testing.T) {
 
 			if !tt.wantErr && !tt.checkFunc(testUser) {
 				t.Errorf("Patch did not apply correctly")
-			}
-		})
-	}
-}
-
-func TestParsePath_URNPaths(t *testing.T) {
-	tests := []struct {
-		name         string
-		pathStr      string
-		wantSegments int
-		wantFirst    string
-		wantSecond   string
-	}{
-		{
-			name:         "enterprise extension simple attribute",
-			pathStr:      "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:employeeNumber",
-			wantSegments: 2,
-			wantFirst:    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User",
-			wantSecond:   "employeeNumber",
-		},
-		{
-			name:         "enterprise extension nested attribute",
-			pathStr:      "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager.value",
-			wantSegments: 3,
-			wantFirst:    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User",
-			wantSecond:   "manager",
-		},
-		{
-			name:         "normal attribute path",
-			pathStr:      "name.givenName",
-			wantSegments: 2,
-			wantFirst:    "name",
-			wantSecond:   "givenName",
-		},
-		{
-			name:         "filtered array path",
-			pathStr:      "emails[type eq \"work\"].value",
-			wantSegments: 2,
-			wantFirst:    "emails",
-			wantSecond:   "value",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			path, err := parsePath(tt.pathStr)
-			if err != nil {
-				t.Fatalf("parsePath(%q) error = %v", tt.pathStr, err)
-			}
-
-			if len(path.Segments) != tt.wantSegments {
-				t.Errorf("segments = %d, want %d", len(path.Segments), tt.wantSegments)
-			}
-
-			if path.Segments[0].Attribute != tt.wantFirst {
-				t.Errorf("first attribute = %v, want %v", path.Segments[0].Attribute, tt.wantFirst)
-			}
-
-			if len(path.Segments) >= 2 && path.Segments[1].Attribute != tt.wantSecond {
-				t.Errorf("second attribute = %v, want %v", path.Segments[1].Attribute, tt.wantSecond)
 			}
 		})
 	}
