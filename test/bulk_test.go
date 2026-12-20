@@ -63,15 +63,17 @@ func TestBulkInvalidOperationsAreRejected(t *testing.T) {
 func TestBulkIDReferencesMatchExactly(t *testing.T) {
 	h := newSecurityGateway(t, testutil.NewMemoryPlugin("sec"), nil)
 
-	ops := []map[string]any{}
-	for _, id := range []string{"user1", "user10"} {
-		ops = append(ops, map[string]any{"method": "POST", "path": "/Users", "bulkId": id, "data": map[string]any{"userName": id}})
-	}
-	ops = append(ops, map[string]any{"method": "PATCH", "path": "/Users/bulkId:user10", "data": map[string]any{
-		"Operations": []any{map[string]any{"op": "replace", "path": "displayName", "value": "ten"}},
-	}})
+	for round := range 20 {
+		// userName is unique, so each round creates new users; the bulkIds
+		// are the same in every round
+		ops := []map[string]any{}
+		for _, id := range []string{"user1", "user10"} {
+			ops = append(ops, map[string]any{"method": "POST", "path": "/Users", "bulkId": id, "data": map[string]any{"userName": fmt.Sprintf("%s-%d", id, round)}})
+		}
+		ops = append(ops, map[string]any{"method": "PATCH", "path": "/Users/bulkId:user10", "data": map[string]any{
+			"Operations": []any{map[string]any{"op": "replace", "path": "displayName", "value": "ten"}},
+		}})
 
-	for range 20 {
 		results := bulk(t, h, ops...)
 		if results[2]["status"] != "204" {
 			t.Fatalf("PATCH by bulkId: status %v %v", results[2]["status"], results[2]["response"])
