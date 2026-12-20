@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v1.3.0] - 2026-12-20
 
+### Highlights
+* **Filters follow RFC 7644.** Dates and strings compare with `gt`/`ge`/`lt`/`le`, multi-valued attributes match when any value does (`emails co "example.com"`), value filters can hold any character, schema-qualified names work, and a value path alone is a filter.
+* **Usernames can hold any characters** except control characters, including Microsoft Entra ID guest UPNs (`#EXT#`), `+`, apostrophes and spaces.
+* **Discovery follows RFC 7644 section 4**, with `/Schemas/{id}` and `/ResourceTypes/{id}`, the enterprise extension schema and complete User attributes.
+* **Request limits are configurable** with `config.GatewayConfig.Limits`.
+
+### Upgrade notes
+* **Filters**
+  * `gt`, `ge`, `lt` and `le` compare strings (ignoring case) and DateTime values chronologically; they matched only numbers. `eq` on a DateTime compares instants, so other time zones match.
+  * A multi-valued attribute matches when any value does, and a complex multi-valued attribute without a sub-attribute compares its `value`. `ne` matches when no value is equal, so `emails.type ne "work"` excludes a user with any work e-mail.
+  * `x eq null` matches when `x` has no value, the same as `not (x pr)`, and `x ne null` when it has one. `pr` counts `false` and `0` as values, also inside extension attributes; an empty string, list or object is not present, nor is a zero value the JSON form omits, such as `primary: false` on an e-mail.
+  * Value filters may hold any character inside quoted strings, and a value path alone, such as `emails[type eq "work"]`, is a filter.
+  * Names may be qualified with a schema URN, for core and extension attributes.
+  * String values are JSON strings: the escapes `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t` and `\uXXXX` are decoded, so `\\` now means one backslash. A backslash that starts no escape is kept as it is, so an unescaped `"DOMAIN\user"` works as in v1.2.0, but `"DOMAIN\bob"` holds a backspace and `"c:\temp"` a tab, and a value ending in a single backslash is rejected as unterminated. Clients should escape backslashes. A raw control character is rejected with 400 `invalidFilter`.
+  * Input after a complete filter is rejected with 400 `invalidFilter`; it was ignored.
+  * Attribute names follow RFC 7644: they start with a letter and hold letters, digits, `_`, `-` and `$ref`. They match JSON names only; a Go field name that differs from its JSON name, such as `preferredLang`, no longer matches.
+  * The same rules apply to value filters in PATCH paths, such as `members[value eq "..."]`.
+  * A filter that names `password` anywhere in a path, including a sub-attribute, a value filter or an extension attribute, is rejected with 400.
+  * Filters and sorting read plugin types that embed `scim.User` or `scim.Group`, including through an embedded struct of an unexported type, and values whose type has its own `MarshalJSON`, through their JSON form.
+* **userName** has no character rule any more, except that it must not be empty, only whitespace, or contain control characters.
+* **Sorting** ignores case and is stable, and it also sorts booleans, multi-valued attributes (by their first value) and schema-qualified names.
+* **List order:** `ProcessListQuery` orders resources by `meta.created`, then `id`, before applying `sortBy`, so pages are consistent and resources with equal sort keys keep their order. Resources without `meta.created` come last. The order in which a plugin returned resources is not kept.
+* **`count=0`**, or a negative count, returns `totalResults` and no resources, on GET and `/.search`; it returned the default page. `"count": null` means the default.
+* **Discovery**
+  * `/Schemas` and `/ResourceTypes` return a ListResponse; `/Schemas` returned a bare array, and `/ResourceTypes` an object with only `Resources`.
+  * `/Schemas/{id}` and `/ResourceTypes/{id}` are new and public for GET and HEAD, like the other discovery endpoints.
+  * `/Schemas` lists the enterprise User extension, and the User schema describes every attribute the gateway supports.
+* **POST /Users and bulk POST** ignore `groups`, which is read-only (RFC 7643 section 4.1.2); membership is set on groups. `active` defaults to true when the request has no `active` attribute in any case, or sets it to null.
+* **Attribute selection:** `attributes` and `excludedAttributes` accept schema-qualified names.
+* **Authorization:** the scheme is case-insensitive (`bearer`, `basic`).
+* **Lists:** an empty list is `"Resources": []` rather than null.
+* **Locations:** a base URL ending in `/` no longer produces `//` in locations. ETags cover the location, so they change once for such deployments.
+* **Limits:** `config.GatewayConfig.Limits`, `scim.Limits` and `Server.SetLimits` set the request body, bulk and page size limits; ServiceProviderConfig advertises them.
+* **PostgreSQL example:** SQL filters select the same rows as the gateway's filter. Names are matched without case; multi-valued attributes, comparisons with null, `pr` on complex attributes and sorting by a multi-valued attribute are handled in memory; `ne` and `not` match missing attributes; and sorting breaks ties by creation time and id.
+* **New API, additions only:** `scim.Limits`, `scim.DefaultLimits`, `(*scim.Server).SetLimits`, `scim.GetEnterpriseUserSchema`, `SchemaDefinition.Schemas`, `SchemaDefinition.Meta`, `ResourceTypeDefinition.Meta`, `config.Limits` and `config.GatewayConfig.Limits`.
+* **Not in this release:** attributes of custom schema extensions other than the enterprise extension are still dropped; keeping them needs a JSON change to `scim.User` that is planned for v2. PATCH does not yet treat `groups` as read-only.
+
 
 ## Changelog
 ### Features
