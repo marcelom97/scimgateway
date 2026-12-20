@@ -154,3 +154,19 @@ func TestQueryBuilderSortByMultiValuedFallsBack(t *testing.T) {
 		}
 	}
 }
+
+// The gateway does not count an empty complex value, such as "name": {}, as
+// present; SQL IS NOT NULL does. pr on a complex attribute is left to the
+// in-memory filter.
+func TestQueryBuilderPresentOnComplexAttributeFallsBack(t *testing.T) {
+	for _, filter := range []string{`name pr`, `Name pr`, `meta pr`} {
+		qb := NewQueryBuilder("users", "data", UserAttributeMapping)
+		if qb.Build(scim.QueryParams{Filter: filter}); qb.Translated() {
+			t.Errorf("%s: translated to SQL", filter)
+		}
+	}
+	qb := NewQueryBuilder("users", "data", UserAttributeMapping)
+	if qb.Build(scim.QueryParams{Filter: `name.familyName pr`}); !qb.Translated() {
+		t.Error("name.familyName pr: not translated")
+	}
+}

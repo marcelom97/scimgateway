@@ -37,10 +37,11 @@ All filter operators are fully implemented and tested:
 - ✅ `co` (contains) - **Case-insensitive** substring search
 - ✅ `sw` (starts with) - **Case-insensitive**
 - ✅ `ew` (ends with) - **Case-insensitive**
-- ✅ `pr` (present) - Attribute has a value; false for an empty multi-valued attribute
+- ✅ `pr` (present) - Attribute has a value; `false` and `0` are values, while an empty string, list or complex value is not
+- ✅ `eq null` matches when the attribute has no value, the same as `not (x pr)`; `ne null` when it has one
 - ✅ `gt`, `ge`, `lt`, `le` - Strings lexicographically (case-insensitive), DateTime chronologically, numbers numerically
 - ✅ Multi-valued attributes match when any value does; a complex multi-valued attribute without a sub-attribute compares its `value` (`emails co "example.com"`)
-- ✅ String values are JSON strings, with escapes such as `\"`
+- ✅ String values are JSON strings, with the escapes `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t` and `\uXXXX`. A backslash that starts no escape is kept as it is, so an unescaped `"DOMAIN\user"` works, but `"DOMAIN\bob"` holds a backspace: clients should escape backslashes
 - ✅ Input after a complete filter is rejected with `invalidFilter`
 
 **Logical Operators:**

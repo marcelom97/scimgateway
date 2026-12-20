@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
 	"github.com/marcelom97/scimgateway/scim"
@@ -164,6 +165,13 @@ func (qb *QueryBuilder) attributeClause(expr *scim.AttributeExpression) string {
 	}
 	sqlPath := qb.getSQLPath(expr.AttributePath)
 	if sqlPath == "" {
+		qb.untranslated = true
+		return ""
+	}
+
+	// The gateway does not count an empty complex value ("name": {}) as
+	// present, but SQL IS NOT NULL does
+	if expr.Operator == "pr" && isComplexAttribute(expr.AttributePath) {
 		qb.untranslated = true
 		return ""
 	}
@@ -448,6 +456,21 @@ func canonicalPath(parts []string) ([]string, bool) {
 		}
 	}
 	return out, true
+}
+
+// isComplexAttribute reports whether a path names a complex attribute of the
+// stored resource, such as name or meta
+func isComplexAttribute(attrPath string) bool {
+	types := resourceTypes
+	var attr attributeType
+	for _, part := range strings.Split(attrPath, ".") {
+		found, ok := findAttribute(types, part)
+		if !ok {
+			return false
+		}
+		attr, types = found, []reflect.Type{found.typ}
+	}
+	return attr.typ != nil && attr.typ.Kind() == reflect.Struct && attr.typ != reflect.TypeFor[time.Time]()
 }
 
 // findAttribute looks a name up among the JSON fields of struct types
