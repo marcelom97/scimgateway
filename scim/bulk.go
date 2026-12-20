@@ -1,10 +1,12 @@
 package scim
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -78,7 +80,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request, pluginName s
 
 	// Validate for circular references (RFC 7644 Section 3.7.3)
 	if err := validateBulkOperations(bulkReq.Operations); err != nil {
-		s.handler.WriteError(w, http.StatusBadRequest, err.Error(), "invalidValue")
+		s.handler.WriteSCIMError(w, err)
 		return
 	}
 
@@ -95,29 +97,14 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request, pluginName s
 		Operations: make([]BulkOperationResponse, 0, len(bulkReq.Operations)),
 	}
 
+	bc := &bulkContext{r: r, plugin: plugin, pluginName: pluginName, bulkIDs: map[string]string{}}
 	errorCount := 0
-	bulkIDMap := make(map[string]string) // Maps bulkId to actual resource ID
-
 	for _, op := range bulkReq.Operations {
-		// Replace bulkId references in path
-		path := op.Path
-		for bulkID, resourceID := range bulkIDMap {
-			path = strings.ReplaceAll(path, "bulkId:"+bulkID, resourceID)
-		}
-
-		// Replace bulkId references in operation data
-		if op.Data != nil {
-			if replaced := replaceBulkIdReferences(op.Data, bulkIDMap); replaced != nil {
-				op.Data = replaced.(map[string]any)
-			}
-		}
-
-		// Process operation
-		opResp := s.processBulkOperation(r, plugin, pluginName, op, path, bulkIDMap)
+		opResp := s.processBulkOperation(bc, op)
 		bulkResp.Operations = append(bulkResp.Operations, opResp)
 
 		// Check error count
-		if opResp.Status != "200" && opResp.Status != "201" && opResp.Status != "204" {
+		if status, _ := strconv.Atoi(opResp.Status); status >= 400 {
 			errorCount++
 			if bulkReq.FailOnErrors > 0 && errorCount >= bulkReq.FailOnErrors {
 				break
@@ -128,306 +115,322 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request, pluginName s
 	s.handler.WriteJSON(w, http.StatusOK, bulkResp)
 }
 
+// bulkContext is the state shared by the operations of one bulk request
+type bulkContext struct {
+	r          *http.Request
+	plugin     PluginGetter
+	pluginName string
+	bulkIDs    map[string]string // bulkId to the id of the resource it created
+}
+
+// bulkKind describes how bulk operations reach one resource type
+type bulkKind[T any] struct {
+	endpoint string // "Users" or "Groups"
+	get      func(ctx context.Context, id string) (*T, error)
+	create   func(ctx context.Context, resource *T) (*T, error)
+	replace  func(ctx context.Context, id string, current, resource *T) (*T, error)
+	modify   func(ctx context.Context, id string, patch *PatchOp) error
+	remove   func(ctx context.Context, id string) error
+	validate func(resource *T) error
+	prepare  func(resource *T) any    // the representation sent to the client
+	assign   func(resource *T)        // clears what the service provider assigns
+	idOf     func(resource *T) string // the id of a created resource
+}
+
+func (s *Server) userKind(bc *bulkContext) bulkKind[User] {
+	v := NewValidator()
+	return bulkKind[User]{
+		endpoint: "Users",
+		get:      func(ctx context.Context, id string) (*User, error) { return bc.plugin.GetUser(ctx, id, nil) },
+		create:   bc.plugin.CreateUser,
+		replace: func(ctx context.Context, id string, current, user *User) (*User, error) {
+			return replaceUserResource(ctx, bc.plugin, id, current, user)
+		},
+		modify:   bc.plugin.ModifyUser,
+		remove:   bc.plugin.DeleteUser,
+		validate: v.ValidateUser,
+		prepare:  func(user *User) any { return s.prepareUser(user, bc.pluginName) },
+		assign:   func(user *User) { user.ID, user.Meta = "", nil },
+		idOf:     func(user *User) string { return user.ID },
+	}
+}
+
+func (s *Server) groupKind(bc *bulkContext) bulkKind[Group] {
+	v := NewValidator()
+	return bulkKind[Group]{
+		endpoint: "Groups",
+		get:      func(ctx context.Context, id string) (*Group, error) { return bc.plugin.GetGroup(ctx, id, nil) },
+		create:   bc.plugin.CreateGroup,
+		replace: func(ctx context.Context, id string, current, group *Group) (*Group, error) {
+			return replaceGroupResource(ctx, bc.plugin, id, current, group)
+		},
+		modify:   bc.plugin.ModifyGroup,
+		remove:   bc.plugin.DeleteGroup,
+		validate: v.ValidateGroup,
+		prepare:  func(group *Group) any { return s.prepareGroup(group, bc.pluginName) },
+		assign:   func(group *Group) { group.ID, group.Meta = "", nil },
+		idOf:     func(group *Group) string { return group.ID },
+	}
+}
+
 // processBulkOperation processes a single bulk operation
-func (s *Server) processBulkOperation(r *http.Request, plugin PluginGetter, pluginName string, op BulkOperation, path string, bulkIDMap map[string]string) BulkOperationResponse {
-	resp := BulkOperationResponse{
-		Method: op.Method,
-		BulkID: op.BulkID,
+func (s *Server) processBulkOperation(bc *bulkContext, op BulkOperation) BulkOperationResponse {
+	resp := BulkOperationResponse{Method: op.Method, BulkID: op.BulkID}
+
+	path, err := resolveBulkPath(op.Path, bc.bulkIDs)
+	if err != nil {
+		return s.bulkFailure(bc, resp, err, http.StatusConflict, "")
+	}
+	data, err := resolveBulkData(op.Data, bc.bulkIDs)
+	if err != nil {
+		return s.bulkFailure(bc, resp, err, http.StatusConflict, "")
 	}
 
-	// Parse path to determine resource type and ID
 	parts := strings.Split(strings.Trim(path, "/"), "/")
-	if len(parts) < 1 {
-		resp.Status = "400"
-		resp.Response = map[string]any{
-			"detail": "Invalid path",
-		}
-		return resp
+	endpoint, id := parts[0], ""
+	if len(parts) == 2 {
+		id = parts[1]
+	}
+	method := strings.ToUpper(op.Method)
+	if len(parts) > 2 || id == "" && method != http.MethodPost || id != "" && method == http.MethodPost {
+		return s.bulkFailure(bc, resp, ErrInvalidPath(fmt.Sprintf("invalid path %q for %s", op.Path, op.Method)), 0, "")
 	}
 
-	resourceType := parts[0]
-	var resourceID string
-	if len(parts) > 1 {
-		resourceID = parts[1]
+	switch endpoint {
+	case "Users":
+		return runBulkOperation(s, bc, s.userKind(bc), resp, method, id, op, data)
+	case "Groups":
+		return runBulkOperation(s, bc, s.groupKind(bc), resp, method, id, op, data)
+	}
+	return s.bulkFailure(bc, resp, ErrInvalidPath(fmt.Sprintf("unknown resource type in path %q", op.Path)), 0, "")
+}
+
+// runBulkOperation runs one operation on one resource type, with the same
+// validation, checks and replacement as the HTTP endpoints
+func runBulkOperation[T any](s *Server, bc *bulkContext, kind bulkKind[T], resp BulkOperationResponse, method, id string, op BulkOperation, data map[string]any) BulkOperationResponse {
+	ctx := bc.r.Context()
+	location := func(id string) string { return s.handler.GetResourceLocation(bc.pluginName, kind.endpoint, id) }
+
+	decode := func() (*T, error) {
+		var resource T
+		raw, _ := json.Marshal(data)
+		if err := json.Unmarshal(raw, &resource); err != nil {
+			return nil, ErrInvalidSyntax(fmt.Sprintf("invalid %s data", kind.endpoint))
+		}
+		if err := kind.validate(&resource); err != nil {
+			return nil, ErrInvalidValue(err.Error())
+		}
+		return &resource, nil
 	}
 
-	switch strings.ToUpper(op.Method) {
-	case "POST":
-		switch resourceType {
-		case "Users":
-			resp = s.bulkCreateUser(r, plugin, op, pluginName, bulkIDMap)
-		case "Groups":
-			resp = s.bulkCreateGroup(r, plugin, op, pluginName, bulkIDMap)
+	// current returns the resource before the operation, checking op.version
+	// as If-Match (RFC 7644 section 3.7)
+	current := func() (*T, error) {
+		resource, err := kind.get(ctx, id)
+		if err != nil {
+			return nil, err
 		}
+		if op.Version != "" {
+			etag, err := s.etagGen.Generate(kind.prepare(resource))
+			if err != nil {
+				return nil, err
+			}
+			if op.Version != etag && `W/"`+op.Version+`"` != etag {
+				return nil, NewSCIMError(http.StatusPreconditionFailed, "precondition failed: version mismatch", ScimTypeInvalidVers)
+			}
+		}
+		return resource, nil
+	}
 
-	case "PUT":
-		switch resourceType {
-		case "Users":
-			resp = s.bulkUpdateUser(r, plugin, resourceID, op)
-		case "Groups":
-			resp = s.bulkUpdateGroup(r, plugin, resourceID, op)
+	switch method {
+	case http.MethodPost:
+		resource, err := decode()
+		if err != nil {
+			return s.bulkFailure(bc, resp, err, 0, "")
 		}
+		kind.assign(resource)
+		if user, ok := any(resource).(*User); ok && !hasKeyFold(data, "active") {
+			user.Active = Bool(true) // as POST /Users does
+		}
+		created, err := kind.create(ctx, resource)
+		if err != nil {
+			return s.bulkFailure(bc, resp, err, http.StatusInternalServerError, "internalError")
+		}
+		if op.BulkID != "" {
+			bc.bulkIDs[op.BulkID] = kind.idOf(created)
+		}
+		resp.Status = "201"
+		resp.Location = location(kind.idOf(created))
+		resp.Response = s.versioned(kind.prepare(created))
+		resp.Version = versionOf(resp.Response)
 
-	case "PATCH":
-		switch resourceType {
-		case "Users":
-			resp = s.bulkPatchUser(r, plugin, resourceID, op)
-		case "Groups":
-			resp = s.bulkPatchGroup(r, plugin, resourceID, op)
+	case http.MethodPut:
+		resource, err := decode()
+		if err != nil {
+			return s.bulkFailure(bc, resp, err, 0, "")
 		}
+		existing, err := current()
+		if err != nil {
+			return s.bulkFailure(bc, resp, err, http.StatusNotFound, "")
+		}
+		replaced, err := kind.replace(ctx, id, existing, resource)
+		if err != nil {
+			return s.bulkFailure(bc, resp, err, http.StatusInternalServerError, "internalError")
+		}
+		resp.Status = "200"
+		resp.Location = location(id)
+		resp.Version = versionOf(s.versioned(kind.prepare(replaced)))
 
-	case "DELETE":
-		switch resourceType {
-		case "Users":
-			resp = s.bulkDeleteUser(r, plugin, resourceID, op)
-		case "Groups":
-			resp = s.bulkDeleteGroup(r, plugin, resourceID, op)
+	case http.MethodPatch:
+		var patch PatchOp
+		raw, _ := json.Marshal(data)
+		if err := json.Unmarshal(raw, &patch); err != nil {
+			return s.bulkFailure(bc, resp, ErrInvalidSyntax("invalid patch data"), 0, "")
 		}
+		// RFC 7644's bulk example sends PATCH data without "schemas"
+		if len(patch.Schemas) == 0 {
+			patch.Schemas = []string{SchemaPatchOp}
+		}
+		if err := NewValidator().ValidatePatchOp(&patch); err != nil {
+			return s.bulkFailure(bc, resp, ErrInvalidValue(err.Error()), 0, "")
+		}
+		if scimErr := checkPatchOperations(&patch); scimErr != nil {
+			return s.bulkFailure(bc, resp, scimErr, 0, "")
+		}
+		if _, err := current(); err != nil {
+			return s.bulkFailure(bc, resp, err, http.StatusNotFound, "")
+		}
+		if err := kind.modify(ctx, id, &patch); err != nil {
+			return s.bulkFailure(bc, resp, err, http.StatusNotFound, "")
+		}
+		resp.Status = "204"
+		resp.Location = location(id)
+
+	case http.MethodDelete:
+		if op.Version != "" {
+			if _, err := current(); err != nil {
+				return s.bulkFailure(bc, resp, err, http.StatusNotFound, "")
+			}
+		}
+		if err := kind.remove(ctx, id); err != nil {
+			return s.bulkFailure(bc, resp, err, http.StatusNotFound, "")
+		}
+		resp.Status = "204"
+		resp.Location = location(id)
 
 	default:
-		resp.Status = "400"
-		resp.Response = map[string]any{
-			"detail": "Invalid method",
+		return s.bulkFailure(bc, resp, ErrInvalidValue(fmt.Sprintf("invalid method %q", op.Method)), 0, "")
+	}
+	return resp
+}
+
+// bulkFailure fills an operation response for an error. A *SCIMError keeps its
+// status, scimType and detail; any other error is logged and gets the fallback
+// status with a generic detail. The response is a SCIM error (RFC 7644 section 3.7.3).
+func (s *Server) bulkFailure(bc *bulkContext, resp BulkOperationResponse, err error, fallbackStatus int, fallbackScimType string) BulkOperationResponse {
+	status, detail, scimType := fallbackStatus, "", fallbackScimType
+	if scimErr, ok := asSCIMError(err); ok && scimErr.Status >= 400 && scimErr.Status <= 599 {
+		status, detail, scimType = scimErr.Status, scimErr.Detail, scimErr.ScimType
+	} else {
+		if status == 0 {
+			status = http.StatusInternalServerError
+		}
+		s.logPluginError(bc.r, err, status)
+		detail = genericDetail(status)
+	}
+
+	resp.Status = strconv.Itoa(status)
+	resp.Response = Error{
+		Schemas:  []string{SchemaError},
+		Status:   resp.Status,
+		Detail:   detail,
+		ScimType: scimType,
+	}
+	return resp
+}
+
+// resolveBulkPath replaces a "bulkId:<id>" path segment with the id of the
+// resource that operation created. The whole segment must match.
+func resolveBulkPath(path string, bulkIDs map[string]string) (string, error) {
+	segments := strings.Split(path, "/")
+	for i, segment := range segments {
+		if bulkID, ok := strings.CutPrefix(segment, "bulkId:"); ok {
+			id, found := bulkIDs[bulkID]
+			if !found {
+				return "", NewSCIMError(http.StatusConflict, fmt.Sprintf("bulkId %q could not be resolved", bulkID), "")
+			}
+			segments[i] = id
 		}
 	}
-
-	return resp
+	return strings.Join(segments, "/"), nil
 }
 
-// Bulk operation helpers
-
-func (s *Server) bulkCreateUser(r *http.Request, plugin PluginGetter, op BulkOperation, pluginName string, bulkIDMap map[string]string) BulkOperationResponse {
-	resp := BulkOperationResponse{Method: op.Method, BulkID: op.BulkID}
-
-	data, _ := json.Marshal(op.Data)
-	var user User
-	if err := json.Unmarshal(data, &user); err != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": "Invalid user data"}
-		return resp
+// resolveBulkData replaces "bulkId:<id>" values, such as group members, with
+// the id of the resource that operation created. A bulkId that no earlier
+// operation created is an error: it used to be stored as it was.
+func resolveBulkData(data map[string]any, bulkIDs map[string]string) (map[string]any, error) {
+	if data == nil {
+		return nil, nil
+	}
+	var unresolved string
+	var resolve func(any) any
+	resolve = func(value any) any {
+		switch v := value.(type) {
+		case map[string]any:
+			out := make(map[string]any, len(v))
+			for key, val := range v {
+				if str, ok := val.(string); ok && key == "value" {
+					if bulkID, isRef := strings.CutPrefix(str, "bulkId:"); isRef {
+						id, found := bulkIDs[bulkID]
+						if !found && unresolved == "" {
+							unresolved = bulkID
+						}
+						out[key] = id
+						continue
+					}
+				}
+				out[key] = resolve(val)
+			}
+			return out
+		case []any:
+			out := make([]any, len(v))
+			for i, item := range v {
+				out[i] = resolve(item)
+			}
+			return out
+		}
+		return value
 	}
 
-	// The service provider assigns id and meta (RFC 7643 section 3.1)
-	user.ID = ""
-	user.Meta = nil
-
-	created, err := plugin.CreateUser(r.Context(), &user)
-	if err != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusBadRequest)}
-		return resp
+	resolved := resolve(data).(map[string]any)
+	if unresolved != "" {
+		return nil, NewSCIMError(http.StatusConflict, fmt.Sprintf("bulkId %q could not be resolved", unresolved), "")
 	}
-
-	// Store bulkId mapping
-	if op.BulkID != "" {
-		bulkIDMap[op.BulkID] = created.ID
-	}
-
-	resp.Status = "201"
-	resp.Location = s.handler.GetResourceLocation(pluginName, "Users", created.ID)
-	resp.Response = s.versioned(s.prepareUser(created, pluginName))
-	return resp
+	return resolved, nil
 }
 
-func (s *Server) bulkCreateGroup(r *http.Request, plugin PluginGetter, op BulkOperation, pluginName string, bulkIDMap map[string]string) BulkOperationResponse {
-	resp := BulkOperationResponse{Method: op.Method, BulkID: op.BulkID}
-
-	data, _ := json.Marshal(op.Data)
-	var group Group
-	if err := json.Unmarshal(data, &group); err != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": "Invalid group data"}
-		return resp
+func hasKeyFold(data map[string]any, name string) bool {
+	for key := range data {
+		if strings.EqualFold(key, name) {
+			return true
+		}
 	}
-
-	// The service provider assigns id and meta (RFC 7643 section 3.1)
-	group.ID = ""
-	group.Meta = nil
-
-	created, err := plugin.CreateGroup(r.Context(), &group)
-	if err != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusBadRequest)}
-		return resp
-	}
-
-	if op.BulkID != "" {
-		bulkIDMap[op.BulkID] = created.ID
-	}
-
-	resp.Status = "201"
-	resp.Location = s.handler.GetResourceLocation(pluginName, "Groups", created.ID)
-	resp.Response = s.versioned(s.prepareGroup(created, pluginName))
-	return resp
+	return false
 }
 
-func (s *Server) bulkUpdateUser(r *http.Request, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
-	resp := BulkOperationResponse{Method: op.Method, BulkID: op.BulkID}
-
-	data, _ := json.Marshal(op.Data)
-	var user User
-	if err := json.Unmarshal(data, &user); err != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": "Invalid user data"}
-		return resp
+// versionOf returns the ETag of a resource prepared for the client, from its meta.version
+func versionOf(resource any) string {
+	var meta *Meta
+	switch r := resource.(type) {
+	case *User:
+		meta = r.Meta
+	case *Group:
+		meta = r.Meta
 	}
-	if err := NewValidator().ValidateUser(&user); err != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": err.Error()}
-		return resp
+	if meta == nil || meta.Version == "" {
+		return ""
 	}
-
-	current, err := plugin.GetUser(r.Context(), id, nil)
-	if err != nil {
-		resp.Status = "404"
-		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusNotFound)}
-		return resp
-	}
-
-	// The same replacement as PUT outside bulk: in place, never a merge
-	if _, err := replaceUserResource(r.Context(), plugin, id, current, &user); err != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusBadRequest)}
-		return resp
-	}
-
-	resp.Status = "200"
-	return resp
-}
-
-func (s *Server) bulkUpdateGroup(r *http.Request, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
-	resp := BulkOperationResponse{Method: op.Method, BulkID: op.BulkID}
-
-	data, _ := json.Marshal(op.Data)
-	var group Group
-	if err := json.Unmarshal(data, &group); err != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": "Invalid group data"}
-		return resp
-	}
-	if err := NewValidator().ValidateGroup(&group); err != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": err.Error()}
-		return resp
-	}
-
-	current, err := plugin.GetGroup(r.Context(), id, nil)
-	if err != nil {
-		resp.Status = "404"
-		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusNotFound)}
-		return resp
-	}
-
-	if _, err := replaceGroupResource(r.Context(), plugin, id, current, &group); err != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusBadRequest)}
-		return resp
-	}
-
-	resp.Status = "200"
-	return resp
-}
-
-func (s *Server) bulkPatchUser(r *http.Request, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
-	resp := BulkOperationResponse{Method: op.Method, BulkID: op.BulkID}
-
-	data, _ := json.Marshal(op.Data)
-	var patch PatchOp
-	if err := json.Unmarshal(data, &patch); err != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": "Invalid patch data"}
-		return resp
-	}
-
-	// The same checks as PATCH outside bulk, before the plugin sees the request.
-	// RFC 7644's bulk example sends PATCH data without "schemas", so it is not
-	// required here.
-	if len(patch.Schemas) == 0 {
-		patch.Schemas = []string{SchemaPatchOp}
-	}
-	if err := NewValidator().ValidatePatchOp(&patch); err != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": err.Error()}
-		return resp
-	}
-	if scimErr := checkPatchOperations(&patch); scimErr != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": scimErr.Detail}
-		return resp
-	}
-
-	if err := plugin.ModifyUser(r.Context(), id, &patch); err != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusBadRequest)}
-		return resp
-	}
-
-	resp.Status = "204"
-	return resp
-}
-
-func (s *Server) bulkPatchGroup(r *http.Request, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
-	resp := BulkOperationResponse{Method: op.Method, BulkID: op.BulkID}
-
-	data, _ := json.Marshal(op.Data)
-	var patch PatchOp
-	if err := json.Unmarshal(data, &patch); err != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": "Invalid patch data"}
-		return resp
-	}
-
-	// The same checks as PATCH outside bulk, before the plugin sees the request.
-	// RFC 7644's bulk example sends PATCH data without "schemas", so it is not
-	// required here.
-	if len(patch.Schemas) == 0 {
-		patch.Schemas = []string{SchemaPatchOp}
-	}
-	if err := NewValidator().ValidatePatchOp(&patch); err != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": err.Error()}
-		return resp
-	}
-	if scimErr := checkPatchOperations(&patch); scimErr != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": scimErr.Detail}
-		return resp
-	}
-
-	if err := plugin.ModifyGroup(r.Context(), id, &patch); err != nil {
-		resp.Status = "400"
-		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusBadRequest)}
-		return resp
-	}
-
-	resp.Status = "204"
-	return resp
-}
-
-func (s *Server) bulkDeleteUser(r *http.Request, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
-	resp := BulkOperationResponse{Method: op.Method, BulkID: op.BulkID}
-
-	if err := plugin.DeleteUser(r.Context(), id); err != nil {
-		resp.Status = "404"
-		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusNotFound)}
-		return resp
-	}
-
-	resp.Status = "204"
-	return resp
-}
-
-func (s *Server) bulkDeleteGroup(r *http.Request, plugin PluginGetter, id string, op BulkOperation) BulkOperationResponse {
-	resp := BulkOperationResponse{Method: op.Method, BulkID: op.BulkID}
-
-	if err := plugin.DeleteGroup(r.Context(), id); err != nil {
-		resp.Status = "404"
-		resp.Response = map[string]any{"detail": s.clientDetail(r, err, http.StatusNotFound)}
-		return resp
-	}
-
-	resp.Status = "204"
-	return resp
+	return `W/"` + meta.Version + `"`
 }
 
 // extractBulkIdReferences recursively searches for bulkId references in operation data
@@ -546,7 +549,7 @@ func detectCycle(graph map[int][]int, numNodes int) (bool, []int) {
 
 // validateBulkOperations checks for circular dependencies per RFC 7644 Section 3.7.3
 // Returns error if circular bulkId references are detected
-func validateBulkOperations(operations []BulkOperation) error {
+func validateBulkOperations(operations []BulkOperation) *SCIMError {
 	if len(operations) == 0 {
 		return nil
 	}
@@ -554,7 +557,7 @@ func validateBulkOperations(operations []BulkOperation) error {
 	// Build dependency graph
 	graph, bulkIdToIndex, err := buildDependencyGraph(operations)
 	if err != nil {
-		return err
+		return ErrInvalidValue(err.Error())
 	}
 
 	// Detect cycles
@@ -571,42 +574,10 @@ func validateBulkOperations(operations []BulkOperation) error {
 				}
 			}
 		}
-		return fmt.Errorf("circular bulkId reference detected: %s", strings.Join(cycleIds, " → "))
+		// RFC 7644 section 3.7.1: a service provider that cannot resolve
+		// circular references returns 409 (Conflict)
+		return NewSCIMError(http.StatusConflict, fmt.Sprintf("circular bulkId reference detected: %s", strings.Join(cycleIds, " → ")), ScimTypeInvalidValue)
 	}
 
 	return nil
-}
-
-// replaceBulkIdReferences recursively replaces bulkId references in operation data
-// with actual resource IDs from the bulkIDMap
-func replaceBulkIdReferences(data any, bulkIDMap map[string]string) any {
-	switch v := data.(type) {
-	case map[string]any:
-		result := make(map[string]any)
-		for key, val := range v {
-			// Check if this is a bulkId reference value
-			if key == "value" {
-				if strVal, ok := val.(string); ok {
-					if after, found := strings.CutPrefix(strVal, "bulkId:"); found {
-						// Replace with actual resource ID if available
-						if resourceID, exists := bulkIDMap[after]; exists {
-							result[key] = resourceID
-							continue
-						}
-					}
-				}
-			}
-			// Recursively process nested structures
-			result[key] = replaceBulkIdReferences(val, bulkIDMap)
-		}
-		return result
-	case []any:
-		result := make([]any, len(v))
-		for i, item := range v {
-			result[i] = replaceBulkIdReferences(item, bulkIDMap)
-		}
-		return result
-	default:
-		return v
-	}
 }
