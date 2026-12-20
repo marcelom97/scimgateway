@@ -257,7 +257,7 @@ When both `attributes` and `excludedAttributes` are provided, the gateway return
 SCIM uses 1-based indexing (not 0-based). The gateway automatically adjusts `startIndex=0` to `startIndex=1` for compatibility.
 
 ### Multi-Valued Attribute Uniqueness
-The gateway enforces uniqueness on `emails[].value` and other multi-valued attributes with `uniqueness: true` in the schema definition.
+The gateway does not enforce uniqueness: it does not know the other resources a backend holds. Plugins enforce it, such as a unique `userName` (RFC 7643 section 4.1.1), in `CreateUser` and in `ModifyUser`, which a PUT can reach, and return `scim.ErrUniqueness` (409). The SQL examples show how.
 
 ### PATCH Operation Behavior
 When using PATCH with filtered paths (e.g., `emails[type eq "work"].value`):

@@ -67,3 +67,36 @@ func TestEmptyListHasEmptyResources(t *testing.T) {
 		t.Errorf("empty list encoded as %s", data)
 	}
 }
+
+// RFC 7644 section 3.10: attributes and excludedAttributes take fully
+// qualified names too. They were split on the first dot, inside "2.0".
+func TestAttributeSelectionAcceptsSchemaQualifiedNames(t *testing.T) {
+	user := &User{
+		ID: "1", UserName: "alice", Title: "Engineer",
+		EnterpriseUser: map[string]any{"employeeNumber": "42", "department": "Eng"},
+	}
+
+	selected, err := NewAttributeSelector([]string{
+		SchemaUser + ":userName",
+		enterpriseURN + ":employeeNumber",
+	}, nil).FilterResource(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := selected.(map[string]any)
+	if got["userName"] != "alice" || got["title"] != nil {
+		t.Errorf("selected %v, want userName without title", got)
+	}
+	ext, _ := got[enterpriseURN].(map[string]any)
+	if ext["employeeNumber"] != "42" || ext["department"] != nil {
+		t.Errorf("enterprise extension = %v, want only employeeNumber", got[enterpriseURN])
+	}
+
+	excluded, err := NewAttributeSelector(nil, []string{SchemaUser + ":title", enterpriseURN}).FilterResource(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := excluded.(map[string]any); got["title"] != nil || got[enterpriseURN] != nil || got["userName"] != "alice" {
+		t.Errorf("excluded selection = %v", got)
+	}
+}

@@ -29,34 +29,57 @@ func NewAttributeSelector(attributes, excluded []string) *AttributeSelector {
 	}
 
 	for _, attr := range attributes {
-		lowerAttr := strings.ToLower(attr)
-		as.attributes[lowerAttr] = true
-
-		// Parse sub-attributes (e.g., "emails.type" -> parent: "emails", sub: "type")
-		// Supports arbitrary nesting levels (e.g., "name.formatted", "addresses.street.postalCode")
-		if strings.Contains(lowerAttr, ".") {
-			parts := strings.SplitN(lowerAttr, ".", 2)
-			parent := parts[0]
-			sub := parts[1]
+		// Sub-attributes such as "emails.type" select part of their parent
+		parent, sub := splitSelectedAttribute(attr)
+		if sub == "" {
+			as.attributes[parent] = true
+		} else {
+			as.attributes[parent+"."+sub] = true
 			as.subAttributes[parent] = append(as.subAttributes[parent], sub)
 		}
 	}
 
 	for _, attr := range excluded {
-		lowerAttr := strings.ToLower(attr)
-		as.excluded[lowerAttr] = true
-
-		// Parse excluded sub-attributes (e.g., "name.familyName" -> parent: "name", sub: "familyName")
-		// Supports arbitrary nesting levels
-		if strings.Contains(lowerAttr, ".") {
-			parts := strings.SplitN(lowerAttr, ".", 2)
-			parent := parts[0]
-			sub := parts[1]
+		parent, sub := splitSelectedAttribute(attr)
+		if sub == "" {
+			as.excluded[parent] = true
+		} else {
+			as.excluded[parent+"."+sub] = true
 			as.excludedSubAttributes[parent] = append(as.excludedSubAttributes[parent], sub)
 		}
 	}
 
 	return as
+}
+
+// splitSelectedAttribute splits an attribute of attributes or
+// excludedAttributes into the top-level key and the sub-attribute, both lower
+// case. Names may be qualified with a schema URN (RFC 7644 section 3.10): the
+// core schema's is dropped, and an extension's URN is the key of its object.
+func splitSelectedAttribute(attr string) (string, string) {
+	name := strings.ToLower(strings.TrimSpace(attr))
+	if strings.HasPrefix(name, "urn:") {
+		for _, urn := range []string{SchemaUser, SchemaGroup} {
+			if rest, ok := strings.CutPrefix(name, strings.ToLower(urn)+":"); ok {
+				name = rest
+				break
+			}
+		}
+	}
+	if strings.HasPrefix(name, "urn:") {
+		// An extension: its URN alone, or its URN, ":" and an attribute path
+		if name == strings.ToLower(schemaEnterpriseUser) {
+			return name, ""
+		}
+		if i := strings.LastIndexByte(name, ':'); i > 0 {
+			return name[:i], name[i+1:]
+		}
+		return name, ""
+	}
+	if parent, sub, ok := strings.Cut(name, "."); ok {
+		return parent, sub
+	}
+	return name, ""
 }
 
 // FilterResource filters a resource based on attribute selection
