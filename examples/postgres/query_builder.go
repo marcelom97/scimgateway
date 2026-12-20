@@ -155,8 +155,9 @@ func (qb *QueryBuilder) attributeExpressionToSQL(expr *scim.AttributeExpression)
 }
 
 func (qb *QueryBuilder) attributeClause(expr *scim.AttributeExpression) string {
-	// Value paths such as emails[type eq "work"].value have no JSONB path
-	if strings.ContainsAny(expr.AttributePath, "[]") {
+	// Value paths such as emails[type eq "work"].value and schema-qualified
+	// names have no JSONB path here
+	if strings.ContainsAny(expr.AttributePath, "[]:") {
 		qb.untranslated = true
 		return ""
 	}

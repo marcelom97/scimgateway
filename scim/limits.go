@@ -135,12 +135,9 @@ func filterReferencesAttribute(filter Filter, name string) bool {
 	return false
 }
 
-// pathReferencesAttribute reports whether an attribute path starts with the
-// top-level attribute name, as in "name", "name.sub" or "name[filter]"
+// pathReferencesAttribute reports whether an attribute path names the core
+// attribute name, as in "name", "name.sub", "name[filter]", in any case and
+// also qualified with the core User or Group schema URN
 func pathReferencesAttribute(path, name string) bool {
-	first := strings.TrimSpace(path)
-	if i := strings.IndexAny(first, ".["); i >= 0 {
-		first = first[:i]
-	}
-	return strings.EqualFold(first, name)
+	return asciiEqualFold(coreAttributeName(path), name)
 }

@@ -49,6 +49,8 @@ func TestQueryBuilderReportsUntranslatableFilters(t *testing.T) {
 		`userName eq "a" or emails[type eq "work"] pr`,
 		`not (emails[type eq "work"] pr)`,
 		`this is not a filter`,
+		`urn:ietf:params:scim:schemas:core:2.0:User:userName eq "a"`,
+		`emails[type eq "work"]`,
 		// A numeric cast fails with an error for any row whose value is not a
 		// number, so numeric comparisons are filtered in memory
 		`userName gt 5`,

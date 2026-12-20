@@ -597,10 +597,12 @@ func TestQueryBuilder_SpecialCharacters(t *testing.T) {
 			wantArgs: []any{"%user\\_name%"},
 		},
 		{
-			name:     "LIKE pattern with backslash",
-			filter:   `userName co "path\\file"`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY created_at ASC",
-			wantArgs: []any{"%path\\\\\\\\file%"}, // Double escaping: filter parser + LIKE escape
+			name:    "LIKE pattern with backslash",
+			filter:  `userName co "path\\file"`,
+			wantSQL: "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY created_at ASC",
+			// "path\\file" in the filter is JSON for path\file: one backslash,
+			// which the LIKE pattern escapes
+			wantArgs: []any{"%path\\\\file%"},
 		},
 		{
 			name:     "string with spaces",

@@ -202,6 +202,8 @@ func TestPasswordCannotBeFilteredOrSorted(t *testing.T) {
 		"filter=PASSWORD%20pr",
 		"filter=userName%20eq%20%22x%22%20or%20password%20sw%20%22S%22",
 		"filter=not%20(password%20pr)",
+		"filter=urn:ietf:params:scim:schemas:core:2.0:User:password%20sw%20%22S%22",
+		"filter=URN:IETF:PARAMS:SCIM:SCHEMAS:CORE:2.0:USER:PASSWORD%20pr",
 		"sortBy=password",
 	} {
 		wantStatus(t, send(t, h, "GET", "/sec/Users?"+query, nil), http.StatusBadRequest)

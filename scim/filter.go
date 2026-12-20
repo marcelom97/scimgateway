@@ -4,9 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -23,11 +24,7 @@ const (
 	maxFilterComparisons = 100
 )
 
-// valuePathPattern splits a value path such as emails[type eq "work"].value into
-// the attribute, the filter and the optional sub-attribute
-var valuePathPattern = regexp.MustCompile(`^(\w+)\[(.+?)\]\.?(.*)$`)
-
-// FilterParser parses SCIM filter expressions
+// FilterParser parses SCIM filter expressions (RFC 7644 section 3.4.2.2)
 type FilterParser struct {
 	input       string
 	pos         int
@@ -40,7 +37,13 @@ type Filter interface {
 	Matches(resource any) bool
 }
 
-// AttributeExpression represents an attribute comparison
+// AttributeExpression represents an attribute comparison.
+//
+// AttributePath is the attribute as written in the filter: a name with an
+// optional schema URN and sub-attribute, or a value path such as
+// emails[type eq "work"] or emails[type eq "work"].value. A value path that
+// stands alone in a filter is parsed with the operator "pr": it matches when any
+// value satisfies the value filter.
 type AttributeExpression struct {
 	AttributePath string
 	Operator      string
@@ -67,7 +70,7 @@ func NewFilterParser(filter string) *FilterParser {
 	}
 }
 
-// Parse parses the filter expression
+// Parse parses the filter expression. The whole input must be one filter.
 func (p *FilterParser) Parse() (Filter, error) {
 	if p.input == "" {
 		return nil, nil
@@ -75,7 +78,16 @@ func (p *FilterParser) Parse() (Filter, error) {
 	if len(p.input) > maxFilterLength {
 		return nil, fmt.Errorf("filter is longer than %d bytes", maxFilterLength)
 	}
-	return p.parseLogicalOr()
+	filter, err := p.parseLogicalOr()
+	if err != nil {
+		return nil, err
+	}
+	// Input after a complete filter used to be ignored, so the filter that
+	// ran was not the one the client sent
+	if p.skipWhitespace(); p.pos < len(p.input) {
+		return nil, fmt.Errorf("unexpected input at position %d", p.pos)
+	}
+	return filter, nil
 }
 
 // parseLogicalOr parses OR expressions
@@ -187,18 +199,17 @@ func (p *FilterParser) parsePrimary() (Filter, error) {
 	return p.parseAttributeExpression()
 }
 
-// parseAttributeExpression parses an attribute comparison
+// parseAttributeExpression parses an attribute comparison, or a value path
+// that stands alone
 func (p *FilterParser) parseAttributeExpression() (Filter, error) {
 	p.skipWhitespace()
 
-	// Parse attribute path
-	attrPath := p.parseAttributePath()
-	if attrPath == "" {
-		return nil, fmt.Errorf("expected attribute path at position %d", p.pos)
-	}
-	inner, err := validateAttributePath(attrPath)
+	attrPath, inner, err := p.parseAttributePath()
 	if err != nil {
 		return nil, err
+	}
+	if attrPath == "" {
+		return nil, fmt.Errorf("expected attribute path at position %d", p.pos)
 	}
 	p.comparisons += inner + 1
 	if p.comparisons > maxFilterComparisons {
@@ -207,9 +218,12 @@ func (p *FilterParser) parseAttributeExpression() (Filter, error) {
 
 	p.skipWhitespace()
 
-	// Parse operator
 	op := p.parseOperator()
 	if op == "" {
+		// RFC 7644 section 3.4.2.2: a value path is itself a filter
+		if strings.HasSuffix(attrPath, "]") && !p.atComparisonValue() {
+			return &AttributeExpression{AttributePath: attrPath, Operator: "pr"}, nil
+		}
 		return nil, fmt.Errorf("expected operator at position %d", p.pos)
 	}
 
@@ -218,8 +232,6 @@ func (p *FilterParser) parseAttributeExpression() (Filter, error) {
 	var value any
 	// pr (present) operator doesn't need a value
 	if op != "pr" {
-		// Parse value
-		var err error
 		value, err = p.parseValue()
 		if err != nil {
 			return nil, err
@@ -233,62 +245,147 @@ func (p *FilterParser) parseAttributeExpression() (Filter, error) {
 	}, nil
 }
 
-// parseAttributePath parses an attribute path
-func (p *FilterParser) parseAttributePath() string {
-	start := p.pos
-	inBracket := false
-	for p.pos < len(p.input) {
-		ch := p.input[p.pos]
-		if !isAlphaNumeric(ch) && ch != '.' && ch != '[' && ch != ']' && ch != '"' && ch != ' ' {
-			break
-		}
-		// A space ends the path unless it is inside a value filter,
-		// as in emails[type eq "work"].value
-		if ch == ' ' && p.pos > start && !inBracket {
-			break
-		}
-		switch ch {
-		case '[':
-			inBracket = true
-		case ']':
-			inBracket = false
-		}
-		p.pos++
+// atComparisonValue reports whether the input continues with something that
+// is not a logical keyword or the end of a group, which after a value path
+// means a missing operator
+func (p *FilterParser) atComparisonValue() bool {
+	if p.pos >= len(p.input) {
+		return false
 	}
-	return strings.TrimSpace(p.input[start:p.pos])
+	if p.peek() == ')' || p.matchKeyword("and") || p.matchKeyword("or") {
+		return false
+	}
+	return true
 }
 
-// validateAttributePath checks the structure of an attribute path. A path is an
-// attribute name with optional sub-attributes (name.givenName), or a value path:
-// an attribute name, one bracketed filter and an optional sub-attribute
-// (emails[type eq "work"].value).
-//
-// It returns the number of comparisons in the value filter.
-func validateAttributePath(path string) (int, error) {
-	if !strings.ContainsAny(path, "[]") {
-		return 0, nil
+// isPathChar reports whether ch can appear in an attribute path outside a value
+// filter: ATTRNAME characters, "$" of "$ref", and the ":" and "." of schema URNs
+// and sub-attributes
+func isPathChar(ch byte) bool {
+	return 'a' <= ch && ch <= 'z' || 'A' <= ch && ch <= 'Z' || '0' <= ch && ch <= '9' ||
+		ch == '_' || ch == '-' || ch == '$' || ch == ':' || ch == '.'
+}
+
+// parseAttributePath parses an attribute path: [schema URN ":"] attribute
+// [. sub-attribute], or a value path attribute "[" filter "]" [. sub-attribute].
+// It returns the path as written and the number of comparisons in its value
+// filter. The input is scanned once, so the time is linear in its length.
+func (p *FilterParser) parseAttributePath() (string, int, error) {
+	start := p.pos
+	for p.pos < len(p.input) && isPathChar(p.input[p.pos]) {
+		p.pos++
+	}
+	if p.pos == start {
+		return "", 0, nil
+	}
+	if err := validateAttributeName(p.input[start:p.pos]); err != nil {
+		return "", 0, err
+	}
+	if p.peek() != '[' {
+		return p.input[start:p.pos], 0, nil
 	}
 
-	open := strings.IndexByte(path, '[')
-	end := strings.IndexByte(path, ']')
-	if open <= 0 || end < open || strings.Count(path, "[") != 1 || strings.Count(path, "]") != 1 {
-		return 0, fmt.Errorf("invalid attribute path %q", path)
+	// Value filter: up to the matching "]", skipping quoted strings, which
+	// may hold any character, brackets included
+	open := p.pos
+	end, err := closingBracket(p.input, open)
+	if err != nil {
+		return "", 0, err
+	}
+	p.pos = end + 1
+
+	// Optional sub-attribute after the value filter
+	if p.peek() == '.' {
+		p.pos++
+		subStart := p.pos
+		for p.pos < len(p.input) && isPathChar(p.input[p.pos]) && p.input[p.pos] != ':' && p.input[p.pos] != '.' {
+			p.pos++
+		}
+		if p.pos == subStart {
+			return "", 0, fmt.Errorf("expected sub-attribute at position %d", p.pos)
+		}
 	}
 
-	if rest := path[end+1:]; rest != "" && (rest[0] != '.' || len(rest) == 1) {
-		return 0, fmt.Errorf("invalid attribute path %q", path)
-	}
-
-	inner := strings.TrimSpace(path[open+1 : end])
+	path := p.input[start:p.pos]
+	inner := strings.TrimSpace(p.input[open+1 : end])
 	if inner == "" {
-		return 0, fmt.Errorf("empty value filter in attribute path %q", path)
+		return "", 0, fmt.Errorf("empty value filter in attribute path %q", path)
 	}
-	parser := NewFilterParser(inner)
-	if _, err := parser.Parse(); err != nil {
-		return 0, fmt.Errorf("invalid value filter in attribute path %q: %w", path, err)
+	sub := NewFilterParser(inner)
+	sub.depth = p.depth
+	filter, err := sub.Parse()
+	if err != nil {
+		return "", 0, fmt.Errorf("invalid value filter in attribute path %q: %w", path, err)
 	}
+	if containsValuePath(filter) {
+		return "", 0, fmt.Errorf("value filters cannot be nested in attribute path %q", path)
+	}
+	return path, sub.comparisons, nil
+}
 
-	return parser.comparisons, nil
+// closingBracket returns the index of the "]" that closes the "[" at open,
+// skipping quoted strings. A nested "[" outside quotes is an error.
+func closingBracket(input string, open int) (int, error) {
+	for i := open + 1; i < len(input); i++ {
+		switch input[i] {
+		case '"':
+			end, err := closingQuote(input, i)
+			if err != nil {
+				return 0, err
+			}
+			i = end
+		case '[':
+			return 0, fmt.Errorf("value filters cannot be nested, at position %d", i)
+		case ']':
+			return i, nil
+		}
+	}
+	return 0, fmt.Errorf("unterminated value filter at position %d", open)
+}
+
+// closingQuote returns the index of the quote that ends the JSON string
+// starting at open
+func closingQuote(input string, open int) (int, error) {
+	for i := open + 1; i < len(input); i++ {
+		switch input[i] {
+		case '\\':
+			i++ // skip the escaped character
+		case '"':
+			return i, nil
+		}
+	}
+	return 0, fmt.Errorf("unterminated string at position %d", open)
+}
+
+// validateAttributeName checks a name outside value filters: ATTRNAME
+// sub-attributes separated by dots, optionally after a schema URN
+func validateAttributeName(name string) error {
+	attrs := name
+	if len(name) > 4 && asciiEqualFold(name[:4], "urn:") {
+		i := strings.LastIndexByte(name, ':')
+		if !schemaURNPattern.MatchString(name[:i]) {
+			return fmt.Errorf("invalid schema URN in attribute %q", name)
+		}
+		attrs = name[i+1:]
+	}
+	for _, part := range strings.Split(attrs, ".") {
+		if !isAttributeName(part) {
+			return fmt.Errorf("invalid attribute name %q", name)
+		}
+	}
+	return nil
+}
+
+func containsValuePath(filter Filter) bool {
+	switch f := filter.(type) {
+	case *AttributeExpression:
+		return strings.Contains(f.AttributePath, "[")
+	case *LogicalExpression:
+		return containsValuePath(f.Left) || (f.Right != nil && containsValuePath(f.Right))
+	case *GroupExpression:
+		return containsValuePath(f.Filter)
+	}
+	return false
 }
 
 // parseOperator parses a comparison operator
@@ -306,7 +403,7 @@ func (p *FilterParser) parseOperator() string {
 	return ""
 }
 
-// parseValue parses a value (string, number, boolean, null)
+// parseValue parses a comparison value: a JSON string, number, true, false or null
 func (p *FilterParser) parseValue() (any, error) {
 	p.skipWhitespace()
 
@@ -314,18 +411,17 @@ func (p *FilterParser) parseValue() (any, error) {
 		return nil, fmt.Errorf("expected value at position %d", p.pos)
 	}
 
-	// String value
+	// String value, with JSON escapes such as \" decoded
 	if p.peek() == '"' {
-		p.pos++
-		start := p.pos
-		for p.pos < len(p.input) && p.input[p.pos] != '"' {
-			p.pos++
+		end, err := closingQuote(p.input, p.pos)
+		if err != nil {
+			return nil, err
 		}
-		if p.pos >= len(p.input) {
-			return nil, fmt.Errorf("unterminated string at position %d", start)
+		var value string
+		if err := json.Unmarshal([]byte(p.input[p.pos:end+1]), &value); err != nil {
+			return nil, fmt.Errorf("invalid string at position %d", p.pos)
 		}
-		value := p.input[start:p.pos]
-		p.pos++ // Skip closing quote
+		p.pos = end + 1
 		return value, nil
 	}
 
@@ -345,48 +441,39 @@ func (p *FilterParser) parseValue() (any, error) {
 
 	// Number
 	start := p.pos
-	for p.pos < len(p.input) && (isDigit(p.input[p.pos]) || p.input[p.pos] == '.' || p.input[p.pos] == '-') {
+	for p.pos < len(p.input) && strings.IndexByte("0123456789+-.eE", p.input[p.pos]) >= 0 {
 		p.pos++
 	}
 	if p.pos > start {
 		numStr := p.input[start:p.pos]
-		if strings.Contains(numStr, ".") {
-			return strconv.ParseFloat(numStr, 64)
+		if n, err := strconv.ParseInt(numStr, 10, 64); err == nil {
+			return n, nil
 		}
-		return strconv.ParseInt(numStr, 10, 64)
+		if f, err := strconv.ParseFloat(numStr, 64); err == nil {
+			return f, nil
+		}
+		return nil, fmt.Errorf("invalid number %q at position %d", numStr, start)
 	}
 
 	return nil, fmt.Errorf("invalid value at position %d", p.pos)
 }
 
-// Matches checks if an attribute expression matches a resource
+// Matches checks if an attribute expression matches a resource. For a
+// multi-valued attribute it matches when any value does (RFC 7644 section
+// 3.4.2.2), and a complex value is compared by its "value" sub-attribute.
 func (ae *AttributeExpression) Matches(resource any) bool {
-	value := getAttributeValue(resource, ae.AttributePath)
-
-	switch ae.Operator {
-	case "eq":
-		return compareEqual(value, ae.Value)
-	case "ne":
-		return !compareEqual(value, ae.Value)
-	case "co":
-		return contains(value, ae.Value)
-	case "sw":
-		return startsWith(value, ae.Value)
-	case "ew":
-		return endsWith(value, ae.Value)
-	case "pr":
-		return value != nil && !isZeroValue(value)
-	case "gt":
-		return compareGreater(value, ae.Value)
-	case "ge":
-		return compareGreaterOrEqual(value, ae.Value)
-	case "lt":
-		return compareLess(value, ae.Value)
-	case "le":
-		return compareLessOrEqual(value, ae.Value)
+	values, ok := attributeValues(resource, ae.AttributePath)
+	if !ok {
+		return false
 	}
 
-	return false
+	switch ae.Operator {
+	case "pr":
+		return slices.ContainsFunc(values, isPresent)
+	case "ne":
+		return !slices.ContainsFunc(values, func(v any) bool { return compareEqual(simpleValue(v), ae.Value) })
+	}
+	return slices.ContainsFunc(values, func(v any) bool { return compareValues(ae.Operator, simpleValue(v), ae.Value) })
 }
 
 // Matches checks if a logical expression matches a resource
@@ -433,188 +520,276 @@ func (p *FilterParser) matchKeyword(keyword string) bool {
 	// Check that keyword is not part of a larger word
 	if p.pos+len(keyword) < len(p.input) {
 		nextChar := p.input[p.pos+len(keyword)]
-		if isAlphaNumeric(nextChar) {
+		if isPathChar(nextChar) || nextChar == '[' {
 			return false
 		}
 	}
 	return true
 }
 
-func isAlphaNumeric(ch byte) bool {
-	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'
+// filterPath is an attribute path split into its parts
+type filterPath struct {
+	schema string   // an extension schema URN, or empty for the core schema
+	attrs  []string // the attribute and its sub-attributes before a value filter
+	filter string   // the value filter, without brackets
+	sub    string   // the sub-attribute after a value filter
 }
 
-func isDigit(ch byte) bool {
-	return ch >= '0' && ch <= '9'
-}
-
-// getAttributeValue extracts a value from a resource by attribute path
-func getAttributeValue(resource any, path string) any {
-	if resource == nil {
-		return nil
-	}
-
-	// Handle complex paths like emails[type eq "work"].value
-	if strings.Contains(path, "[") {
-		return getComplexAttributeValue(resource, path)
-	}
-
-	// For nested paths (e.g., "meta.created"), use JSON-based navigation
-	// This is more reliable than reflection, especially for nested fields
-	if strings.Contains(path, ".") {
-		return getNestedAttributeValueJSON(resource, path)
-	}
-
-	// For simple paths, try reflection first (faster for direct struct access)
-	v := reflect.ValueOf(resource)
-	if v.Kind() == reflect.Ptr {
-		v = v.Elem()
-	}
-
-	if v.Kind() == reflect.Struct {
-		field := findField(v, path)
-		if field.IsValid() {
-			return field.Interface()
+// splitFilterPath splits an attribute path as the parser accepts it
+func splitFilterPath(path string) (filterPath, bool) {
+	var fp filterPath
+	head := path
+	if open := strings.IndexByte(path, '['); open >= 0 {
+		end, err := closingBracket(path, open)
+		if err != nil {
+			return fp, false
+		}
+		head, fp.filter = path[:open], strings.TrimSpace(path[open+1:end])
+		switch tail := path[end+1:]; {
+		case tail == "":
+		case len(tail) > 1 && tail[0] == '.':
+			fp.sub = tail[1:]
+		default:
+			return fp, false
+		}
+		if fp.filter == "" {
+			return fp, false
 		}
 	}
 
-	// Fallback to JSON-based navigation for non-struct types or when field not found
-	return getNestedAttributeValueJSON(resource, path)
+	if len(head) > 4 && asciiEqualFold(head[:4], "urn:") {
+		i := strings.LastIndexByte(head, ':')
+		if !isCoreSchemaURN(head[:i]) {
+			fp.schema = head[:i]
+		}
+		head = head[i+1:]
+	}
+	fp.attrs = strings.Split(head, ".")
+	for _, attr := range fp.attrs {
+		if attr == "" {
+			return fp, false
+		}
+	}
+	return fp, true
 }
 
-// getNestedAttributeValueJSON uses JSON marshaling to navigate nested paths
-// This works reliably for any JSON-serializable resource and nested paths like "meta.created"
-func getNestedAttributeValueJSON(resource any, path string) any {
-	// Marshal resource to JSON
-	data, err := json.Marshal(resource)
-	if err != nil {
-		return nil
+// attributeValues returns the values a path selects in a resource. Values of
+// multi-valued attributes are flattened, so a comparison applies to each.
+func attributeValues(resource any, path string) ([]any, bool) {
+	fp, ok := splitFilterPath(path)
+	if !ok {
+		return nil, false
 	}
 
-	// Unmarshal to map for navigation
-	var resourceMap map[string]any
-	if err := json.Unmarshal(data, &resourceMap); err != nil {
-		return nil
+	values := []any{resource}
+	if fp.schema != "" {
+		values = step(values, fp.schema)
+	}
+	for _, attr := range fp.attrs {
+		values = step(values, attr)
 	}
 
-	// Navigate through the path
-	parts := strings.Split(path, ".")
-	var current any = resourceMap
-
-	for _, part := range parts {
-		if current == nil {
-			return nil
+	if fp.filter != "" {
+		filter, err := NewFilterParser(fp.filter).Parse()
+		if err != nil || filter == nil {
+			return nil, false
 		}
-
-		// Current must be a map to navigate further
-		currentMap, ok := current.(map[string]any)
-		if !ok {
-			return nil
+		matched := values[:0:0]
+		for _, v := range values {
+			if filter.Matches(v) {
+				matched = append(matched, v)
+			}
 		}
+		values = matched
+	}
 
-		// Try to find the key (case-insensitive)
-		var found bool
-		for key, value := range currentMap {
-			if strings.EqualFold(key, part) {
-				current = value
-				found = true
+	if fp.sub != "" {
+		values = step(values, fp.sub)
+	}
+	return values, true
+}
+
+// step returns the attribute name of each value: a struct field by its JSON
+// name or a map key, both case-insensitive. Lists are flattened.
+func step(values []any, name string) []any {
+	var out []any
+	for _, v := range values {
+		rv := reflect.ValueOf(v)
+		for rv.IsValid() && (rv.Kind() == reflect.Ptr || rv.Kind() == reflect.Interface) {
+			if rv.IsNil() {
+				rv = reflect.Value{}
 				break
 			}
+			rv = rv.Elem()
+		}
+		if !rv.IsValid() {
+			continue
 		}
 
-		if !found {
-			return nil
-		}
-	}
-
-	return current
-}
-
-// getComplexAttributeValue handles complex attribute paths with filters
-func getComplexAttributeValue(resource any, path string) any {
-	matches := valuePathPattern.FindStringSubmatch(path)
-	if len(matches) == 0 {
-		// Not a value path this function can resolve. Calling getAttributeValue
-		// here would come straight back, because the path contains "[".
-		return nil
-	}
-
-	arrayAttr := matches[1]
-	filterExpr := matches[2]
-	remainingPath := matches[3]
-
-	// Get the array attribute
-	arrayValue := getAttributeValue(resource, arrayAttr)
-	if arrayValue == nil {
-		return nil
-	}
-
-	v := reflect.ValueOf(arrayValue)
-	if v.Kind() != reflect.Slice && v.Kind() != reflect.Array {
-		return nil
-	}
-
-	// Parse the filter
-	parser := NewFilterParser(filterExpr)
-	filter, err := parser.Parse()
-	if err != nil || filter == nil {
-		return nil
-	}
-
-	// Find matching element
-	for i := 0; i < v.Len(); i++ {
-		elem := v.Index(i).Interface()
-		if filter.Matches(elem) {
-			if remainingPath != "" {
-				return getAttributeValue(elem, remainingPath)
+		var field reflect.Value
+		switch rv.Kind() {
+		case reflect.Struct:
+			field = structField(rv, name)
+		case reflect.Map:
+			if rv.Type().Key().Kind() != reflect.String {
+				continue
 			}
-			return elem
+			iter := rv.MapRange()
+			for iter.Next() {
+				if asciiEqualFold(iter.Key().String(), name) {
+					field = iter.Value()
+					break
+				}
+			}
 		}
+		out = appendFlattened(out, field)
 	}
-
-	return nil
+	return out
 }
 
-// findField finds a struct field by name (case-insensitive)
-func findField(v reflect.Value, name string) reflect.Value {
-	if v.Kind() != reflect.Struct {
-		return reflect.Value{}
-	}
+// structField returns the field of a struct whose JSON name (or Go name) is name
+func structField(v reflect.Value, name string) reflect.Value {
 	t := v.Type()
-	for i := 0; i < v.NumField(); i++ {
+	for i := 0; i < t.NumField(); i++ {
 		field := t.Field(i)
-		// Check field name
-		if strings.EqualFold(field.Name, name) {
-			return v.Field(i)
+		if !field.IsExported() {
+			continue
 		}
-		// Check json tag
-		jsonTag := field.Tag.Get("json")
-		if jsonTag != "" {
-			jsonName := strings.Split(jsonTag, ",")[0]
-			if strings.EqualFold(jsonName, name) {
-				return v.Field(i)
+		jsonName := field.Name
+		if tag := field.Tag.Get("json"); tag != "" {
+			if tag == "-" {
+				continue
 			}
+			if n := strings.Split(tag, ",")[0]; n != "" {
+				jsonName = n
+			}
+		}
+		if asciiEqualFold(jsonName, name) {
+			return v.Field(i)
 		}
 	}
 	return reflect.Value{}
 }
 
+// appendFlattened appends a value, or each element of a list
+func appendFlattened(out []any, v reflect.Value) []any {
+	for v.IsValid() && (v.Kind() == reflect.Ptr || v.Kind() == reflect.Interface) {
+		if v.IsNil() {
+			return out
+		}
+		v = v.Elem()
+	}
+	if !v.IsValid() {
+		return out
+	}
+	if v.Kind() == reflect.Slice || v.Kind() == reflect.Array {
+		if v.Kind() == reflect.Slice && v.Type().Elem().Kind() == reflect.Uint8 {
+			return append(out, v.Interface()) // []byte is a value
+		}
+		for i := 0; i < v.Len(); i++ {
+			out = appendFlattened(out, v.Index(i))
+		}
+		return out
+	}
+	return append(out, v.Interface())
+}
+
+// getAttributeValue returns the first value a path selects in a resource, as a
+// plain value (see simpleValue), or nil
+func getAttributeValue(resource any, path string) any {
+	values, ok := attributeValues(resource, path)
+	if !ok || len(values) == 0 {
+		return nil
+	}
+	return simpleValue(values[0])
+}
+
+// simpleValue returns a value ready for comparison: a complex value becomes
+// its "value" sub-attribute, and strings, booleans, numbers and times their
+// plain Go types
+func simpleValue(v any) any {
+	rv := reflect.ValueOf(v)
+	for rv.IsValid() && (rv.Kind() == reflect.Ptr || rv.Kind() == reflect.Interface) {
+		if rv.IsNil() {
+			return nil
+		}
+		rv = rv.Elem()
+	}
+	if !rv.IsValid() {
+		return nil
+	}
+
+	if t, ok := rv.Interface().(time.Time); ok {
+		return t
+	}
+	switch rv.Kind() {
+	case reflect.Struct, reflect.Map:
+		values := step([]any{rv.Interface()}, "value")
+		if len(values) == 0 {
+			return nil
+		}
+		return simpleValue(values[0])
+	case reflect.String:
+		return rv.String()
+	case reflect.Bool:
+		return rv.Bool()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return float64(rv.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return float64(rv.Uint())
+	case reflect.Float32, reflect.Float64:
+		return rv.Float()
+	}
+	return rv.Interface()
+}
+
+// isPresent reports whether a value counts for the pr operator
+func isPresent(v any) bool {
+	rv := reflect.ValueOf(v)
+	for rv.IsValid() && (rv.Kind() == reflect.Ptr || rv.Kind() == reflect.Interface) {
+		if rv.IsNil() {
+			return false
+		}
+		rv = rv.Elem()
+	}
+	return rv.IsValid() && !rv.IsZero()
+}
+
 // Comparison functions
 
+// compareValues applies a comparison operator other than pr and ne
+func compareValues(op string, a, b any) bool {
+	switch op {
+	case "eq":
+		return compareEqual(a, b)
+	case "co":
+		return compareStrings(a, b, strings.Contains)
+	case "sw":
+		return compareStrings(a, b, strings.HasPrefix)
+	case "ew":
+		return compareStrings(a, b, strings.HasSuffix)
+	case "gt":
+		return compareOrder(a, b, func(c int) bool { return c > 0 })
+	case "ge":
+		return compareOrder(a, b, func(c int) bool { return c >= 0 })
+	case "lt":
+		return compareOrder(a, b, func(c int) bool { return c < 0 })
+	case "le":
+		return compareOrder(a, b, func(c int) bool { return c <= 0 })
+	}
+	return false
+}
+
 func compareEqual(a, b any) bool {
+	a, b = simpleValue(a), simpleValue(b)
 	if a == nil || b == nil {
-		return a == b
+		return a == nil && b == nil
 	}
 
-	// Dereference pointers for comparison
-	aVal := reflect.ValueOf(a)
-	bVal := reflect.ValueOf(b)
-
-	if aVal.Kind() == reflect.Ptr && !aVal.IsNil() {
-		a = aVal.Elem().Interface()
-	}
-	if bVal.Kind() == reflect.Ptr && !bVal.IsNil() {
-		b = bVal.Elem().Interface()
+	// DateTime values compare chronologically
+	if at, ok := a.(time.Time); ok {
+		bt, ok := asTime(b)
+		return ok && at.Equal(bt)
 	}
 
 	// String comparison - case-insensitive for practical compatibility
@@ -627,92 +802,83 @@ func compareEqual(a, b any) bool {
 		return strings.EqualFold(aStr, bStr)
 	}
 
-	// Handle comparison between bool and custom bool types (like Boolean)
-	// Convert both to bool if either has underlying bool kind
-	aVal = reflect.ValueOf(a)
-	bVal = reflect.ValueOf(b)
-	if (aVal.Kind() == reflect.Bool || bVal.Kind() == reflect.Bool) &&
-		aVal.Type().ConvertibleTo(reflect.TypeFor[bool]()) &&
-		bVal.Type().ConvertibleTo(reflect.TypeFor[bool]()) {
-		return aVal.Convert(reflect.TypeFor[bool]()).Bool() == bVal.Convert(reflect.TypeFor[bool]()).Bool()
+	// A boolean also equals its string form, as in primary eq "True"
+	if aBool, ok := a.(bool); ok {
+		if bIsStr {
+			return strings.EqualFold(bStr, strconv.FormatBool(aBool))
+		}
+		bBool, ok := b.(bool)
+		return ok && aBool == bBool
+	}
+	if bBool, ok := b.(bool); ok && aIsStr {
+		return strings.EqualFold(aStr, strconv.FormatBool(bBool))
 	}
 
-	// Handle comparison between boolean and string representation
-	// This handles cases like: primary eq "True" where primary is Boolean type
-	if aVal.Kind() == reflect.Bool && bIsStr {
-		boolVal := aVal.Bool()
-		return (boolVal && strings.ToLower(bStr) == "true") || (!boolVal && strings.ToLower(bStr) == "false")
-	}
-	if bVal.Kind() == reflect.Bool && aIsStr {
-		boolVal := bVal.Bool()
-		return (boolVal && strings.ToLower(aStr) == "true") || (!boolVal && strings.ToLower(aStr) == "false")
+	if aNum, bNum := toFloat64(a), toFloat64(b); aNum != nil && bNum != nil {
+		return *aNum == *bNum
 	}
 
 	return reflect.DeepEqual(a, b)
 }
 
-// contains checks if string a contains string b (case-insensitive)
-func contains(a, b any) bool {
-	aStr, ok := a.(string)
+// compareStrings applies a case-insensitive string test
+func compareStrings(a, b any, test func(s, substr string) bool) bool {
+	aStr, ok := simpleValue(a).(string)
 	if !ok {
 		return false
 	}
-	bStr, ok := b.(string)
+	bStr, ok := simpleValue(b).(string)
 	if !ok {
 		return false
 	}
-	return strings.Contains(strings.ToLower(aStr), strings.ToLower(bStr))
+	return test(strings.ToLower(aStr), strings.ToLower(bStr))
 }
 
-// startsWith checks if string a starts with string b (case-insensitive)
-func startsWith(a, b any) bool {
-	aStr, ok := a.(string)
-	if !ok {
-		return false
+// compareOrder applies gt, ge, lt or le (RFC 7644 section 3.4.2.2): DateTime
+// values compare chronologically, strings lexicographically and
+// case-insensitively, and numbers numerically
+func compareOrder(a, b any, want func(int) bool) bool {
+	a, b = simpleValue(a), simpleValue(b)
+
+	if at, ok := asTime(a); ok {
+		if bt, ok := asTime(b); ok {
+			return want(at.Compare(bt))
+		}
 	}
-	bStr, ok := b.(string)
-	if !ok {
-		return false
+
+	aStr, aIsStr := a.(string)
+	bStr, bIsStr := b.(string)
+	if aIsStr && bIsStr {
+		return want(strings.Compare(strings.ToLower(aStr), strings.ToLower(bStr)))
 	}
-	return strings.HasPrefix(strings.ToLower(aStr), strings.ToLower(bStr))
-}
 
-// endsWith checks if string a ends with string b (case-insensitive)
-func endsWith(a, b any) bool {
-	aStr, ok := a.(string)
-	if !ok {
-		return false
+	if aNum, bNum := toFloat64(a), toFloat64(b); aNum != nil && bNum != nil {
+		switch {
+		case *aNum < *bNum:
+			return want(-1)
+		case *aNum > *bNum:
+			return want(1)
+		}
+		return want(0)
 	}
-	bStr, ok := b.(string)
-	if !ok {
-		return false
+	return false
+}
+
+// asTime returns a time.Time, or a string in RFC 3339 format as a time
+func asTime(v any) (time.Time, bool) {
+	switch val := v.(type) {
+	case time.Time:
+		return val, true
+	case *time.Time:
+		if val != nil {
+			return *val, true
+		}
+	case string:
+		if t, err := time.Parse(time.RFC3339Nano, val); err == nil {
+			return t, true
+		}
 	}
-	return strings.HasSuffix(strings.ToLower(aStr), strings.ToLower(bStr))
-}
-
-func compareGreater(a, b any) bool {
-	return compareNumeric(a, b, func(x, y float64) bool { return x > y })
-}
-
-func compareGreaterOrEqual(a, b any) bool {
-	return compareNumeric(a, b, func(x, y float64) bool { return x >= y })
-}
-
-func compareLess(a, b any) bool {
-	return compareNumeric(a, b, func(x, y float64) bool { return x < y })
-}
-
-func compareLessOrEqual(a, b any) bool {
-	return compareNumeric(a, b, func(x, y float64) bool { return x <= y })
-}
-
-func compareNumeric(a, b any, op func(float64, float64) bool) bool {
-	aNum := toFloat64(a)
-	bNum := toFloat64(b)
-	if aNum == nil || bNum == nil {
-		return false
-	}
-	return op(*aNum, *bNum)
+	return time.Time{}, false
 }
 
 func toFloat64(v any) *float64 {
@@ -732,12 +898,4 @@ func toFloat64(v any) *float64 {
 		return nil
 	}
 	return &result
-}
-
-func isZeroValue(v any) bool {
-	if v == nil {
-		return true
-	}
-	val := reflect.ValueOf(v)
-	return val.IsZero()
 }
