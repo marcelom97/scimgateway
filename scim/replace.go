@@ -3,6 +3,7 @@ package scim
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -31,7 +32,7 @@ type GroupReplacer interface {
 
 // replaceUserResource replaces a user, without ever deleting it. current is the
 // user as the plugin returned it before the replacement.
-func replaceUserResource(ctx context.Context, plugin PluginGetter, id string, current, user *User) (*User, error) {
+func replaceUserResource(ctx context.Context, logger *slog.Logger, plugin PluginGetter, id string, current, user *User) (*User, error) {
 	user.ID = id
 	user.Meta = nil
 
@@ -64,11 +65,11 @@ func replaceUserResource(ctx context.Context, plugin PluginGetter, id string, cu
 	if err := plugin.ModifyUser(ctx, id, patch); err != nil {
 		return nil, err
 	}
-	return getUser(ctx, plugin, id)
+	return getUser(ctx, logger, plugin, id)
 }
 
 // replaceGroupResource is replaceUserResource for groups
-func replaceGroupResource(ctx context.Context, plugin PluginGetter, id string, current, group *Group) (*Group, error) {
+func replaceGroupResource(ctx context.Context, logger *slog.Logger, plugin PluginGetter, id string, current, group *Group) (*Group, error) {
 	group.ID = id
 	group.Meta = nil
 
@@ -86,7 +87,7 @@ func replaceGroupResource(ctx context.Context, plugin PluginGetter, id string, c
 	if err := plugin.ModifyGroup(ctx, id, patch); err != nil {
 		return nil, err
 	}
-	return getGroup(ctx, plugin, id)
+	return getGroup(ctx, logger, plugin, id)
 }
 
 // replacementPatch returns the PATCH request that turns current into

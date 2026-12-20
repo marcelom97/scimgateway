@@ -143,10 +143,10 @@ func (s *Server) userKind(bc *bulkContext) bulkKind[User] {
 	return bulkKind[User]{
 		endpoint: "Users",
 		readOnly: clientReadOnlyUserAttributes,
-		get:      func(ctx context.Context, id string) (*User, error) { return getUser(ctx, bc.plugin, id) },
+		get:      func(ctx context.Context, id string) (*User, error) { return getUser(ctx, s.logger, bc.plugin, id) },
 		create:   bc.plugin.CreateUser,
 		replace: func(ctx context.Context, id string, current, user *User) (*User, error) {
-			return replaceUserResource(ctx, bc.plugin, id, current, user)
+			return replaceUserResource(ctx, s.logger, bc.plugin, id, current, user)
 		},
 		modify:   bc.plugin.ModifyUser,
 		remove:   bc.plugin.DeleteUser,
@@ -162,10 +162,10 @@ func (s *Server) groupKind(bc *bulkContext) bulkKind[Group] {
 	return bulkKind[Group]{
 		endpoint: "Groups",
 		readOnly: readOnlyAttributes,
-		get:      func(ctx context.Context, id string) (*Group, error) { return getGroup(ctx, bc.plugin, id) },
+		get:      func(ctx context.Context, id string) (*Group, error) { return getGroup(ctx, s.logger, bc.plugin, id) },
 		create:   bc.plugin.CreateGroup,
 		replace: func(ctx context.Context, id string, current, group *Group) (*Group, error) {
-			return replaceGroupResource(ctx, bc.plugin, id, current, group)
+			return replaceGroupResource(ctx, s.logger, bc.plugin, id, current, group)
 		},
 		modify:   bc.plugin.ModifyGroup,
 		remove:   bc.plugin.DeleteGroup,

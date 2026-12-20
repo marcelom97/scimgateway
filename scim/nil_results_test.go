@@ -1,7 +1,9 @@
 package scim
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -127,4 +129,21 @@ func TestResourcesGetSchemasAndMeta(t *testing.T) {
 func prepareForTest(t *testing.T, prepare func(*Server) any) any {
 	t.Helper()
 	return prepare(NewServer("http://localhost", &mockPluginManager{plugin: newMockPlugin()}))
+}
+
+// The gateway answers nil results sensibly, but they are plugin bugs; a
+// warning keeps them visible
+func TestNilResultsAreLogged(t *testing.T) {
+	var logs bytes.Buffer
+	srv := NewServerWithLogger("http://localhost", &mockPluginManager{plugin: &nilResultPlugin{mockPlugin: newMockPlugin()}}, slog.New(slog.NewTextHandler(&logs, nil)))
+	for _, path := range []string{"/test/Users/1", "/test/Users"} {
+		srv.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", path, nil))
+	}
+	out := logs.String()
+	if !strings.Contains(out, "no resource and no error") {
+		t.Errorf("no warning for GetUser returning nil, nil:\n%s", out)
+	}
+	if !strings.Contains(out, "nil entries") {
+		t.Errorf("no warning for nil list entries:\n%s", out)
+	}
 }
