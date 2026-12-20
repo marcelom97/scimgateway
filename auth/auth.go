@@ -148,7 +148,8 @@ func Middleware(authenticator Authenticator) func(http.Handler) http.Handler {
 				return
 			}
 
-			if err := authenticator.Authenticate(r); err != nil {
+			principal, identified, err := authenticate(authenticator, r)
+			if err != nil {
 				setChallenges(w.Header(), authenticator)
 				w.Header().Set("Content-Type", "application/scim+json")
 				w.WriteHeader(http.StatusUnauthorized)
@@ -156,6 +157,9 @@ func Middleware(authenticator Authenticator) func(http.Handler) http.Handler {
 				return
 			}
 
+			if identified {
+				r = r.WithContext(WithPrincipal(r.Context(), principal))
+			}
 			next.ServeHTTP(w, r)
 		})
 	}
