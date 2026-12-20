@@ -50,7 +50,7 @@ type BulkOperationResponse struct {
 // handleBulk handles bulk operations
 func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request, pluginName string) {
 	if r.Method != http.MethodPost {
-		s.handler.WriteError(w, http.StatusMethodNotAllowed, "Method not allowed", "invalidMethod")
+		s.handler.WriteError(w, http.StatusMethodNotAllowed, "Method not allowed", "")
 		return
 	}
 
@@ -266,7 +266,7 @@ func runBulkOperation[T any](s *Server, bc *bulkContext, kind bulkKind[T], resp 
 			err = errNoResource
 		}
 		if err != nil {
-			return s.bulkFailure(bc, resp, err, http.StatusInternalServerError, "internalError")
+			return s.bulkFailure(bc, resp, err, http.StatusInternalServerError, "")
 		}
 		if op.BulkID != "" {
 			bc.bulkIDs[op.BulkID] = kind.idOf(created)
@@ -290,7 +290,7 @@ func runBulkOperation[T any](s *Server, bc *bulkContext, kind bulkKind[T], resp 
 			err = errNoResource
 		}
 		if err != nil {
-			return s.bulkFailure(bc, resp, err, http.StatusInternalServerError, "internalError")
+			return s.bulkFailure(bc, resp, err, http.StatusInternalServerError, "")
 		}
 		resp.Status = "200"
 		resp.Location = location(id)
@@ -349,6 +349,9 @@ func (s *Server) bulkFailure(bc *bulkContext, resp BulkOperationResponse, err er
 	} else {
 		if status == 0 {
 			status = http.StatusInternalServerError
+		}
+		if strict := s.pluginErrorStatus(status); strict != status {
+			status, scimType = strict, ""
 		}
 		s.logPluginError(bc.r, err, status)
 		detail = genericDetail(status)

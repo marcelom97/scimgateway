@@ -2,6 +2,8 @@ package scimgateway
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/marcelom97/scimgateway/config"
 	"github.com/marcelom97/scimgateway/internal/testutil"
+	"github.com/marcelom97/scimgateway/scim"
 )
 
 func loggedGateway(t *testing.T, logger *slog.Logger, setAfterInitialize bool) http.Handler {
@@ -86,5 +89,35 @@ func TestDefaultConfigBaseURLHasThePort(t *testing.T) {
 	cfg := config.DefaultConfig()
 	if cfg.Gateway.BaseURL != "http://localhost:8880" {
 		t.Errorf("BaseURL %q, want http://localhost:8880", cfg.Gateway.BaseURL)
+	}
+}
+
+// failingUserPlugin fails every user lookup with a plain error
+type failingUserPlugin struct{ *testutil.MemoryPlugin }
+
+func (p *failingUserPlugin) GetUser(ctx context.Context, id string, attributes []string) (*scim.User, error) {
+	return nil, errors.New("connection refused")
+}
+
+func TestStrictPluginErrorsFromConfig(t *testing.T) {
+	for _, strict := range []bool{false, true} {
+		gw := New(&config.Config{
+			Gateway: config.GatewayConfig{BaseURL: "http://localhost", StrictPluginErrors: strict},
+			Plugins: []config.PluginConfig{{Name: "p"}},
+		})
+		gw.RegisterPlugin(&failingUserPlugin{testutil.NewMemoryPlugin("p")})
+		if err := gw.Initialize(); err != nil {
+			t.Fatal(err)
+		}
+		h, _ := gw.Handler()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/p/Users/1", nil))
+		want := http.StatusNotFound
+		if strict {
+			want = http.StatusInternalServerError
+		}
+		if w.Code != want {
+			t.Errorf("strict=%v: %d, want %d", strict, w.Code, want)
+		}
 	}
 }

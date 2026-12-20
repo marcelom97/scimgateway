@@ -96,11 +96,33 @@ func (s *Server) handlePluginError(w http.ResponseWriter, r *http.Request, err e
 		s.handler.WriteSCIMError(w, scimErr)
 		return
 	}
-	s.logPluginError(r, err, fallbackStatus)
-	s.handler.WriteError(w, fallbackStatus, genericDetail(fallbackStatus), fallbackScimType)
+	status := s.pluginErrorStatus(fallbackStatus)
+	if status != fallbackStatus {
+		fallbackScimType = ""
+	}
+	s.logPluginError(r, err, status)
+	s.handler.WriteError(w, status, genericDetail(status), fallbackScimType)
+}
+
+// pluginErrorStatus is the status for a plugin error that is not a
+// *SCIMError: the fallback, or 500 with strict plugin errors
+func (s *Server) pluginErrorStatus(fallback int) int {
+	if s.strictPluginErrors {
+		return http.StatusInternalServerError
+	}
+	return fallback
 }
 
 func (s *Server) logPluginError(r *http.Request, err error, status int) {
+	if status == http.StatusNotFound {
+		s.logger.Warn("plugin returned an error that is not a *scim.SCIMError; the client gets 404, which tells it the resource does not exist. "+
+			"Return scim.ErrNotFound for a missing resource, and enable StrictPluginErrors to answer other errors with 500, as v2 will",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"error", err,
+		)
+		return
+	}
 	level := s.logger.Warn
 	if status >= http.StatusInternalServerError {
 		level = s.logger.Error
@@ -126,4 +148,15 @@ func genericDetail(status int) string {
 		return "Resource not found"
 	}
 	return http.StatusText(status)
+}
+
+// writeValidationError answers a request that failed validation with 400 and
+// the scimType of the validation error, such as noTarget for a remove without
+// a path (RFC 7644 section 3.5.2.2), or invalidValue
+func (s *Server) writeValidationError(w http.ResponseWriter, err error) {
+	scimType := ScimTypeInvalidValue
+	if scimErr, ok := asSCIMError(err); ok && scimErr.ScimType != "" {
+		scimType = scimErr.ScimType
+	}
+	s.handler.WriteError(w, http.StatusBadRequest, err.Error(), scimType)
 }

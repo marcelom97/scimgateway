@@ -56,6 +56,9 @@ type Server struct {
 	etagGen       *ETagGenerator
 	logger        *slog.Logger
 	limits        Limits
+	// strictPluginErrors answers a plugin error that is not a *SCIMError with
+	// 500 everywhere, instead of 404 where the resource was looked up
+	strictPluginErrors bool
 }
 
 // NewServer creates a new SCIM server without logging
@@ -124,7 +127,55 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.limitRequestBody(w, r) {
 		return
 	}
-	s.mux.ServeHTTP(w, r)
+	s.mux.ServeHTTP(&routerErrors{ResponseWriter: w, handler: s.handler}, r)
+}
+
+// routerErrors turns the plain-text 404 and 405 that http.ServeMux writes, for
+// a path no route matches or a method a route does not take, into SCIM
+// errors. The handlers' own responses are SCIM JSON and pass through, and a
+// 405 keeps its Allow header.
+type routerErrors struct {
+	http.ResponseWriter
+	handler  *Handler
+	replaced bool
+}
+
+func (w *routerErrors) WriteHeader(code int) {
+	if (code == http.StatusNotFound || code == http.StatusMethodNotAllowed) &&
+		strings.HasPrefix(w.Header().Get("Content-Type"), "text/plain") {
+		w.replaced = true
+		w.Header().Del("X-Content-Type-Options")
+		detail := "no SCIM endpoint at this path"
+		if code == http.StatusMethodNotAllowed {
+			detail = "this endpoint does not support the method"
+		}
+		w.handler.WriteError(w.ResponseWriter, code, detail, "")
+		return
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *routerErrors) Write(b []byte) (int, error) {
+	if w.replaced {
+		return len(b), nil // the router's plain-text body
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer
+func (w *routerErrors) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+// SetStrictPluginErrors chooses how the server answers an error from a plugin
+// that is not a *SCIMError. By default such an error on GET, PATCH, PUT or
+// DELETE of one resource is answered 404, which tells a client that the
+// resource does not exist although the backend may only be down; Okta and
+// Entra ID then act on a deletion that did not happen. With strict set, every
+// such error is 500. Plugins should return scim.ErrNotFound for a missing
+// resource either way. v2 will make strict the only behaviour.
+func (s *Server) SetStrictPluginErrors(strict bool) {
+	s.strictPluginErrors = strict
 }
 
 // getPlugin retrieves a plugin by name and logs if not found
@@ -460,7 +511,7 @@ func (s *Server) getUsers(w http.ResponseWriter, r *http.Request, plugin PluginG
 	}
 	response, err := listUsers(r.Context(), plugin, listQuery)
 	if err != nil {
-		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
+		s.handlePluginError(w, r, err, http.StatusInternalServerError, "")
 		return
 	}
 	if countOnly {
@@ -487,7 +538,7 @@ func (s *Server) getUsers(w http.ResponseWriter, r *http.Request, plugin PluginG
 
 		filteredResources, err := selector.FilterResources(resources)
 		if err != nil {
-			s.handler.WriteError(w, http.StatusInternalServerError, "Failed to select attributes", "internalError")
+			s.handler.WriteError(w, http.StatusInternalServerError, "Failed to select attributes", "")
 			return
 		}
 
@@ -522,7 +573,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, plugin Plugi
 	// Validate user
 	validator := NewValidator()
 	if err := validator.ValidateUser(&user); err != nil {
-		s.handler.WriteError(w, http.StatusBadRequest, err.Error(), "invalidValue")
+		s.writeValidationError(w, err)
 		return
 	}
 
@@ -541,11 +592,11 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, plugin Plugi
 
 	created, err := plugin.CreateUser(r.Context(), &user)
 	if err != nil {
-		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
+		s.handlePluginError(w, r, err, http.StatusInternalServerError, "")
 		return
 	}
 	if created == nil {
-		s.handlePluginError(w, r, errNoResource, http.StatusInternalServerError, "internalError")
+		s.handlePluginError(w, r, errNoResource, http.StatusInternalServerError, "")
 		return
 	}
 	response := s.prepareUser(created, pluginName)
@@ -576,7 +627,7 @@ func (s *Server) getUser(w http.ResponseWriter, r *http.Request, plugin PluginGe
 	// Generate ETag for the resource
 	etag, err := s.etagGen.Generate(response)
 	if err != nil {
-		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
+		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "")
 		return
 	}
 
@@ -600,7 +651,7 @@ func (s *Server) getUser(w http.ResponseWriter, r *http.Request, plugin PluginGe
 		selector := NewAttributeSelector(params.Attributes, params.ExcludedAttr)
 		filtered, err := selector.FilterResource(response)
 		if err != nil {
-			s.handler.WriteError(w, http.StatusInternalServerError, "Failed to select attributes", "internalError")
+			s.handler.WriteError(w, http.StatusInternalServerError, "Failed to select attributes", "")
 			return
 		}
 		// Return the filtered map directly to preserve exact attribute selection
@@ -616,7 +667,7 @@ func (s *Server) getUser(w http.ResponseWriter, r *http.Request, plugin PluginGe
 func (s *Server) currentETag(w http.ResponseWriter, r *http.Request, resource any) (string, bool) {
 	etag, err := s.etagGen.Generate(resource)
 	if err != nil {
-		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
+		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "")
 		return "", false
 	}
 
@@ -632,7 +683,7 @@ func (s *Server) currentETag(w http.ResponseWriter, r *http.Request, resource an
 func (s *Server) writeResource(w http.ResponseWriter, status int, resource any, meta *Meta) {
 	etag, err := s.etagGen.Generate(resource)
 	if err != nil {
-		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
+		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "")
 		return
 	}
 	UpdateResourceVersion(meta, etag)
@@ -665,7 +716,7 @@ func (s *Server) replaceUser(w http.ResponseWriter, r *http.Request, plugin Plug
 	// Validate user
 	validator := NewValidator()
 	if err := validator.ValidateUser(&user); err != nil {
-		s.handler.WriteError(w, http.StatusBadRequest, err.Error(), "invalidValue")
+		s.writeValidationError(w, err)
 		return
 	}
 
@@ -673,11 +724,11 @@ func (s *Server) replaceUser(w http.ResponseWriter, r *http.Request, plugin Plug
 	// is replaced in place, never deleted and created again.
 	replaced, err := replaceUserResource(r.Context(), plugin, id, currentUser, &user)
 	if err != nil {
-		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
+		s.handlePluginError(w, r, err, http.StatusInternalServerError, "")
 		return
 	}
 	if replaced == nil {
-		s.handlePluginError(w, r, errNoResource, http.StatusInternalServerError, "internalError")
+		s.handlePluginError(w, r, errNoResource, http.StatusInternalServerError, "")
 		return
 	}
 
@@ -710,7 +761,7 @@ func (s *Server) modifyUser(w http.ResponseWriter, r *http.Request, plugin Plugi
 	// Validate patch
 	validator := NewValidator()
 	if err := validator.ValidatePatchOp(&patch); err != nil {
-		s.handler.WriteError(w, http.StatusBadRequest, err.Error(), "invalidValue")
+		s.writeValidationError(w, err)
 		return
 	}
 	if scimErr := checkPatchOperations(&patch, clientReadOnlyUserAttributes); scimErr != nil {
@@ -774,7 +825,7 @@ func (s *Server) getGroups(w http.ResponseWriter, r *http.Request, plugin Plugin
 	}
 	response, err := listGroups(r.Context(), plugin, listQuery)
 	if err != nil {
-		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
+		s.handlePluginError(w, r, err, http.StatusInternalServerError, "")
 		return
 	}
 	if countOnly {
@@ -801,7 +852,7 @@ func (s *Server) getGroups(w http.ResponseWriter, r *http.Request, plugin Plugin
 
 		filteredResources, err := selector.FilterResources(resources)
 		if err != nil {
-			s.handler.WriteError(w, http.StatusInternalServerError, "Failed to select attributes", "internalError")
+			s.handler.WriteError(w, http.StatusInternalServerError, "Failed to select attributes", "")
 			return
 		}
 
@@ -835,7 +886,7 @@ func (s *Server) createGroup(w http.ResponseWriter, r *http.Request, plugin Plug
 	// Validate group
 	validator := NewValidator()
 	if err := validator.ValidateGroup(&group); err != nil {
-		s.handler.WriteError(w, http.StatusBadRequest, err.Error(), "invalidValue")
+		s.writeValidationError(w, err)
 		return
 	}
 
@@ -845,11 +896,11 @@ func (s *Server) createGroup(w http.ResponseWriter, r *http.Request, plugin Plug
 
 	created, err := plugin.CreateGroup(r.Context(), &group)
 	if err != nil {
-		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
+		s.handlePluginError(w, r, err, http.StatusInternalServerError, "")
 		return
 	}
 	if created == nil {
-		s.handlePluginError(w, r, errNoResource, http.StatusInternalServerError, "internalError")
+		s.handlePluginError(w, r, errNoResource, http.StatusInternalServerError, "")
 		return
 	}
 	response := s.prepareGroup(created, pluginName)
@@ -879,7 +930,7 @@ func (s *Server) getGroup(w http.ResponseWriter, r *http.Request, plugin PluginG
 	// Generate ETag for the resource
 	etag, err := s.etagGen.Generate(response)
 	if err != nil {
-		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "internalError")
+		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to generate ETag", "")
 		return
 	}
 
@@ -903,7 +954,7 @@ func (s *Server) getGroup(w http.ResponseWriter, r *http.Request, plugin PluginG
 		selector := NewAttributeSelector(params.Attributes, params.ExcludedAttr)
 		filtered, err := selector.FilterResource(response)
 		if err != nil {
-			s.handler.WriteError(w, http.StatusInternalServerError, "Failed to select attributes", "internalError")
+			s.handler.WriteError(w, http.StatusInternalServerError, "Failed to select attributes", "")
 			return
 		}
 		// Return the filtered map directly to preserve exact attribute selection
@@ -939,7 +990,7 @@ func (s *Server) replaceGroup(w http.ResponseWriter, r *http.Request, plugin Plu
 	// Validate group
 	validator := NewValidator()
 	if err := validator.ValidateGroup(&group); err != nil {
-		s.handler.WriteError(w, http.StatusBadRequest, err.Error(), "invalidValue")
+		s.writeValidationError(w, err)
 		return
 	}
 
@@ -947,11 +998,11 @@ func (s *Server) replaceGroup(w http.ResponseWriter, r *http.Request, plugin Plu
 	// is replaced in place, never deleted and created again.
 	replaced, err := replaceGroupResource(r.Context(), plugin, id, currentGroup, &group)
 	if err != nil {
-		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
+		s.handlePluginError(w, r, err, http.StatusInternalServerError, "")
 		return
 	}
 	if replaced == nil {
-		s.handlePluginError(w, r, errNoResource, http.StatusInternalServerError, "internalError")
+		s.handlePluginError(w, r, errNoResource, http.StatusInternalServerError, "")
 		return
 	}
 
@@ -984,7 +1035,7 @@ func (s *Server) modifyGroup(w http.ResponseWriter, r *http.Request, plugin Plug
 	// Validate patch
 	validator := NewValidator()
 	if err := validator.ValidatePatchOp(&patch); err != nil {
-		s.handler.WriteError(w, http.StatusBadRequest, err.Error(), "invalidValue")
+		s.writeValidationError(w, err)
 		return
 	}
 	if scimErr := checkPatchOperations(&patch, readOnlyAttributes); scimErr != nil {

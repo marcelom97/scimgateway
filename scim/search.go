@@ -42,7 +42,7 @@ func (s *Server) sortedSearchWindow() int {
 // handleSearch handles POST /.search and the searches on /Users and /Groups
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin PluginGetter, scope searchScope) {
 	if r.Method != http.MethodPost {
-		s.handler.WriteError(w, http.StatusMethodNotAllowed, "Method not allowed", "invalidMethod")
+		s.handler.WriteError(w, http.StatusMethodNotAllowed, "Method not allowed", "")
 		return
 	}
 
@@ -112,7 +112,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin Plu
 		page, total, err = s.searchSorted(users, groups, query, pluginName)
 	}
 	if err != nil {
-		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
+		s.handlePluginError(w, r, err, http.StatusInternalServerError, "")
 		return
 	}
 	if countOnly {

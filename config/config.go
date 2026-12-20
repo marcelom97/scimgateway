@@ -114,6 +114,13 @@ type GatewayConfig struct {
 
 	// Limits bounds what one request can do. A zero field keeps its default.
 	Limits Limits
+
+	// StrictPluginErrors answers every plugin error that is not a
+	// *scim.SCIMError with 500. Without it, such an error on GET, PATCH, PUT
+	// or DELETE of one resource is answered 404, which tells clients such as
+	// Okta and Entra ID that the resource does not exist. v2 makes this the
+	// only behaviour; see scim.Server.SetStrictPluginErrors.
+	StrictPluginErrors bool
 }
 
 // Limits bounds what one request can make the gateway do. A zero field keeps

@@ -31,6 +31,28 @@ func (e *SCIMError) Error() string {
 	return e.Detail
 }
 
+// Is reports whether target is a *SCIMError with the same status and
+// scimType, so that errors.Is(err, scim.ErrNotFound("", "")) matches any
+// not-found error, also when wrapped
+func (e *SCIMError) Is(target error) bool {
+	t, ok := target.(*SCIMError)
+	return ok && e != nil && t != nil && e.Status == t.Status && e.ScimType == t.ScimType
+}
+
+// IsNotFound reports whether err, or an error it wraps, is a SCIM error with
+// status 404
+func IsNotFound(err error) bool {
+	scimErr, ok := asSCIMError(err)
+	return ok && scimErr.Status == http.StatusNotFound
+}
+
+// IsUniqueness reports whether err, or an error it wraps, is a SCIM error
+// with status 409 and scimType uniqueness
+func IsUniqueness(err error) bool {
+	scimErr, ok := asSCIMError(err)
+	return ok && scimErr.Status == http.StatusConflict && scimErr.ScimType == ScimTypeUniqueness
+}
+
 // NewSCIMError creates a new SCIM error
 func NewSCIMError(status int, detail, scimType string) *SCIMError {
 	return &SCIMError{

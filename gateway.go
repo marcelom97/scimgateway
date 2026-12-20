@@ -113,6 +113,7 @@ func (g *Gateway) Initialize() error {
 		MaxBulkPayloadBytes: limits.MaxBulkPayloadBytes,
 		MaxResults:          limits.MaxResults,
 	})
+	g.server.SetStrictPluginErrors(g.config.Gateway.StrictPluginErrors)
 
 	// Setup handler with middleware chain
 	var handler http.Handler = g.server
