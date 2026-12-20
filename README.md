@@ -410,10 +410,9 @@ func (p *MyPlugin) GetUsers(ctx context.Context, params scim.QueryParams) ([]*sc
     users := p.fetchAllUsersFromBackend()  // returns []*scim.User
     return users, nil
 
-    // OR optimized approach: process filters in your backend for better performance
-    // if params.Filter != "" {
-    //     return p.queryUsersWithFilter(params.Filter)  // translate filter to SQL/LDAP/etc
-    // }
+    // To filter, sort and page in your backend instead, keep GetUsers
+    // returning every user and implement the optional scim.UserQuerier
+    // (see PLUGIN_DEVELOPMENT.md)
 }
 
 // GetUser returns a single user by ID
@@ -764,7 +763,7 @@ err := gw.Initialize()
 
 - **Request Limits**: Request bodies are limited to 10 MiB, bulk requests to 1 MiB and 1,000 operations, and pages to 1,000 results. See [SECURITY.md](SECURITY.md#operation-limits) for all limits. They are not configurable yet.
 
-- **ETag and Versioning**: The ETag is a hash of the resource as the gateway returns it, without `meta.version` and the password, and `meta.version` in single-resource responses holds the same value. It changes whenever a returned attribute changes, including `meta.lastModified`. The `If-Match` check and the write are separate plugin calls, so two concurrent writes with the same ETag can both succeed. In list and search responses, `meta.version` is the plugin's own value.
+- **ETag and Versioning**: The ETag is a hash of the resource as the gateway returns it, without `meta.version` and the password, and `meta.version` in single-resource responses holds the same value. It changes whenever a returned attribute changes, including `meta.lastModified`. The `If-Match` check and the write are separate plugin calls, so two concurrent writes with the same ETag can both succeed. `meta.version` holds the ETag, `W/"<hash>"`, in every response, including lists and search.
 
 - **Schema Extensions**: SCIM schema extensions are supported for data storage and retrieval, but custom schema definitions cannot be added to the `/Schemas` endpoint without code changes.
 
@@ -773,18 +772,7 @@ err := gw.Initialize()
 ## Performance Considerations
 
 ### Plugin Optimization
-Plugins can return all data and let the adapter handle filtering (simple approach), or they can optimize by processing filters natively:
-
-```go
-func (p *MyPlugin) GetUsers(ctx context.Context, params scim.QueryParams) ([]*scim.User, error) {
-    // Optimized: convert SCIM filter to SQL WHERE clause
-    if params.Filter != "" {
-        sqlWhere := convertSCIMFilterToSQL(params.Filter)
-        return p.db.Query("SELECT * FROM users WHERE " + sqlWhere)
-    }
-    return p.db.Query("SELECT * FROM users")
-}
-```
+Plugins can return all data from `GetUsers` and let the adapter filter, sort and page it (simple approach). To do that work in your backend, implement the optional `scim.UserQuerier` and `scim.GroupQuerier`: the adapter then uses their page and `totalResults` as they are. `GetUsers` must still return every user. See [PLUGIN_DEVELOPMENT.md](PLUGIN_DEVELOPMENT.md#approach-2-optimized-process-filters-natively) and `examples/postgres`.
 
 ### Thread Safety
 - All gateway operations are thread-safe

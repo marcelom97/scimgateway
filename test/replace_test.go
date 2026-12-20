@@ -213,3 +213,24 @@ func must(b []byte, err error) []byte {
 	}
 	return b
 }
+
+// groups is read-only (RFC 7643 section 4.1.2): ReplaceUser must not get
+// the groups a client sent
+func TestPutDoesNotPassClientGroupsToReplaceUser(t *testing.T) {
+	p := &replacingPlugin{MemoryPlugin: testutil.NewMemoryPlugin("sec")}
+	h := newSecurityGateway(t, p, nil)
+	id := createUser(t, h, "sec", map[string]any{"userName": "alice"})
+
+	wantStatus(t, send(t, h, "PUT", "/sec/Users/"+id, map[string]any{
+		"userName": "alice",
+		"groups":   []any{map[string]any{"value": "admins"}},
+	}), http.StatusOK)
+
+	stored, err := p.MemoryPlugin.GetUser(context.Background(), id, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored.Groups) != 0 {
+		t.Errorf("ReplaceUser stored the client's groups: %v", stored.Groups)
+	}
+}

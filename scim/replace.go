@@ -12,6 +12,11 @@ import (
 // PUT /Users/{id} calls ReplaceUser with the complete new user, whose ID is the
 // one from the URL and whose Meta is nil. Return the stored user.
 //
+// Groups and, when the client sent none, Password hold what GetUser returned
+// for the stored user, because the client cannot change groups and GET does not
+// return the password. If GetUser hides the password, Password is empty: keep
+// the stored one then.
+//
 // Without it, or when ReplaceUser returns an error made with ErrNotImplemented,
 // the gateway applies the replacement through ModifyUser as a PATCH that
 // replaces every writable attribute. The resource is never deleted.
@@ -32,10 +37,14 @@ func replaceUserResource(ctx context.Context, plugin PluginGetter, id string, cu
 
 	if replacer, ok := plugin.(UserReplacer); ok {
 		replacement := *user
-		// GET never returns the password, so a client that reads, edits and
-		// puts a user back does not send it. Keep the stored one.
-		if replacement.Password == "" && current != nil {
-			replacement.Password = current.Password
+		if current != nil {
+			// groups is read-only (RFC 7643 section 4.1.2): keep the stored value
+			replacement.Groups = current.Groups
+			// GET never returns the password, so a client that reads, edits and
+			// puts a user back does not send it. Keep the stored one.
+			if replacement.Password == "" {
+				replacement.Password = current.Password
+			}
 		}
 		replaced, err := replacer.ReplaceUser(ctx, id, &replacement)
 		if !isNotImplemented(err) {

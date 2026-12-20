@@ -13,6 +13,10 @@ import "context"
 // part of params.Filter it is given; when it cannot translate a filter, it can
 // fall back to ProcessListQuery on all users. The gateway still applies
 // attribute selection.
+//
+// params.Count is at most 1,000 for lists and scoped searches, but a search
+// over users and groups sorted by an attribute asks for up to 10,000, the first
+// startIndex-1+count values, to merge both types.
 type UserQuerier interface {
 	QueryUsers(ctx context.Context, params QueryParams) (*ListResponse[*User], error)
 }

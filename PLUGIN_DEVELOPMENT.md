@@ -368,9 +368,9 @@ The gateway sends the status, `scimType` and detail of a `*scim.SCIMError` as th
 
 The gateway also protects your plugin from some client input:
 
-- `CreateUser` and `CreateGroup` get no `id` or `meta` from a POST: the client's values are cleared, so the plugin assigns them. On PUT, `id` is the one from the URL.
+- `CreateUser` and `CreateGroup` get no `id` or `meta` from a POST: the client's values are cleared, so the plugin assigns them. A PUT reaches `ReplaceUser`, or `ModifyUser` as a PATCH, with the `id` from the URL; it never calls `DeleteUser` or `CreateUser`.
 - A PATCH whose path is malformed or targets `id` or `meta` is rejected before your plugin sees it, and `id` and `meta` are removed from the value of an operation without a path. Still update your backend by the `id` argument, not by the patched resource's `ID`.
-- `password` is removed from every response, and filters or `sortBy` on it are rejected. A PUT without a password passes the password your `GetUser` returned to `CreateUser`, so the client does not clear it by omission. If you store password hashes, return an empty `Password` from `GetUser`, or the hash would be stored as a new password.
+- `password` is removed from every response, and filters or `sortBy` on it are rejected. A PUT without a password keeps the stored one: through `ModifyUser` the password is not touched, and `ReplaceUser` gets the password your `GetUser` returned. If you store password hashes, return an empty `Password` from `GetUser`, and keep the stored password when `ReplaceUser` gets an empty one.
 - These checks recognise the spellings the gateway's own parsers understand. If your plugin parses PATCH paths, filters or `sortBy` itself, it must still refuse `id`, `meta` and `password` in its own grammar.
 - The gateway does not modify the objects your plugin returns, so returning a stored object is safe from the gateway's side. Your plugin must still not modify an object it has returned while a request may be reading it.
 

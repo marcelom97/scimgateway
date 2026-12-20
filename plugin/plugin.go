@@ -24,7 +24,9 @@ import (
 //   - This separation keeps plugins simple and focused on backend integration
 //
 // Query Optimization:
-//   - GetUsers/GetGroups: Can return ALL data (simple) or optimize using params.Filter
+//   - GetUsers/GetGroups: Return ALL data; the adapter filters, sorts and pages it.
+//     To do that in your backend, implement the optional scim.UserQuerier and
+//     scim.GroupQuerier, whose result the adapter uses as it is
 //   - GetUser/GetGroup: 'attributes' parameter is an optimization hint only
 //     The server layer handles both 'attributes' and 'excludedAttributes' query parameters
 //
@@ -42,12 +44,12 @@ type Plugin interface {
 
 	// GetUsers retrieves users from the backend.
 	//
-	// Simple Implementation:
-	//   Return all users. The adapter will apply filtering, pagination, and sorting.
+	// Return all users. The adapter applies filtering, pagination and sorting to
+	// the result, so a page returned here would be paged a second time.
 	//
 	// Optimized Implementation:
-	//   Process params.Filter natively in your backend (e.g., convert to SQL WHERE clause).
-	//   This can dramatically improve performance with large datasets.
+	//   Implement the optional scim.UserQuerier. The adapter then calls
+	//   QueryUsers instead, which filters, sorts and pages in your backend.
 	//
 	// Parameters:
 	//   - ctx: Request context for cancellation and timeouts. Always respect ctx.Done().
@@ -58,7 +60,7 @@ type Plugin interface {
 	//       * Attributes: Requested attributes for optimization
 	//
 	// Returns:
-	//   - Slice of users matching the query (or all users if not optimizing)
+	//   - All users; params is for information only
 	//   - Error if backend operation fails
 	GetUsers(ctx context.Context, params scim.QueryParams) ([]*scim.User, error)
 
