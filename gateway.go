@@ -97,6 +97,13 @@ func (g *Gateway) Initialize() error {
 
 	// Create SCIM server with logger
 	g.server = scim.NewServerWithLogger(g.config.Gateway.BaseURL, adaptedManager, g.logger)
+	limits := g.config.Gateway.Limits
+	g.server.SetLimits(scim.Limits{
+		MaxRequestBodyBytes: limits.MaxRequestBodyBytes,
+		MaxBulkOperations:   limits.MaxBulkOperations,
+		MaxBulkPayloadBytes: limits.MaxBulkPayloadBytes,
+		MaxResults:          limits.MaxResults,
+	})
 
 	// Setup handler with middleware chain
 	var handler http.Handler = g.server

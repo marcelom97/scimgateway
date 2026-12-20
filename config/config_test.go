@@ -487,3 +487,20 @@ func TestAuthConfigCredentialsWithoutType(t *testing.T) {
 		}
 	}
 }
+
+func TestLimitsMustNotBeNegative(t *testing.T) {
+	for name, limits := range map[string]Limits{
+		"body":    {MaxRequestBodyBytes: -1},
+		"bulkOps": {MaxBulkOperations: -1},
+		"bulkLen": {MaxBulkPayloadBytes: -1},
+		"results": {MaxResults: -1},
+	} {
+		cfg := &Config{
+			Gateway: GatewayConfig{BaseURL: "http://localhost", Limits: limits},
+			Plugins: []PluginConfig{{Name: "p"}},
+		}
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("%s: negative limit accepted", name)
+		}
+	}
+}

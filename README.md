@@ -761,7 +761,7 @@ err := gw.Initialize()
 
 - **Attribute Path Complexity**: Complex filter paths like `emails[type eq "work" and primary eq true].value` are supported, but deeply nested paths (3+ levels) may have performance implications with large datasets.
 
-- **Request Limits**: Request bodies are limited to 10 MiB, bulk requests to 1 MiB and 1,000 operations, and pages to 1,000 results. See [SECURITY.md](SECURITY.md#operation-limits) for all limits. They are not configurable yet.
+- **Request Limits**: By default, request bodies are limited to 10 MiB, bulk requests to 1 MiB and 1,000 operations, and pages to 1,000 results. Change them with `config.GatewayConfig.Limits`, or `scim.Server.SetLimits` when you use the `scim` package directly. See [SECURITY.md](SECURITY.md#operation-limits) for all limits.
 
 - **ETag and Versioning**: The ETag is a hash of the resource as the gateway returns it, without `meta.version` and the password, and `meta.version` in single-resource responses holds the same value. It changes whenever a returned attribute changes, including `meta.lastModified`. The `If-Match` check and the write are separate plugin calls, so two concurrent writes with the same ETag can both succeed. `meta.version` holds the ETag, `W/"<hash>"`, in every response, including lists and search.
 

@@ -111,11 +111,36 @@ type GatewayConfig struct {
 	BaseURL string
 	Port    int
 	TLS     *TLS
+
+	// Limits bounds what one request can do. A zero field keeps its default.
+	Limits Limits
+}
+
+// Limits bounds what one request can make the gateway do. A zero field keeps
+// the default: 10 MiB request bodies, bulk requests of 1,000 operations and
+// 1 MiB, and 1,000 results per page.
+type Limits struct {
+	MaxRequestBodyBytes int64
+	MaxBulkOperations   int
+	MaxBulkPayloadBytes int64
+	MaxResults          int
 }
 
 // Validate validates the gateway configuration
 func (g *GatewayConfig) Validate() error {
 	var errors ValidationErrors
+
+	// Validate limits: zero means the default, negative is a mistake
+	for field, value := range map[string]int64{
+		"gateway.limits.maxRequestBodyBytes": g.Limits.MaxRequestBodyBytes,
+		"gateway.limits.maxBulkOperations":   int64(g.Limits.MaxBulkOperations),
+		"gateway.limits.maxBulkPayloadBytes": g.Limits.MaxBulkPayloadBytes,
+		"gateway.limits.maxResults":          int64(g.Limits.MaxResults),
+	} {
+		if value < 0 {
+			errors = append(errors, ValidationError{Field: field, Message: "cannot be negative"})
+		}
+	}
 
 	// Validate BaseURL
 	if g.BaseURL == "" {

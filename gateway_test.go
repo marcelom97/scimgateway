@@ -1750,3 +1750,26 @@ func TestInitializeFailsWhenConfiguredAuthWasNotSetUp(t *testing.T) {
 		t.Error("Initialize() = nil, want an error: the plugin would be served without authentication")
 	}
 }
+
+// Limits from the config reach the server and its ServiceProviderConfig
+func TestConfiguredLimitsReachTheServer(t *testing.T) {
+	g := New(&config.Config{
+		Gateway: config.GatewayConfig{BaseURL: "http://localhost", Limits: config.Limits{MaxResults: 7, MaxBulkOperations: 3}},
+		Plugins: []config.PluginConfig{{Name: "test"}},
+	})
+	g.RegisterPlugin(&mockPlugin{name: "test"})
+	if err := g.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	h, _ := g.Handler()
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/test/ServiceProviderConfig", nil))
+	var spc scim.ServiceProviderConfig
+	if err := json.Unmarshal(w.Body.Bytes(), &spc); err != nil {
+		t.Fatal(err)
+	}
+	if spc.Filter.MaxResults != 7 || spc.Bulk.MaxOperations != 3 {
+		t.Errorf("ServiceProviderConfig advertises filter %+v, bulk %+v", spc.Filter, spc.Bulk)
+	}
+}

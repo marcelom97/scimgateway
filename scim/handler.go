@@ -18,7 +18,8 @@ const (
 
 // Handler handles HTTP requests and routing for SCIM endpoints
 type Handler struct {
-	baseURL string
+	baseURL    string
+	maxResults int // page size limit; 0 means the default
 }
 
 // NewHandler creates a new SCIM handler
@@ -109,7 +110,7 @@ func (h *Handler) ParseQueryParams(r *http.Request) (QueryParams, error) {
 	}
 
 	// Cap count at the advertised filter.maxResults
-	normalizePaging(&params)
+	normalizePaging(&params, h.maxResults)
 
 	return params, nil
 }

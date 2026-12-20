@@ -65,9 +65,9 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request, pluginName s
 	}
 
 	// RFC 7644 section 3.7.4: a request over maxOperations gets 413
-	if len(bulkReq.Operations) > maxBulkOperations {
+	if len(bulkReq.Operations) > s.limits.MaxBulkOperations {
 		s.handler.WriteError(w, http.StatusRequestEntityTooLarge,
-			fmt.Sprintf("Bulk request has %d operations; the maximum is %d", len(bulkReq.Operations), maxBulkOperations), "")
+			fmt.Sprintf("Bulk request has %d operations; the maximum is %d", len(bulkReq.Operations), s.limits.MaxBulkOperations), "")
 		return
 	}
 

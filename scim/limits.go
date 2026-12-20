@@ -29,12 +29,65 @@ const (
 	defaultCount = 100
 )
 
+// Limits bounds what one request can make the server do. ServiceProviderConfig
+// advertises the bulk and result limits. A zero field keeps its default.
+type Limits struct {
+	// MaxRequestBodyBytes bounds the body of a request other than bulk
+	// (default 10 MiB)
+	MaxRequestBodyBytes int64
+
+	// MaxBulkOperations and MaxBulkPayloadBytes bound a bulk request
+	// (defaults 1,000 operations and 1 MiB)
+	MaxBulkOperations   int
+	MaxBulkPayloadBytes int64
+
+	// MaxResults bounds the resources in one page (default 1,000). A search
+	// over users and groups sorted by an attribute can page through the
+	// first 10 times MaxResults results.
+	MaxResults int
+}
+
+// DefaultLimits returns the limits a server has unless SetLimits changes them
+func DefaultLimits() Limits {
+	return Limits{
+		MaxRequestBodyBytes: maxRequestBodyBytes,
+		MaxBulkOperations:   maxBulkOperations,
+		MaxBulkPayloadBytes: maxBulkPayloadBytes,
+		MaxResults:          maxResults,
+	}
+}
+
+// withDefaults replaces zero and negative fields with their defaults
+func (l Limits) withDefaults() Limits {
+	d := DefaultLimits()
+	if l.MaxRequestBodyBytes <= 0 {
+		l.MaxRequestBodyBytes = d.MaxRequestBodyBytes
+	}
+	if l.MaxBulkOperations <= 0 {
+		l.MaxBulkOperations = d.MaxBulkOperations
+	}
+	if l.MaxBulkPayloadBytes <= 0 {
+		l.MaxBulkPayloadBytes = d.MaxBulkPayloadBytes
+	}
+	if l.MaxResults <= 0 {
+		l.MaxResults = d.MaxResults
+	}
+	return l
+}
+
+// SetLimits sets the server's limits. Call it before the server handles
+// requests. A zero field keeps its default.
+func (s *Server) SetLimits(limits Limits) {
+	s.limits = limits.withDefaults()
+	s.handler.maxResults = s.limits.MaxResults
+}
+
 // limitRequestBody caps how much of the request body a handler can read, and
 // rejects a request that announces a larger body before anything is read
 func (s *Server) limitRequestBody(w http.ResponseWriter, r *http.Request) bool {
-	limit := int64(maxRequestBodyBytes)
+	limit := s.limits.MaxRequestBodyBytes
 	if parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/"); len(parts) == 2 && parts[1] == "Bulk" {
-		limit = maxBulkPayloadBytes
+		limit = s.limits.MaxBulkPayloadBytes
 	}
 
 	if r.ContentLength > limit {
@@ -72,16 +125,19 @@ func (s *Server) writeTooLarge(w http.ResponseWriter, limit int64) {
 }
 
 // normalizePaging applies the defaults and limits for startIndex and count
-// (RFC 7644 section 3.4.2.4)
-func normalizePaging(params *QueryParams) {
+// (RFC 7644 section 3.4.2.4). A limit of 0 means the default.
+func normalizePaging(params *QueryParams, limit int) {
+	if limit <= 0 {
+		limit = maxResults
+	}
 	if params.StartIndex < 1 {
 		params.StartIndex = 1
 	}
 	if params.Count <= 0 {
 		params.Count = defaultCount
 	}
-	if params.Count > maxResults {
-		params.Count = maxResults
+	if params.Count > limit {
+		params.Count = limit
 	}
 }
 

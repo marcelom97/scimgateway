@@ -62,7 +62,7 @@ For advanced authentication (JWT, OAuth2, SAML), implement the `auth.Authenticat
 
 ### Operation Limits
 
-Built-in limits prevent resource exhaustion. The server enforces them, and `ServiceProviderConfig` advertises the bulk and result limits:
+Built-in limits prevent resource exhaustion. The server enforces them, and `ServiceProviderConfig` advertises the bulk and result limits. The request body, bulk and result limits can be changed with `config.GatewayConfig.Limits`; the values below are the defaults:
 
 | Limit | Value | When exceeded |
 |-------|-------|---------------|

@@ -28,10 +28,12 @@ type searchScope struct {
 	users, groups bool
 }
 
-// maxSortedSearchWindow bounds how far a search over users and groups sorted
-// by an attribute can page: the page is cut from the first startIndex-1+count
+// sortedSearchWindow bounds how far a search over users and groups sorted by
+// an attribute can page: the page is cut from the first startIndex-1+count
 // values of each type, merged
-const maxSortedSearchWindow = 10 * maxResults
+func (s *Server) sortedSearchWindow() int {
+	return 10 * s.limits.MaxResults
+}
 
 // handleSearch handles POST /.search and the searches on /Users and /Groups
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin PluginGetter, scope searchScope) {
@@ -70,7 +72,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin Plu
 	}
 
 	// Defaults and limits for startIndex and count, as for GET
-	normalizePaging(&params)
+	normalizePaging(&params, s.limits.MaxResults)
 
 	if scimErr := checkQueryAttributes(params); scimErr != nil {
 		s.handler.WriteSCIMError(w, scimErr)
@@ -193,8 +195,8 @@ func (s *Server) searchUsersThenGroups(users func(QueryParams) (*ListResponse[*U
 // asked for its first startIndex-1+count values, sorted, and the page is cut
 // from their combination, so the window is bounded.
 func (s *Server) searchSorted(users func(QueryParams) (*ListResponse[*User], error), groups func(QueryParams) (*ListResponse[*Group], error), query QueryParams, pluginName string) ([]any, int, error) {
-	if query.StartIndex-1 > maxSortedSearchWindow-query.Count {
-		return nil, 0, ErrTooMany(fmt.Sprintf("a search over users and groups sorted by an attribute can page through the first %d results; search /Users or /Groups instead", maxSortedSearchWindow))
+	if window := s.sortedSearchWindow(); query.StartIndex-1 > window-query.Count {
+		return nil, 0, ErrTooMany(fmt.Sprintf("a search over users and groups sorted by an attribute can page through the first %d results; search /Users or /Groups instead", window))
 	}
 	fetch := query
 	fetch.StartIndex = 1

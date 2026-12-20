@@ -55,6 +55,7 @@ type Server struct {
 	mux           *http.ServeMux
 	etagGen       *ETagGenerator
 	logger        *slog.Logger
+	limits        Limits
 }
 
 // NewServer creates a new SCIM server without logging
@@ -76,6 +77,7 @@ func NewServerWithLogger(baseURL string, pluginManager PluginManager, logger *sl
 		mux:           http.NewServeMux(),
 		etagGen:       NewETagGenerator(),
 		logger:        logger,
+		limits:        DefaultLimits(),
 	}
 
 	s.setupRoutes()
@@ -155,6 +157,9 @@ func (s *Server) handleServiceProviderConfig(w http.ResponseWriter, r *http.Requ
 	}
 
 	config := GetServiceProviderConfig(authSchemes)
+	config.Bulk.MaxOperations = s.limits.MaxBulkOperations
+	config.Bulk.MaxPayloadSize = int(s.limits.MaxBulkPayloadBytes)
+	config.Filter.MaxResults = s.limits.MaxResults
 	s.handler.WriteJSON(w, http.StatusOK, config)
 }
 
