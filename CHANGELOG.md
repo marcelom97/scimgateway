@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.3.1] - 2026-12-20
+
+
+## Changelog
+### Bug Fixes
+* fix(postgres): enforce unique names in the database and sort as the gateway (@marcelom97)
+* fix(scim): PATCH cannot change a user's groups (@marcelom97)
+* fix(scim): answer 500 when a response cannot be encoded (@marcelom97)
+* fix(scim): keep groups read-only for clients only (@marcelom97)
+* fix(scim): read plugin results safely and keep ETags whole (@marcelom97)
+* fix(scim): sort as RFC 7644 section 3.4.2.3 specifies (@marcelom97)
+* fix(sqlite): handle concurrent writes and enforce unique names (@marcelom97)
+* fix: log rejected requests, keep filter values out of INFO logs (@marcelom97)
+* fix: small review findings (@marcelom97)
+### Refactoring
+* refactor(scim): remove dead path parsing, keep test helpers out of builds (@marcelom97)
+### Others
+* ci: check formatting and go.mod tidiness; make the Makefile match CI (@marcelom97)
+* ci: lint on current Go, test on the oldest and the latest (@marcelom97)
+* ci: run golangci-lint and govulncheck on the library and every example (@marcelom97)
+* fix(examples/memory): make the reference plugin safe to copy (@marcelom97)
+
+**Full Changelog**: https://github.com/marcelom97/scimgateway/compare/v1.3.0...v1.3.1
+
+[v1.3.1]: https://github.com/marcelom97/scimgateway/compare/v1.3.0...v1.3.1
+
+
 ## [v1.3.0] - 2026-12-20
 
 ### Highlights
