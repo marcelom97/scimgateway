@@ -38,7 +38,7 @@ jobs:
         run: |
           for dir in examples/*/; do
             echo "== $dir"
-            (cd "$dir" && go build -o /dev/null ./... && go test -race ./...)
+            (cd "$dir" && go mod tidy -diff && go build -o /dev/null ./... && go test -race ./...)
           done
 
   # golangci-lint (.golangci.yml) and govulncheck, on the library and on each
