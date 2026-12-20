@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v1.3.1] - 2026-12-20
 
+### Highlights
+* **Plugins that return `nil, nil` no longer crash requests.** A missing resource reported that way is 404, and lists drop nil entries.
+* **ETags stay valid with `?attributes=`.** An ETag read from a GET with `attributes` failed `If-Match` with 412 for plugins that followed the documented attributes hint.
+* **Sorting follows RFC 7644 section 3.4.2.3.** A resource with no value for `sortBy` comes last when ascending and first when descending, and a multi-valued attribute sorts by its primary value.
+* **Logging:** rejected requests (401) are logged, and filter values, which can be personal data, are logged only at DEBUG.
+* **The examples are safer to copy.** The in-memory reference plugin no longer has a data race, and the PostgreSQL and SQLite examples keep names unique under concurrent writes.
+
+### Upgrade notes
+* **Plugin results**
+  * A plugin that returns no resource and no error from `GetUser` or `GetGroup` gets 404 on GET, PATCH, PUT and DELETE, also in bulk. Before, GET and PATCH panicked and PUT answered 500. DELETE answered 204 and still called the plugin's delete; it no longer calls it. A nil list is empty, and nil entries in a list are left out; `totalResults` is the plugin's own and still counts them.
+  * `GetUser` and `GetGroup` always receive nil `attributes`. The gateway selects attributes after computing the ETag, which covers the whole resource. A plugin that returned only the requested attributes gave a second ETag, and `If-Match` with it failed with 412.
+  * Responses carry `schemas`, `meta.resourceType` and `meta.location` when a plugin leaves them out: the core schema, plus the enterprise schema when the user has enterprise attributes. A list response always has the ListResponse schema. A plugin that left them out produced `"schemas": null`, no `meta`, or `"resourceType": ""`. For such a plugin the ETag of every resource changes once, so a client's `If-Match` with an ETag from before the upgrade fails once with 412. Filters do not see these defaults: `meta.resourceType eq "User"` still matches only what the plugin stores.
+* **Sorting:** resources with no value for `sortBy` (or an empty string) moved from first to last in ascending order, and to first in descending order. A multi-valued attribute sorts by the value marked `primary`, or else the first; it used the first. An empty primary value counts as no value.
+* **PATCH and `groups`:** a user's `groups` is read-only for clients (RFC 7643 section 4.1.2). A client's PATCH whose path is a user's `groups` is rejected with 400 `mutability`, and the whole PATCH is not applied. `groups` inside a value without a path is ignored, as `id` and `meta` are. Change membership through the group's `members`. `PatchProcessor.ApplyPatch`, which plugins call, still writes `groups`, so a backend can keep membership up to date, and PATCH on a group is unchanged.
+* **Logging**
+  * Requests that authentication rejects are logged (401 at WARN), without the credentials. Authentication ran outside the request log. Unauthenticated clients can now add log lines, as authenticated ones could.
+  * The query string is logged only when the logger is enabled for DEBUG. Its filter values can be personal data, such as `userName eq "alice@example.com"`.
+  * `SetLogger` works after `Initialize`; it was silently ignored.
+* **Encoding failures:** a response that cannot be encoded is a 500 SCIM error without the resource's `ETag` and `Location`. It was sent with its intended status and an empty or truncated body.
+* **`config.DefaultConfig`:** its base URL includes its port, `http://localhost:8880`, so resource locations no longer point at port 80. ETags cover `meta.location`, so they change once for a gateway that used the default base URL.
+* **In-memory example (`examples/memory`)**, the reference for plugin authors:
+  * It stores and returns copies; returning its stored structs was a data race with PATCH.
+  * It applies a PATCH to a copy and stores it only when the whole PATCH succeeds.
+  * It returns `scim.ErrNotFound` for missing resources.
+  * It rejects a duplicate `userName`, without case, on create and on a rename through PATCH or PUT, with 409.
+* **PostgreSQL example**
+  * `userName` and group `displayName` have unique indexes without case, so two creates or renames at the same time cannot both store a name; the second gets 409 `uniqueness`.
+  * **Creating the indexes fails at startup if a table already holds names that differ only in case.** Find them with `SELECT LOWER(username) FROM users GROUP BY 1 HAVING COUNT(*) > 1` and `SELECT LOWER(display_name) FROM groups GROUP BY 1 HAVING COUNT(*) > 1`, and resolve them first.
+  * Sorting matches the gateway: strings without case, missing values last when ascending. Attributes that are not strings, multi-valued attributes and unknown attributes are sorted in memory, which reads every row, and `sortBy` text no longer reaches SQL.
+  * A `pr` filter on a path past a simple attribute, such as `userName.foo pr`, panicked the request.
+* **SQLite example**
+  * Every connection sets a busy timeout and WAL mode, so concurrent writes wait instead of failing with 500. WAL mode keeps `-wal` and `-shm` files next to the database.
+  * It has the same unique indexes as the PostgreSQL example, with the same note about existing duplicates; SQLite's `LOWER` folds ASCII letters only.
+  * It has tests now.
+  * It requires `golang.org/x/sys` v0.44.0, which fixes GO-2026-5024 (Windows only; the example did not call the affected function).
+* **Documentation:**
+  * The README and `COMPLIANCE.md` no longer claim complete compliance, "no panics" or out-of-date coverage figures.
+  * The plugin guide's code samples compile again.
+  * `SECURITY.md` no longer describes an `auth_info` context value that nothing sets.
+  * The `plugin.Plugin` documentation describes what the gateway does for plugins and what it needs from them.
+* **CI**
+  * golangci-lint, including gofmt, and govulncheck run on the library and on every example, on the latest Go.
+  * Tests run on Go 1.25 and on the latest Go.
+  * The library's `go.mod` must be tidy.
+  * New `make` targets `examples`, `lint` and `vuln` run the same checks as CI; `make all` runs all of them but `vuln`.
+* **API:** no change to exported identifiers.
+
 
 ## Changelog
 ### Bug Fixes
