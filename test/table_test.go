@@ -74,12 +74,13 @@ func TestHTTPEndpoints_TableDriven(t *testing.T) {
 			Path:           "/test/Schemas",
 			ExpectedStatus: http.StatusOK,
 			Validate: func(t *testing.T, resp *http.Response, context map[string]string) {
-				var result []any
+				// A ListResponse (RFC 7644 section 4)
+				var result map[string]any
 				if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 					t.Errorf("Failed to decode response: %v", err)
 				}
-				if len(result) == 0 {
-					t.Error("Expected schemas array")
+				if resources, _ := result["Resources"].([]any); len(resources) == 0 {
+					t.Error("Expected schemas in Resources")
 				}
 			},
 		},

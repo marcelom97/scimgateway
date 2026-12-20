@@ -49,7 +49,8 @@ func PerPluginAuthMiddleware(manager *Manager) func(http.Handler) http.Handler {
 // isDiscoveryRequest reports whether a request reads one of the SCIM discovery
 // endpoints. Clients need these before they can authenticate: RFC 7643 section 5
 // says authenticationSchemes should be accessible without prior authentication.
-// The match is exact so that nothing else under the plugin becomes public.
+// The match is exact so that nothing else under the plugin becomes public:
+// the three endpoints, and a schema or resource type by id.
 func isDiscoveryRequest(method, endpoint string) bool {
 	if method != http.MethodGet && method != http.MethodHead {
 		return false
@@ -58,6 +59,13 @@ func isDiscoveryRequest(method, endpoint string) bool {
 	switch endpoint {
 	case "ServiceProviderConfig", "ResourceTypes", "Schemas":
 		return true
+	}
+
+	// A schema or resource type by id, and nothing deeper
+	for _, prefix := range []string{"ResourceTypes/", "Schemas/"} {
+		if id, ok := strings.CutPrefix(endpoint, prefix); ok && id != "" && !strings.Contains(id, "/") {
+			return true
+		}
 	}
 	return false
 }

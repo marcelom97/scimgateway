@@ -43,10 +43,12 @@ type AuthenticationScheme struct {
 
 // SchemaDefinition represents a SCIM schema definition
 type SchemaDefinition struct {
+	Schemas     []string              `json:"schemas,omitempty"`
 	ID          string                `json:"id"`
 	Name        string                `json:"name,omitempty"`
 	Description string                `json:"description,omitempty"`
 	Attributes  []AttributeDefinition `json:"attributes,omitempty"`
+	Meta        *Meta                 `json:"meta,omitempty"`
 }
 
 // AttributeDefinition describes a SCIM attribute
@@ -74,6 +76,7 @@ type ResourceTypeDefinition struct {
 	Description      string               `json:"description,omitempty"`
 	Schema           string               `json:"schema"`
 	SchemaExtensions []SchemaExtensionRef `json:"schemaExtensions,omitempty"`
+	Meta             *Meta                `json:"meta,omitempty"`
 }
 
 // SchemaExtensionRef references a schema extension
@@ -196,8 +199,131 @@ func GetUserSchema() *SchemaDefinition {
 				Mutability:  "readWrite",
 				Returned:    "default",
 			},
+			simpleAttribute("nickName", "string"),
+			referenceAttribute("profileUrl", "external"),
+			simpleAttribute("title", "string"),
+			simpleAttribute("userType", "string"),
+			simpleAttribute("preferredLanguage", "string"),
+			simpleAttribute("locale", "string"),
+			simpleAttribute("timezone", "string"),
+			{
+				Name:        "password",
+				Type:        "string",
+				Description: "Write-only: never returned, and cannot be filtered or sorted on",
+				Mutability:  "writeOnly",
+				Returned:    "never",
+				Uniqueness:  "none",
+			},
+			multiValuedAttribute("phoneNumbers", "string", "work", "home", "mobile", "fax", "pager", "other"),
+			multiValuedAttribute("ims", "string", "aim", "gtalk", "icq", "xmpp", "msn", "skype", "qq", "yahoo"),
+			multiValuedAttribute("photos", "reference", "photo", "thumbnail"),
+			{
+				Name:        "addresses",
+				Type:        "complex",
+				MultiValued: true,
+				Mutability:  "readWrite",
+				Returned:    "default",
+				Uniqueness:  "none",
+				SubAttributes: []AttributeDefinition{
+					simpleAttribute("formatted", "string"),
+					simpleAttribute("streetAddress", "string"),
+					simpleAttribute("locality", "string"),
+					simpleAttribute("region", "string"),
+					simpleAttribute("postalCode", "string"),
+					simpleAttribute("country", "string"),
+					withCanonicalValues(simpleAttribute("type", "string"), "work", "home", "other"),
+					simpleAttribute("primary", "boolean"),
+				},
+			},
+			{
+				Name:        "groups",
+				Type:        "complex",
+				MultiValued: true,
+				Mutability:  "readOnly",
+				Returned:    "default",
+				Uniqueness:  "none",
+				SubAttributes: []AttributeDefinition{
+					readOnly(simpleAttribute("value", "string")),
+					readOnly(referenceAttribute("$ref", "User", "Group")),
+					readOnly(simpleAttribute("display", "string")),
+					readOnly(withCanonicalValues(simpleAttribute("type", "string"), "direct", "indirect")),
+				},
+			},
+			multiValuedAttribute("entitlements", "string"),
+			multiValuedAttribute("roles", "string"),
+			multiValuedAttribute("x509Certificates", "binary"),
 		},
 	}
+}
+
+// GetEnterpriseUserSchema returns the enterprise User extension schema
+// (RFC 7643 section 4.3)
+func GetEnterpriseUserSchema() *SchemaDefinition {
+	return &SchemaDefinition{
+		ID:          schemaEnterpriseUser,
+		Name:        "EnterpriseUser",
+		Description: "Enterprise User",
+		Attributes: []AttributeDefinition{
+			simpleAttribute("employeeNumber", "string"),
+			simpleAttribute("costCenter", "string"),
+			simpleAttribute("organization", "string"),
+			simpleAttribute("division", "string"),
+			simpleAttribute("department", "string"),
+			{
+				Name:       "manager",
+				Type:       "complex",
+				Mutability: "readWrite",
+				Returned:   "default",
+				Uniqueness: "none",
+				SubAttributes: []AttributeDefinition{
+					simpleAttribute("value", "string"),
+					referenceAttribute("$ref", "User"),
+					readOnly(simpleAttribute("displayName", "string")),
+				},
+			},
+		},
+	}
+}
+
+// simpleAttribute describes a single-valued, read-write attribute
+func simpleAttribute(name, typ string) AttributeDefinition {
+	return AttributeDefinition{Name: name, Type: typ, Mutability: "readWrite", Returned: "default", Uniqueness: "none"}
+}
+
+// referenceAttribute describes a reference attribute
+func referenceAttribute(name string, referenceTypes ...string) AttributeDefinition {
+	attr := simpleAttribute(name, "reference")
+	attr.ReferenceTypes = referenceTypes
+	return attr
+}
+
+// multiValuedAttribute describes a multi-valued attribute with the usual
+// value, display, type and primary sub-attributes
+func multiValuedAttribute(name, valueType string, canonicalTypes ...string) AttributeDefinition {
+	return AttributeDefinition{
+		Name:        name,
+		Type:        "complex",
+		MultiValued: true,
+		Mutability:  "readWrite",
+		Returned:    "default",
+		Uniqueness:  "none",
+		SubAttributes: []AttributeDefinition{
+			simpleAttribute("value", valueType),
+			simpleAttribute("display", "string"),
+			withCanonicalValues(simpleAttribute("type", "string"), canonicalTypes...),
+			simpleAttribute("primary", "boolean"),
+		},
+	}
+}
+
+func withCanonicalValues(attr AttributeDefinition, values ...string) AttributeDefinition {
+	attr.CanonicalValues = values
+	return attr
+}
+
+func readOnly(attr AttributeDefinition) AttributeDefinition {
+	attr.Mutability = "readOnly"
+	return attr
 }
 
 // GetGroupSchema returns the Group schema definition

@@ -87,7 +87,9 @@ func (s *Server) setupRoutes() {
 	// Per-plugin discovery endpoints (public, plugin.PerPluginAuthMiddleware skips auth for them)
 	s.mux.HandleFunc("GET /{plugin}/ServiceProviderConfig", s.handleServiceProviderConfig)
 	s.mux.HandleFunc("GET /{plugin}/ResourceTypes", s.handleResourceTypes)
+	s.mux.HandleFunc("GET /{plugin}/ResourceTypes/{id}", s.handleResourceType)
 	s.mux.HandleFunc("GET /{plugin}/Schemas", s.handleSchemas)
+	s.mux.HandleFunc("GET /{plugin}/Schemas/{id}", s.handleSchema)
 
 	// Search endpoints
 	// The route decides the scope (RFC 7644 section 3.4.3)
@@ -156,39 +158,94 @@ func (s *Server) handleServiceProviderConfig(w http.ResponseWriter, r *http.Requ
 	s.handler.WriteJSON(w, http.StatusOK, config)
 }
 
+// schemaResourceType and resourceTypeSchema are the schemas of discovery resources
+const (
+	schemaSchema       = "urn:ietf:params:scim:schemas:core:2.0:Schema"
+	schemaResourceType = "urn:ietf:params:scim:schemas:core:2.0:ResourceType"
+)
+
+// discoverySchemas returns the supported schemas, with their meta, for a plugin
+func (s *Server) discoverySchemas(pluginName string) []*SchemaDefinition {
+	schemas := []*SchemaDefinition{GetUserSchema(), GetEnterpriseUserSchema(), GetGroupSchema()}
+	for _, schema := range schemas {
+		schema.Schemas = []string{schemaSchema}
+		schema.Meta = &Meta{ResourceType: "Schema", Location: s.handler.GetResourceLocation(pluginName, "Schemas", schema.ID)}
+	}
+	return schemas
+}
+
+// discoveryResourceTypes returns the resource types, with their meta, for a plugin
+func (s *Server) discoveryResourceTypes(pluginName string) []ResourceTypeDefinition {
+	types := GetResourceTypes()
+	for i := range types {
+		types[i].Meta = &Meta{ResourceType: "ResourceType", Location: s.handler.GetResourceLocation(pluginName, "ResourceTypes", types[i].ID)}
+	}
+	return types
+}
+
+// discoveryList is the ListResponse of a discovery endpoint (RFC 7644 section 4)
+func discoveryList[T any](resources []T) *ListResponse[T] {
+	return &ListResponse[T]{
+		Schemas:      []string{SchemaListResponse},
+		TotalResults: len(resources),
+		StartIndex:   1,
+		ItemsPerPage: len(resources),
+		Resources:    resources,
+	}
+}
+
+// discoveryPlugin checks that the plugin of a discovery request exists
+func (s *Server) discoveryPlugin(w http.ResponseWriter, r *http.Request, endpoint string) (string, bool) {
+	pluginName := r.PathValue("plugin")
+	if _, ok := s.getPlugin(pluginName, endpoint, r); !ok {
+		s.handler.WriteError(w, http.StatusNotFound, fmt.Sprintf("Plugin '%s' not found", pluginName), "invalidPath")
+		return "", false
+	}
+	return pluginName, true
+}
+
 // handleResourceTypes handles GET /{plugin}/ResourceTypes
 func (s *Server) handleResourceTypes(w http.ResponseWriter, r *http.Request) {
-	pluginName := r.PathValue("plugin")
+	if pluginName, ok := s.discoveryPlugin(w, r, "ResourceTypes"); ok {
+		s.handler.WriteJSON(w, http.StatusOK, discoveryList(s.discoveryResourceTypes(pluginName)))
+	}
+}
 
-	// Verify plugin exists
-	_, ok := s.getPlugin(pluginName, "ResourceTypes", r)
+// handleResourceType handles GET /{plugin}/ResourceTypes/{id}
+func (s *Server) handleResourceType(w http.ResponseWriter, r *http.Request) {
+	pluginName, ok := s.discoveryPlugin(w, r, "ResourceTypes/{id}")
 	if !ok {
-		s.handler.WriteError(w, http.StatusNotFound, fmt.Sprintf("Plugin '%s' not found", pluginName), "invalidPath")
 		return
 	}
-
-	// Return default resource types
-	resourceTypes := GetResourceTypes()
-	s.handler.WriteJSON(w, http.StatusOK, map[string]any{"Resources": resourceTypes})
+	for _, resourceType := range s.discoveryResourceTypes(pluginName) {
+		if strings.EqualFold(resourceType.ID, r.PathValue("id")) {
+			s.handler.WriteJSON(w, http.StatusOK, resourceType)
+			return
+		}
+	}
+	s.handler.WriteError(w, http.StatusNotFound, fmt.Sprintf("Resource type %s not found", r.PathValue("id")), "")
 }
 
 // handleSchemas handles GET /{plugin}/Schemas
 func (s *Server) handleSchemas(w http.ResponseWriter, r *http.Request) {
-	pluginName := r.PathValue("plugin")
+	if pluginName, ok := s.discoveryPlugin(w, r, "Schemas"); ok {
+		s.handler.WriteJSON(w, http.StatusOK, discoveryList(s.discoverySchemas(pluginName)))
+	}
+}
 
-	// Verify plugin exists
-	_, ok := s.getPlugin(pluginName, "Schemas", r)
+// handleSchema handles GET /{plugin}/Schemas/{id}
+func (s *Server) handleSchema(w http.ResponseWriter, r *http.Request) {
+	pluginName, ok := s.discoveryPlugin(w, r, "Schemas/{id}")
 	if !ok {
-		s.handler.WriteError(w, http.StatusNotFound, fmt.Sprintf("Plugin '%s' not found", pluginName), "invalidPath")
 		return
 	}
-
-	// Return all schemas
-	schemas := []any{
-		GetUserSchema(),
-		GetGroupSchema(),
+	for _, schema := range s.discoverySchemas(pluginName) {
+		if strings.EqualFold(schema.ID, r.PathValue("id")) {
+			s.handler.WriteJSON(w, http.StatusOK, schema)
+			return
+		}
 	}
-	s.handler.WriteJSON(w, http.StatusOK, schemas)
+	s.handler.WriteError(w, http.StatusNotFound, fmt.Sprintf("Schema %s not found", r.PathValue("id")), "")
 }
 
 // searchHandler returns the handler for a search route with its scope

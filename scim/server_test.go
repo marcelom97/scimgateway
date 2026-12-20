@@ -240,14 +240,14 @@ func TestHandleSchemas(t *testing.T) {
 		t.Errorf("status = %d, want %d, body: %s", w.Code, http.StatusOK, w.Body.String())
 	}
 
-	// Schemas returns an array of schema definitions
-	var resp []map[string]interface{}
+	// Schemas returns a ListResponse of schema definitions (RFC 7644 section 4)
+	var resp ListResponse[map[string]any]
 	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
 	}
 
-	if len(resp) == 0 {
-		t.Error("response should contain schemas")
+	if len(resp.Resources) == 0 || resp.TotalResults != len(resp.Resources) {
+		t.Errorf("response should list the schemas: %+v", resp)
 	}
 }
 
