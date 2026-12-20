@@ -1,7 +1,7 @@
 {
   "vendor": "okta",
   "name": "group-lookup-by-displayname",
-  "title": "Retrieve Groups: look a group up by displayName",
+  "title": "group-lookup-by-displayname (GET /Groups)",
   "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
   "source_kind": "official-docs",
   "retrieved": "2026-12-20",
@@ -13,7 +13,7 @@
   ],
   "steps": [
     {
-      "name": "filter by displayName",
+      "name": "step 1",
       "request": {
         "method": "GET",
         "path": "/Groups",
@@ -46,19 +46,7 @@
             "path": "Resources[0].id",
             "op": "nonEmpty"
           }
-        ],
-        "documented_no_match": {
-          "status": 200,
-          "body": {
-            "schemas": [
-              "urn:ietf:params:scim:api:messages:2.0:ListResponse"
-            ],
-            "totalResults": 0,
-            "startIndex": 1,
-            "itemsPerPage": 0,
-            "Resources": []
-          }
-        }
+        ]
       }
     }
   ],

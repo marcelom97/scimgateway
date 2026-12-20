@@ -1,7 +1,7 @@
 {
   "vendor": "okta",
   "name": "group-update-put",
-  "title": "Update specific Group membership (PUT)",
+  "title": "group-update-put (PUT /Groups/{{groupId}})",
   "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
   "source_kind": "official-docs",
   "retrieved": "2026-12-20",
@@ -18,7 +18,7 @@
   ],
   "steps": [
     {
-      "name": "replace the group with its new member list",
+      "name": "step 1",
       "request": {
         "method": "PUT",
         "path": "/Groups/{{groupId}}",

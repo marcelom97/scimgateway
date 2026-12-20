@@ -1,13 +1,13 @@
 {
   "vendor": "onelogin",
   "name": "group-membership-patch-scim11",
-  "title": "Patch a user into or out of a group (SCIM 1.1 shape)",
+  "title": "group-membership-patch-scim11 (PATCH /Groups/{{groupId}}, PATCH /Groups/{{groupId}})",
   "source_url": "https://developers.onelogin.com/scim/implement-scim-api",
   "source_kind": "official-docs",
   "retrieved": "2026-12-20",
   "steps": [
     {
-      "name": "add a member",
+      "name": "step 1",
       "request": {
         "method": "PATCH",
         "path": "/Groups/{{groupId}}",
@@ -32,7 +32,7 @@
       }
     },
     {
-      "name": "remove a member",
+      "name": "step 2",
       "request": {
         "method": "PATCH",
         "path": "/Groups/{{groupId}}",

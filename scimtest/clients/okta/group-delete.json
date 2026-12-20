@@ -1,7 +1,7 @@
 {
   "vendor": "okta",
   "name": "group-delete",
-  "title": "Delete a specific Group",
+  "title": "group-delete (DELETE /Groups/{{groupId}})",
   "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
   "source_kind": "official-docs",
   "retrieved": "2026-12-20",
@@ -13,7 +13,7 @@
   ],
   "steps": [
     {
-      "name": "delete",
+      "name": "step 1",
       "request": {
         "method": "DELETE",
         "path": "/Groups/{{groupId}}",

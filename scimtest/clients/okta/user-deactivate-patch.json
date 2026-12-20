@@ -1,7 +1,7 @@
 {
   "vendor": "okta",
   "name": "user-deactivate-patch",
-  "title": "Update a specific User (PATCH): deactivate",
+  "title": "user-deactivate-patch (PATCH /Users/{{userId}})",
   "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
   "source_kind": "official-docs",
   "retrieved": "2026-12-20",
@@ -14,7 +14,7 @@
   ],
   "steps": [
     {
-      "name": "deactivate: path-less replace with a value map",
+      "name": "step 1",
       "request": {
         "method": "PATCH",
         "path": "/Users/{{userId}}",

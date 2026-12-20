@@ -1,13 +1,13 @@
 {
   "vendor": "onelogin",
   "name": "connection-check-and-user-lookup",
-  "title": "Initial connection check and Get User with userName filter",
+  "title": "connection-check-and-user-lookup (GET /Users)",
   "source_url": "https://developers.onelogin.com/scim/implement-scim-api",
   "source_kind": "official-docs",
   "retrieved": "2026-12-20",
   "steps": [
     {
-      "name": "lookup by userName",
+      "name": "step 1",
       "request": {
         "method": "GET",
         "path": "/Users",
@@ -27,10 +27,7 @@
             "op": "equals",
             "value": []
           }
-        ],
-        "documented_alternative": {
-          "status": 404
-        }
+        ]
       }
     }
   ],

@@ -1,13 +1,13 @@
 {
   "vendor": "okta",
   "name": "users-list-pagination",
-  "title": "Retrieve Users (import)",
+  "title": "users-list-pagination (GET /Users, GET /Users)",
   "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
   "source_kind": "official-docs",
   "retrieved": "2026-12-20",
   "steps": [
     {
-      "name": "first page",
+      "name": "step 1",
       "request": {
         "method": "GET",
         "path": "/Users",
@@ -41,7 +41,7 @@
       }
     },
     {
-      "name": "next page when totalResults is above 100",
+      "name": "step 2",
       "request": {
         "method": "GET",
         "path": "/Users",

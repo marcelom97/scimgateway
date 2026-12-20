@@ -1,7 +1,7 @@
 {
   "vendor": "okta",
   "name": "group-rename-patch",
-  "title": "Update a specific Group name (PATCH)",
+  "title": "group-rename-patch (PATCH /Groups/{{groupId}})",
   "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
   "source_kind": "official-docs",
   "retrieved": "2026-12-20",
@@ -14,7 +14,7 @@
   ],
   "steps": [
     {
-      "name": "path-less replace whose value holds id and displayName",
+      "name": "step 1",
       "request": {
         "method": "PATCH",
         "path": "/Groups/{{groupId}}",

@@ -1,7 +1,7 @@
 {
   "vendor": "okta",
   "name": "user-create-conflict-409",
-  "title": "Create Users: the user already exists",
+  "title": "user-create-conflict-409 (POST /Users)",
   "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
   "source_kind": "official-docs",
   "retrieved": "2026-12-20",
@@ -12,7 +12,7 @@
   ],
   "steps": [
     {
-      "name": "create a user whose userName is taken",
+      "name": "step 1",
       "request": {
         "method": "POST",
         "path": "/Users",
@@ -47,13 +47,6 @@
       },
       "expect": {
         "status": 409,
-        "body": {
-          "schemas": [
-            "urn:ietf:params:scim:api:messages:2.0:Error"
-          ],
-          "detail": "User already exists in the database.",
-          "status": 409
-        },
         "assertions": [
           {
             "path": "schemas",

@@ -1,13 +1,13 @@
 {
   "vendor": "okta",
   "name": "user-lookup-then-create",
-  "title": "Create Users: determine if the user exists, then create",
+  "title": "user-lookup-then-create (GET /Users, POST /Users)",
   "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
   "source_kind": "official-docs",
   "retrieved": "2026-12-20",
   "steps": [
     {
-      "name": "look the user up by userName",
+      "name": "step 1",
       "request": {
         "method": "GET",
         "path": "/Users",
@@ -25,15 +25,6 @@
       },
       "expect": {
         "status": 200,
-        "body": {
-          "schemas": [
-            "urn:ietf:params:scim:api:messages:2.0:ListResponse"
-          ],
-          "totalResults": 0,
-          "startIndex": 1,
-          "itemsPerPage": 0,
-          "Resources": []
-        },
         "assertions": [
           {
             "path": "totalResults",
@@ -45,21 +36,11 @@
             "op": "equals",
             "value": []
           }
-        ],
-        "documented_alternative": {
-          "status": 404,
-          "body": {
-            "schemas": [
-              "urn:ietf:params:scim:api:messages:2.0:Error"
-            ],
-            "detail": "User not found",
-            "status": 404
-          }
-        }
+        ]
       }
     },
     {
-      "name": "create the user",
+      "name": "step 2",
       "request": {
         "method": "POST",
         "path": "/Users",
@@ -94,32 +75,6 @@
       },
       "expect": {
         "status": 201,
-        "body": {
-          "schemas": [
-            "urn:ietf:params:scim:schemas:core:2.0:User"
-          ],
-          "id": "23a35c27-23d3-4c03-b4c5-6443c09e7173",
-          "userName": "test.user@okta.local",
-          "name": {
-            "givenName": "Test",
-            "familyName": "User"
-          },
-          "emails": [
-            {
-              "primary": true,
-              "value": "test.user@okta.local",
-              "type": "work"
-            }
-          ],
-          "displayName": "Test User",
-          "locale": "en-US",
-          "externalId": "00ujl29u0le5T6Aj10h7",
-          "active": true,
-          "groups": [],
-          "meta": {
-            "resourceType": "User"
-          }
-        },
         "assertions": [
           {
             "path": "id",

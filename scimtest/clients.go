@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -30,13 +31,13 @@ type ClientOptions struct {
 	// Prefix is the path before /Users and /Groups, such as "/myplugin"
 	// for the gateway's /{plugin}/Users
 	Prefix string
-	// Skip names fixtures not to run, such as "okta/spec-test.json", with
+	// Skip names fixtures not to run, such as "okta/group-get.json", with
 	// the reason
 	Skip map[string]string
 }
 
 // ClientFixtureNames lists the fixtures RunClientFixtures runs, by their
-// path under clients/, such as "okta/spec-test.json"
+// path under clients/, such as "okta/group-get.json"
 func ClientFixtureNames() []string {
 	names, _ := fs.Glob(clientFixtures, "clients/*/*.json")
 	for i, name := range names {
@@ -53,8 +54,7 @@ func ClientFixtureNames() []string {
 // authentication.
 //
 // Fixtures the gateway itself does not pass yet are reported with t.Log and
-// do not fail the test; they are listed with the reason in
-// KnownClientFailures.
+// do not fail the test; KnownClientFailures lists them with the reason.
 func RunClientFixtures(t *testing.T, newHandler func(t *testing.T) http.Handler, opts ClientOptions) {
 	t.Helper()
 	names := ClientFixtureNames()
@@ -71,7 +71,7 @@ func RunClientFixtures(t *testing.T, newHandler func(t *testing.T) http.Handler,
 			}
 			r := &fixtureRunner{t: t, h: newHandler(t), prefix: opts.Prefix}
 			failures := r.run(name, map[string]string{})
-			reason, known := KnownClientFailures[name]
+			reason, known := knownClientFailures[name]
 			switch {
 			case known && len(failures) == 0:
 				t.Logf("listed as a known failure (%s) but passes", reason)
@@ -133,36 +133,23 @@ type fixtureAssertion struct {
 	Value any    `json:"value"`
 }
 
-// KnownClientFailures are the fixtures the gateway does not pass yet, each
-// with the reason
-var KnownClientFailures = map[string]string{
+// KnownClientFailures returns the fixtures the gateway does not pass yet,
+// each with the reason. RunClientFixtures logs them instead of failing.
+func KnownClientFailures() map[string]string {
+	return maps.Clone(knownClientFailures)
+}
+
+var knownClientFailures = map[string]string{
 	"microsoft-entra/user-custom-extension-representation.json": "attributes of custom schema extensions are dropped; planned for v2",
 	"onelogin/group-membership-patch-scim11.json":               "SCIM 1.1 is not supported; the fixture is a sample of OneLogin's older dialect",
 }
 
 // skippedClientFixtures cannot be replayed from their requests alone
-var skippedClientFixtures = map[string]string{
-	"okta/user-lifecycle-crud-test.json": "it checks the server after lifecycle changes that Okta makes with requests the fixture does not hold",
-}
+var skippedClientFixtures = map[string]string{}
 
 // fixtureSeeds are the variables a fixture's source defines outside its
 // requests, such as the Okta test suite's initial script
 var fixtureSeeds = map[string]map[string]string{
-	"okta/spec-test.json": {
-		"randomGivenName":        "Runscope123",
-		"randomFamilyName":       "Abcdefghi123",
-		"randomEmail":            "Runscope123Abcdefghi123@atko.com",
-		"randomUsername":         "Runscope123Abcdefghi123@atko.com",
-		"randomUsernameCaps":     "RUNSCOPE123ABCDEFGHI123@ATKO.COM",
-		"InvalidUserEmail":       "abcdefgh@atko.com",
-		"UserIdThatDoesNotExist": "010101001010101011001010101011",
-	},
-	"okta/user-lifecycle-crud-test.json": {
-		"okta_user_email":            "crud.user@atko.com",
-		"okta_user_firstname":        "Crud",
-		"okta_user_firstname_update": "CrudUpdated",
-		"okta_user_lastname":         "User",
-	},
 	"onelogin/connection-check-and-user-lookup.json": {
 		"userName": "onelogin.user@example.com",
 	},
@@ -215,6 +202,7 @@ func (r *fixtureRunner) run(name string, vars map[string]string) []string {
 		if step.Request.Auth != "" {
 			continue // the gateway under test has no authentication
 		}
+		r.beforeStep(name, vars)
 		failures = append(failures, r.step(fmt.Sprintf("step %d %q", i+1, step.Name), step, vars)...)
 	}
 	return failures
@@ -239,29 +227,39 @@ func (r *fixtureRunner) setUpNotes(name string, vars map[string]string) {
 		for i := range 11 {
 			r.create("/Users", map[string]any{"userName": fmt.Sprintf("page%02d@example.com", i)})
 		}
-	case "okta/spec-test.json":
-		// The suite reads the first user's name and e-mail
-		r.create("/Users", map[string]any{
-			"userName": "existing@atko.com",
-			"name":     map[string]any{"givenName": "Existing", "familyName": "User"},
-			"emails":   []any{map[string]any{"value": "existing@atko.com", "type": "work", "primary": true}},
-		})
 	case "okta/user-create-conflict-409.json":
 		if f := r.run("okta/user-lookup-then-create.json", map[string]string{}); len(f) > 0 {
 			r.t.Fatalf("set-up okta/user-lookup-then-create.json: %s", strings.Join(f, "; "))
 		}
 	case "microsoft-entra/group-members-remove.json":
-		group := r.create("/Groups", map[string]any{"displayName": "members-remove"})
-		user := r.create("/Users", map[string]any{"userName": "member@example.com"})
-		vars["groupId"], vars["userId"] = group, user
+		vars["userId"] = r.create("/Users", map[string]any{"userName": "member@example.com"})
+		vars["groupId"] = "" // beforeStep makes the group
 	case "onelogin/group-membership-patch-scim11.json":
 		vars["groupId"] = r.create("/Groups", map[string]any{"displayName": "onelogin group"})
 	}
+	if name == "okta/group-rename-patch.json" {
+		// The precondition creates the group with the name the PATCH sets;
+		// start from another, so that the PATCH has to work to pass. The
+		// set-up uses only POST and DELETE, not the PATCH under test.
+		r.do("DELETE", "/Groups/"+vars["groupId"], "", nil, nil)
+		vars["groupId"] = r.create("/Groups", map[string]any{"displayName": "before the rename"})
+	}
+}
+
+// beforeStep restores what a fixture's preconditions say holds before each
+// step
+func (r *fixtureRunner) beforeStep(name string, vars map[string]string) {
 	if name == "microsoft-entra/group-members-remove.json" {
-		r.do("PATCH", "/Groups/"+vars["groupId"], "", map[string]any{
-			"schemas":    []string{"urn:ietf:params:scim:api:messages:2.0:PatchOp"},
-			"Operations": []any{map[string]any{"op": "add", "path": "members", "value": []any{map[string]any{"value": vars["userId"]}}}},
-		}, nil)
+		// "the user is a member of the group before each step": a new group
+		// with the member, made with POST and DELETE only, not with the
+		// PATCH under test
+		if vars["groupId"] != "" {
+			r.do("DELETE", "/Groups/"+vars["groupId"], "", nil, nil)
+		}
+		vars["groupId"] = r.create("/Groups", map[string]any{
+			"displayName": "members-remove",
+			"members":     []any{map[string]any{"value": vars["userId"]}},
+		})
 	}
 }
 

@@ -1,13 +1,13 @@
 {
   "vendor": "okta",
   "name": "group-create",
-  "title": "Create Groups (Group Push)",
+  "title": "group-create (POST /Groups)",
   "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
   "source_kind": "official-docs",
   "retrieved": "2026-12-20",
   "steps": [
     {
-      "name": "create group",
+      "name": "step 1",
       "request": {
         "method": "POST",
         "path": "/Groups",
@@ -26,17 +26,6 @@
       },
       "expect": {
         "status": 201,
-        "body": {
-          "schemas": [
-            "urn:ietf:params:scim:schemas:core:2.0:Group"
-          ],
-          "id": "abf4dd94-a4c0-4f67-89c9-76b03340cb9b",
-          "displayName": "Test SCIMv2",
-          "members": [],
-          "meta": {
-            "resourceType": "Group"
-          }
-        },
         "assertions": [
           {
             "path": "id",

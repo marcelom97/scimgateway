@@ -1,8 +1,8 @@
 # SCIM client request fixtures
 
-41 fixtures, retrieved 2026-12-20: 24 microsoft-entra, 15 okta, 2 onelogin.
+39 fixtures, retrieved 2026-12-20: 24 microsoft-entra, 13 okta, 2 onelogin.
 
-Each file records one request sequence that a vendor documents or ships in its own test suite. They are meant for the v1.4 client-sequence test suite and for v2 planning. None of them has been run against scimgateway yet.
+Each file records one request sequence that a vendor documents or ships in its own test suite. `scimtest.RunClientFixtures` replays them, and `scimtest.TestPlugin` replays them against a plugin; the gateway's own tests run them against the in-memory plugin.
 
 ## File format
 
@@ -28,7 +28,7 @@ Transcription rules: request bodies are copied from the source. Trailing commas 
 
 ## Licensing
 
-Each fixture names its source in `source_url`. The Microsoft Entra ID fixtures come from Microsoft's documentation (CC BY 4.0, code samples MIT) and its MIT-licensed SCIM reference code, and keep their annotations. Okta's and OneLogin's documentation carries no license, so their fixtures keep only the requests, the documented statuses and assertions, and the source; their annotations are left out.
+Each fixture names its source in `source_url`. The Microsoft Entra ID fixtures come from Microsoft's documentation (CC BY 4.0, code samples MIT) and its MIT-licensed SCIM reference code, and keep their annotations. Okta's and OneLogin's documentation carries no license, so their fixtures keep only the request shapes, the documented statuses, assertions written for this project, and the source; the vendors' wording, test names and documented response bodies are left out. Okta's two Runscope test files, which carry no license, are not transcribed here.
 
 ## Microsoft Entra ID (24)
 
@@ -59,32 +59,30 @@ Each fixture names its source in `source_url`. The Microsoft Entra ID fixtures c
 | `microsoft-entra/validation-template-null-update.json` | Gallery validation template: SCIM_Null_Update_Test (empty string, then null) | PATCH /Users/{{userId}}, PATCH /Users/{{userId}} | [vendor test suite file](https://github.com/AzureAD/SCIMReferenceCode/blob/master/Microsoft.SCIM.LogicAppValidationTemplate/StandardLogicApp/SCIMTests_Workflow.json) |
 | `microsoft-entra/validation-template-pagination.json` | Gallery validation template: credential check and SCIM_User_Pagination_Test | GET /Users, GET /Users, GET /Users | [vendor test suite file](https://github.com/AzureAD/SCIMReferenceCode/blob/master/Microsoft.SCIM.LogicAppValidationTemplate/StandardLogicApp/SCIMTests_Workflow.json) |
 
-## Okta (15)
+## Okta (13)
 
 | File | Sequence | Requests | Source |
 |---|---|---|---|
-| `okta/group-create.json` | Create Groups (Group Push) | POST /Groups | [vendor documentation](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
-| `okta/group-delete.json` | Delete a specific Group | DELETE /Groups/{{groupId}} | [vendor documentation](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
-| `okta/group-get.json` | Retrieve specific Groups | GET /Groups/{{groupId}} | [vendor documentation](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
-| `okta/group-lookup-by-displayname.json` | Retrieve Groups: look a group up by displayName | GET /Groups | [vendor documentation](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
-| `okta/group-membership-patch.json` | Update specific Group membership (PATCH): remove one member, add another | PATCH /Groups/{{groupId}} | [vendor documentation](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
-| `okta/group-membership-replace-patch.json` | Update specific Group membership (PATCH): full push with replace | PATCH /Groups/{{groupId}} | [vendor documentation](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
-| `okta/group-rename-patch.json` | Update a specific Group name (PATCH) | PATCH /Groups/{{groupId}} | [vendor documentation](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
-| `okta/group-update-put.json` | Update specific Group membership (PUT) | PUT /Groups/{{groupId}} | [vendor documentation](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
-| `okta/spec-test.json` | Okta SCIM 2.0 SPEC test (Runscope): the required checks before OIN submission | 12 requests: GET, POST | [vendor test suite file](https://developer.okta.com/standards/SCIM/SCIMFiles/Okta-SCIM-20-SPEC-Test.json) |
-| `okta/user-create-conflict-409.json` | Create Users: the user already exists | POST /Users | [vendor documentation](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
-| `okta/user-deactivate-patch.json` | Update a specific User (PATCH): deactivate | PATCH /Users/{{userId}} | [vendor documentation](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
-| `okta/user-lifecycle-crud-test.json` | Okta SCIM 2.0 CRUD test (Runscope): what Okta checks on the SCIM server after each lifecycle change | GET /Users, GET /Users/{{scim_id}}, GET /Users/{{scim_id}}, GET /Users/{{scim_id}}, GET /Users/{{scim_id}} | [vendor test suite file](https://developer.okta.com/standards/SCIM/SCIMFiles/Okta-SCIM-20-CRUD-Test.json) |
-| `okta/user-lookup-then-create.json` | Create Users: determine if the user exists, then create | GET /Users, POST /Users | [vendor documentation](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
-| `okta/user-update-put.json` | Update a specific User (PUT): GET, then PUT the whole resource | GET /Users/{{userId}}, PUT /Users/{{userId}} | [vendor documentation](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
-| `okta/users-list-pagination.json` | Retrieve Users (import) | GET /Users, GET /Users | [vendor documentation](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
+| `okta/group-create.json` | group-create | POST /Groups | [source](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
+| `okta/group-delete.json` | group-delete | DELETE /Groups/{{groupId}} | [source](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
+| `okta/group-get.json` | group-get | GET /Groups/{{groupId}} | [source](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
+| `okta/group-lookup-by-displayname.json` | group-lookup-by-displayname | GET /Groups | [source](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
+| `okta/group-membership-patch.json` | group-membership-patch | PATCH /Groups/{{groupId}} | [source](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
+| `okta/group-membership-replace-patch.json` | group-membership-replace-patch | PATCH /Groups/{{groupId}} | [source](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
+| `okta/group-rename-patch.json` | group-rename-patch | PATCH /Groups/{{groupId}} | [source](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
+| `okta/group-update-put.json` | group-update-put | PUT /Groups/{{groupId}} | [source](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
+| `okta/user-create-conflict-409.json` | user-create-conflict-409 | POST /Users | [source](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
+| `okta/user-deactivate-patch.json` | user-deactivate-patch | PATCH /Users/{{userId}} | [source](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
+| `okta/user-lookup-then-create.json` | user-lookup-then-create | GET /Users, POST /Users | [source](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
+| `okta/user-update-put.json` | user-update-put | GET /Users/{{userId}}, PUT /Users/{{userId}} | [source](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
+| `okta/users-list-pagination.json` | users-list-pagination | GET /Users, GET /Users | [source](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
 
 ## OneLogin (2)
 
 | File | Sequence | Requests | Source |
 |---|---|---|---|
-| `onelogin/connection-check-and-user-lookup.json` | Initial connection check and Get User with userName filter | GET /Users | [vendor documentation](https://developers.onelogin.com/scim/implement-scim-api) |
-| `onelogin/group-membership-patch-scim11.json` | Patch a user into or out of a group (SCIM 1.1 shape) | PATCH /Groups/{{groupId}}, PATCH /Groups/{{groupId}} | [vendor documentation](https://developers.onelogin.com/scim/implement-scim-api) |
+| `onelogin/connection-check-and-user-lookup.json` | connection-check-and-user-lookup | GET /Users | [source](https://developers.onelogin.com/scim/implement-scim-api) |
+| `onelogin/group-membership-patch-scim11.json` | group-membership-patch-scim11 | PATCH /Groups/{{groupId}}, PATCH /Groups/{{groupId}} | [source](https://developers.onelogin.com/scim/implement-scim-api) |
 
 ## Vendors without fixtures
 
