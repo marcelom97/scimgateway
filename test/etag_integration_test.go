@@ -81,12 +81,9 @@ func TestETagIntegration(t *testing.T) {
 					t.Error("Expected meta.version to be set")
 				}
 
-				// Verify version matches ETag (without W/" and trailing ")
-				if len(etag) > 3 {
-					expectedVersion := etag[3 : len(etag)-1]
-					if retrieved.Meta.Version != expectedVersion {
-						t.Errorf("Expected version %s, got %s", expectedVersion, retrieved.Meta.Version)
-					}
+				// RFC 7643 section 3.1: the version is the same as the ETag header
+				if retrieved.Meta.Version != etag {
+					t.Errorf("Expected version %s, got %s", etag, retrieved.Meta.Version)
 				}
 			},
 		},

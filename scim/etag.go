@@ -107,16 +107,12 @@ func (e *ETagGenerator) SetETag(w http.ResponseWriter, etag string) {
 	}
 }
 
-// UpdateResourceVersion updates the version in Meta
+// UpdateResourceVersion sets meta.version to the resource's ETag. RFC 7643
+// section 3.1: the version "MUST be the same as the ETag HTTP response
+// header", so clients can send it back in If-Match. It held the hash without
+// W/ and quotes, which If-Match never matched.
 func UpdateResourceVersion(meta *Meta, etag string) {
 	if meta != nil {
-		// Store ETag as version (extract from W/"hash" format)
-		// ETag format is: W/"<hash>"
-		version := etag
-		// Remove W/ prefix
-		version = strings.TrimPrefix(version, "W/")
-		// Remove surrounding quotes
-		version = strings.Trim(version, `"`)
-		meta.Version = version
+		meta.Version = etag
 	}
 }

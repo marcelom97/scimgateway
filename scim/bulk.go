@@ -211,6 +211,12 @@ func runBulkOperation[T any](s *Server, bc *bulkContext, kind bulkKind[T], resp 
 	ctx := bc.r.Context()
 	location := func(id string) string { return s.handler.GetResourceLocation(bc.pluginName, kind.endpoint, id) }
 
+	// RFC 7644 section 3.7.3: location is required in every operation
+	// response except a failed POST
+	if method != http.MethodPost {
+		resp.Location = location(id)
+	}
+
 	decode := func() (*T, error) {
 		var resource T
 		raw, _ := json.Marshal(data)
@@ -420,17 +426,17 @@ func hasKeyFold(data map[string]any, name string) bool {
 
 // versionOf returns the ETag of a resource prepared for the client, from its meta.version
 func versionOf(resource any) string {
-	var meta *Meta
 	switch r := resource.(type) {
 	case *User:
-		meta = r.Meta
+		if r.Meta != nil {
+			return r.Meta.Version
+		}
 	case *Group:
-		meta = r.Meta
+		if r.Meta != nil {
+			return r.Meta.Version
+		}
 	}
-	if meta == nil || meta.Version == "" {
-		return ""
-	}
-	return `W/"` + meta.Version + `"`
+	return ""
 }
 
 // extractBulkIdReferences recursively searches for bulkId references in operation data

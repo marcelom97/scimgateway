@@ -116,6 +116,10 @@ func TestBulkVersionIsChecked(t *testing.T) {
 		if result["status"] != "412" {
 			t.Errorf("operation %d with a stale version: status %v, want 412", i, result["status"])
 		}
+		// RFC 7644 section 3.7.3: location is required except for a failed POST
+		if result["location"] != "http://localhost:8080/sec/Users/"+id {
+			t.Errorf("operation %d: location %v", i, result["location"])
+		}
 	}
 
 	results = bulk(t, h, map[string]any{"method": "PATCH", "path": "/Users/" + id, "version": etag, "data": patch})

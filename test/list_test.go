@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/marcelom97/scimgateway/internal/testutil"
@@ -123,8 +122,18 @@ func TestListVersionIsTheETag(t *testing.T) {
 	h := newSecurityGateway(t, testutil.NewMemoryPlugin("sec"), nil)
 	id := createUser(t, h, "sec", map[string]any{"userName": "alice"})
 
-	etag := send(t, h, "GET", "/sec/Users/"+id, nil).Header().Get("ETag")
-	want := strings.Trim(strings.TrimPrefix(etag, "W/"), `"`)
+	got := send(t, h, "GET", "/sec/Users/"+id, nil)
+	want := got.Header().Get("ETag")
+
+	// RFC 7643 section 3.1: version "MUST be the same as the ETag HTTP response header"
+	if v := decodeBody(t, got)["meta"].(map[string]any)["version"]; v != want {
+		t.Errorf("GET meta.version = %v, want the ETag %v", v, want)
+	}
+	patch := map[string]any{"schemas": []string{scim.SchemaPatchOp}, "Operations": []any{
+		map[string]any{"op": "replace", "path": "displayName", "value": "x"},
+	}}
+	wantStatus(t, send(t, h, "PATCH", "/sec/Users/"+id, patch, "If-Match", want), http.StatusOK)
+	want = send(t, h, "GET", "/sec/Users/"+id, nil).Header().Get("ETag")
 
 	versionIn := func(rec *httptest.ResponseRecorder) any {
 		resources, _ := decodeBody(t, rec)["Resources"].([]any)

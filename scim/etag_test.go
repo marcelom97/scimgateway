@@ -147,8 +147,9 @@ func TestUpdateResourceVersion(t *testing.T) {
 
 	UpdateResourceVersion(meta, etag)
 
-	if meta.Version != `abc123` {
-		t.Errorf("Version = %v, want abc123", meta.Version)
+	// RFC 7643 section 3.1: the version is the same as the ETag header
+	if meta.Version != etag {
+		t.Errorf("Version = %v, want %v", meta.Version, etag)
 	}
 
 	// Test with nil meta
