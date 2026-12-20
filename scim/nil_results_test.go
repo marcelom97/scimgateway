@@ -60,7 +60,8 @@ func TestNilResultsFromPluginsDoNotPanic(t *testing.T) {
 				}()
 				w := httptest.NewRecorder()
 				srv.ServeHTTP(w, httptest.NewRequest(req.method, req.path, strings.NewReader(req.body)))
-				if w.Code != http.StatusNotFound && !(req.method == "DELETE" && w.Code == http.StatusNoContent) {
+				deleted := req.method == "DELETE" && w.Code == http.StatusNoContent
+				if w.Code != http.StatusNotFound && !deleted {
 					t.Errorf("nilList=%v %s %s: status %d, want 404", nilList, req.method, req.path, w.Code)
 				}
 			}()
