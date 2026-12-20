@@ -367,18 +367,23 @@ func (qb *QueryBuilder) buildOrderClause(sortBy string, sortOrder string) string
 	}
 
 	sqlPath := qb.getSQLPath(sortBy)
-	if sqlPath == "" {
-		// A multi-valued attribute: the in-memory query sorts by its first value
+	if sqlPath == "" || !qb.isStringAttribute(sortBy) {
+		// A multi-valued attribute, which sorts by its primary value, or one
+		// that is not a string, whose JSON text would sort wrongly: the
+		// in-memory query sorts it
 		qb.untranslated = true
 		return "ORDER BY created_at ASC, id ASC"
 	}
-	direction := "ASC"
-	if strings.EqualFold(sortOrder, "descending") {
-		direction = "DESC"
-	}
 
-	// Rows with equal keys are ordered too, so pages do not overlap
-	return fmt.Sprintf("ORDER BY %s %s NULLS LAST, created_at ASC, id ASC", sqlPath, direction)
+	// As the gateway sorts (RFC 7644 section 3.4.2.3): without case, in code
+	// point order, and a resource with no value last if ascending and first
+	// if descending. Rows with equal keys are ordered too, so pages do not
+	// overlap.
+	direction := "ASC NULLS LAST"
+	if strings.EqualFold(sortOrder, "descending") {
+		direction = "DESC NULLS FIRST"
+	}
+	return fmt.Sprintf(`ORDER BY NULLIF(LOWER(%s), '') COLLATE "C" %s, created_at ASC, id ASC`, sqlPath, direction)
 }
 
 // buildPaginationClause constructs the LIMIT and OFFSET clause
@@ -458,6 +463,24 @@ func canonicalPath(parts []string) ([]string, bool) {
 	return out, true
 }
 
+// isStringAttribute reports whether a path names a string attribute: a mapped
+// text column, or a string in the stored resource
+func (qb *QueryBuilder) isStringAttribute(attrPath string) bool {
+	if _, ok := qb.attrMapping[strings.ToLower(attrPath)]; ok {
+		return true
+	}
+	types := resourceTypes
+	var attr attributeType
+	for _, part := range strings.Split(attrPath, ".") {
+		found, ok := findAttribute(types, part)
+		if !ok {
+			return false
+		}
+		attr, types = found, []reflect.Type{found.typ}
+	}
+	return attr.typ != nil && attr.typ.Kind() == reflect.String
+}
+
 // isComplexAttribute reports whether a path names a complex attribute of the
 // stored resource, such as name or meta
 func isComplexAttribute(attrPath string) bool {
@@ -476,6 +499,9 @@ func isComplexAttribute(attrPath string) bool {
 // findAttribute looks a name up among the JSON fields of struct types
 func findAttribute(types []reflect.Type, name string) (attributeType, bool) {
 	for _, t := range types {
+		if t.Kind() != reflect.Struct {
+			continue // a simple attribute has no sub-attributes
+		}
 		for i := 0; i < t.NumField(); i++ {
 			field := t.Field(i)
 			tag := strings.Split(field.Tag.Get("json"), ",")[0]

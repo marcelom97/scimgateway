@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/marcelom97/scimgateway"
@@ -120,6 +122,53 @@ func TestPostgresRenameKeepsUserNameUnique(t *testing.T) {
 		h.ServeHTTP(rec, httptest.NewRequest(req.method, "/pg/Users/"+bob, bytes.NewReader(data)))
 		if rec.Code != http.StatusConflict {
 			t.Errorf("%s renaming bob to alice: %d %s, want 409", req.method, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// Creates that run at the same time both passed the uniqueness check before
+// inserting, so a userName or displayName could be stored twice. A unique
+// index decides, and the loser gets 409 uniqueness.
+func TestPostgresConcurrentCreatesKeepNamesUnique(t *testing.T) {
+	h := postgresGateway(t)
+	for _, tc := range []struct{ path, body string }{
+		{"/pg/Users", `{"userName":"Same.Name"}`},
+		{"/pg/Groups", `{"displayName":"Same Group"}`},
+	} {
+		const n = 8
+		codes := make(chan int, n)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := range n {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				body := tc.body
+				if i%2 == 1 {
+					body = strings.ToLower(body) // userName is unique without case
+				}
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, httptest.NewRequest("POST", tc.path, strings.NewReader(body)))
+				codes <- rec.Code
+			}()
+		}
+		close(start)
+		wg.Wait()
+		close(codes)
+		created, conflicts := 0, 0
+		for code := range codes {
+			switch code {
+			case http.StatusCreated:
+				created++
+			case http.StatusConflict:
+				conflicts++
+			default:
+				t.Errorf("%s: unexpected status %d", tc.path, code)
+			}
+		}
+		if created != 1 || conflicts != n-1 {
+			t.Errorf("%s: %d created, %d conflicts; want 1 and %d", tc.path, created, conflicts, n-1)
 		}
 	}
 }

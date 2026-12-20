@@ -15,9 +15,11 @@ func TestQueryBuilderSortByCannotInjectSQL(t *testing.T) {
 	qb := NewQueryBuilder("users", "data", UserAttributeMapping)
 	query, _ := qb.Build(scim.QueryParams{SortBy: "x' ASC; DELETE FROM groups; --"})
 
-	want := `ORDER BY data->>'x'' ASC; DELETE FROM groups; --' ASC NULLS LAST`
-	if !strings.Contains(query, want) {
-		t.Errorf("sortBy was not quoted as one literal:\n got %s\nwant it to contain %s", query, want)
+	// An attribute the stored resource does not have is sorted in memory, so
+	// the client's text never reaches SQL; getSQLPath quotes it anyway (see
+	// TestGetSQLPathQuotesEachSegment)
+	if qb.Translated() || strings.Contains(query, "DELETE") {
+		t.Errorf("sortBy reached SQL: %s", query)
 	}
 }
 
@@ -168,5 +170,52 @@ func TestQueryBuilderPresentOnComplexAttributeFallsBack(t *testing.T) {
 	qb := NewQueryBuilder("users", "data", UserAttributeMapping)
 	if qb.Build(scim.QueryParams{Filter: `name.familyName pr`}); !qb.Translated() {
 		t.Error("name.familyName pr: not translated")
+	}
+}
+
+// RFC 7644 section 3.4.2.3, as the gateway sorts: strings without case in
+// code point order, no value (or "") last when ascending and first when
+// descending. Other types sort in memory, as JSON text would misorder them.
+func TestQueryBuilderSortMatchesTheGateway(t *testing.T) {
+	cases := []struct{ sortBy, order, want string }{
+		{"title", "ascending", `ORDER BY NULLIF(LOWER(data->>'title'), '') COLLATE "C" ASC NULLS LAST, created_at ASC, id ASC`},
+		{"title", "descending", `ORDER BY NULLIF(LOWER(data->>'title'), '') COLLATE "C" DESC NULLS FIRST, created_at ASC, id ASC`},
+		{"Name.FamilyName", "", `ORDER BY NULLIF(LOWER(data->'name'->>'familyName'), '') COLLATE "C" ASC NULLS LAST, created_at ASC, id ASC`},
+		{"userName", "", `ORDER BY NULLIF(LOWER(username), '') COLLATE "C" ASC NULLS LAST, created_at ASC, id ASC`},
+	}
+	for _, c := range cases {
+		qb := NewQueryBuilder("users", "data", UserAttributeMapping)
+		query, _ := qb.Build(scim.QueryParams{SortBy: c.sortBy, SortOrder: c.order})
+		if !qb.Translated() || !strings.HasSuffix(query, c.want) {
+			t.Errorf("sortBy=%s %s:\n got %s\nwant suffix %s", c.sortBy, c.order, query, c.want)
+		}
+	}
+	for _, sortBy := range []string{"active", "meta.created", "nosuch"} {
+		qb := NewQueryBuilder("users", "data", UserAttributeMapping)
+		if qb.Build(scim.QueryParams{SortBy: sortBy}); qb.Translated() {
+			t.Errorf("sortBy=%s: translated to SQL", sortBy)
+		}
+	}
+}
+
+// A path that goes on past a simple attribute, such as userName.foo, looked
+// for fields of a string type and panicked
+func TestQueryBuilderPathPastSimpleAttributeDoesNotPanic(t *testing.T) {
+	for _, params := range []scim.QueryParams{
+		{Filter: `userName.foo pr`},
+		{Filter: `title.x.y pr`},
+		{Filter: `name.familyName.x eq "a"`},
+		{SortBy: "userName.foo"},
+		{SortBy: "title.x"},
+		{SortBy: "meta.created.x"},
+	} {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("%+v: panic: %v", params, r)
+				}
+			}()
+			NewQueryBuilder("users", "data", UserAttributeMapping).Build(params)
+		}()
 	}
 }

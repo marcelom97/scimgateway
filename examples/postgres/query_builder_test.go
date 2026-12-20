@@ -79,7 +79,7 @@ func TestQueryBuilder_Build(t *testing.T) {
 				SortBy:    "userName",
 				SortOrder: "ascending",
 			},
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE data->>'active' = ? ORDER BY username ASC NULLS LAST, created_at ASC, id ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE data->>'active' = ? ORDER BY NULLIF(LOWER(username), '') COLLATE \"C\" ASC NULLS LAST, created_at ASC, id ASC",
 			wantArgs: []any{"true"},
 		},
 		{
@@ -91,7 +91,7 @@ func TestQueryBuilder_Build(t *testing.T) {
 				SortBy:    "userName",
 				SortOrder: "descending",
 			},
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY username DESC NULLS LAST, created_at ASC, id ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY NULLIF(LOWER(username), '') COLLATE \"C\" DESC NULLS FIRST, created_at ASC, id ASC",
 			wantArgs: []any{},
 		},
 		{
@@ -129,7 +129,7 @@ func TestQueryBuilder_Build(t *testing.T) {
 				StartIndex: 21,
 				Count:      20,
 			},
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY username ASC NULLS LAST, created_at ASC, id ASC LIMIT 20 OFFSET 20",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY NULLIF(LOWER(username), '') COLLATE \"C\" ASC NULLS LAST, created_at ASC, id ASC LIMIT 20 OFFSET 20",
 			wantArgs: []any{"john%"},
 		},
 	}
@@ -486,25 +486,25 @@ func TestQueryBuilder_SortingNestedAttributes(t *testing.T) {
 			name:      "sort by direct column",
 			sortBy:    "userName",
 			sortOrder: "ascending",
-			wantSQL:   "SELECT id, username, data, created_at, updated_at FROM users ORDER BY username ASC NULLS LAST, created_at ASC, id ASC",
+			wantSQL:   "SELECT id, username, data, created_at, updated_at FROM users ORDER BY NULLIF(LOWER(username), '') COLLATE \"C\" ASC NULLS LAST, created_at ASC, id ASC",
 		},
 		{
 			name:      "sort by nested attribute ascending",
 			sortBy:    "name.familyName",
 			sortOrder: "ascending",
-			wantSQL:   "SELECT id, username, data, created_at, updated_at FROM users ORDER BY data->'name'->>'familyName' ASC NULLS LAST, created_at ASC, id ASC",
+			wantSQL:   "SELECT id, username, data, created_at, updated_at FROM users ORDER BY NULLIF(LOWER(data->'name'->>'familyName'), '') COLLATE \"C\" ASC NULLS LAST, created_at ASC, id ASC",
 		},
 		{
 			name:      "sort by nested attribute descending",
 			sortBy:    "name.givenName",
 			sortOrder: "descending",
-			wantSQL:   "SELECT id, username, data, created_at, updated_at FROM users ORDER BY data->'name'->>'givenName' DESC NULLS LAST, created_at ASC, id ASC",
+			wantSQL:   "SELECT id, username, data, created_at, updated_at FROM users ORDER BY NULLIF(LOWER(data->'name'->>'givenName'), '') COLLATE \"C\" DESC NULLS FIRST, created_at ASC, id ASC",
 		},
 		{
 			name:      "sort by JSONB field",
 			sortBy:    "active",
 			sortOrder: "ascending",
-			wantSQL:   "SELECT id, username, data, created_at, updated_at FROM users ORDER BY data->>'active' ASC NULLS LAST, created_at ASC, id ASC",
+			wantSQL:   "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC", // a boolean sorts in memory
 		},
 	}
 

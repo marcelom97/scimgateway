@@ -5,15 +5,15 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 	"github.com/marcelom97/scimgateway/scim"
-
-	_ "github.com/lib/pq"
 )
 
 // PostgresPlugin implements a PostgreSQL-backed SCIM plugin
@@ -171,6 +171,10 @@ func (p *PostgresPlugin) initSchema() error {
 			updated_at TIMESTAMPTZ NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_users_username ON users(username)`,
+		// userName is unique without case (RFC 7643 section 4.1.1). The index
+		// decides between concurrent writes, which the checks before an
+		// INSERT or UPDATE cannot. Creating it fails if duplicates exist.
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_unique ON users(LOWER(username))`,
 		// GIN index for efficient JSONB queries
 		`CREATE INDEX IF NOT EXISTS idx_users_data ON users USING GIN(data)`,
 		`CREATE TABLE IF NOT EXISTS groups (
@@ -181,6 +185,7 @@ func (p *PostgresPlugin) initSchema() error {
 			updated_at TIMESTAMPTZ NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_groups_display_name ON groups(display_name)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_groups_display_name_unique ON groups(LOWER(display_name))`,
 		// GIN index for efficient JSONB queries
 		`CREATE INDEX IF NOT EXISTS idx_groups_data ON groups USING GIN(data)`,
 	}
@@ -302,6 +307,9 @@ func (p *PostgresPlugin) CreateUser(ctx context.Context, user *scim.User) (*scim
 
 	userData := UserData{User: user}
 	if _, err := p.db.ExecContext(ctx, query, user.ID, user.UserName, userData, now, now); err != nil {
+		if isUniqueViolation(err) {
+			return nil, scim.ErrUniqueness(fmt.Sprintf("userName '%s' already exists", user.UserName))
+		}
 		return nil, internalError("failed to insert user", err)
 	}
 
@@ -356,6 +364,9 @@ func (p *PostgresPlugin) ModifyUser(ctx context.Context, id string, patch *scim.
 
 	userData := UserData{User: user}
 	if _, err := p.db.ExecContext(ctx, query, user.UserName, userData, now, id); err != nil {
+		if isUniqueViolation(err) {
+			return scim.ErrUniqueness(fmt.Sprintf("userName '%s' already exists", user.UserName))
+		}
 		return internalError("failed to update user", err)
 	}
 
@@ -466,6 +477,9 @@ func (p *PostgresPlugin) CreateGroup(ctx context.Context, group *scim.Group) (*s
 
 	groupData := GroupData{Group: group}
 	if _, err := p.db.ExecContext(ctx, query, group.ID, group.DisplayName, groupData, now, now); err != nil {
+		if isUniqueViolation(err) {
+			return nil, scim.ErrUniqueness(fmt.Sprintf("displayName '%s' already exists", group.DisplayName))
+		}
 		return nil, internalError("failed to insert group", err)
 	}
 
@@ -520,6 +534,9 @@ func (p *PostgresPlugin) ModifyGroup(ctx context.Context, id string, patch *scim
 
 	groupData := GroupData{Group: group}
 	if _, err := p.db.ExecContext(ctx, query, group.DisplayName, groupData, now, id); err != nil {
+		if isUniqueViolation(err) {
+			return scim.ErrUniqueness(fmt.Sprintf("displayName '%s' already exists", group.DisplayName))
+		}
 		return internalError("failed to update group", err)
 	}
 
@@ -559,6 +576,12 @@ func (p *PostgresPlugin) HealthCheck(ctx context.Context) error {
 // internalError logs a database error for the operator and returns an error
 // whose text is safe to send to clients. The gateway sends the detail of a
 // *scim.SCIMError as it is, and database errors can name hosts, tables and queries.
+// isUniqueViolation reports whether a write failed on a unique index
+func isUniqueViolation(err error) bool {
+	var pqErr *pq.Error
+	return errors.As(err, &pqErr) && pqErr.Code == "23505"
+}
+
 func internalError(action string, err error) error {
 	log.Printf("%s: %v", action, err)
 	return scim.ErrInternalServer(action)
