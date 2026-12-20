@@ -95,3 +95,29 @@ func TestPostgresListPagesOnceWithTotal(t *testing.T) {
 		t.Errorf("value path filter: totalResults=%v resources=%d, want 10 and 5", valuePath["totalResults"], len(resources))
 	}
 }
+
+// PUT is applied through ModifyUser, which did not check that the new
+// userName was free, so two users could share one
+func TestPostgresRenameKeepsUserNameUnique(t *testing.T) {
+	h := postgresGateway(t)
+	pgRequest(t, h, "POST", "/pg/Users", map[string]any{"userName": "alice"})
+	bob := pgRequest(t, h, "POST", "/pg/Users", map[string]any{"userName": "bob"})["id"].(string)
+
+	for _, req := range []struct {
+		method string
+		body   any
+	}{
+		{"PUT", map[string]any{"userName": "alice"}},
+		{"PATCH", map[string]any{
+			"schemas":    []string{"urn:ietf:params:scim:api:messages:2.0:PatchOp"},
+			"Operations": []any{map[string]any{"op": "replace", "path": "userName", "value": "alice"}},
+		}},
+	} {
+		data, _ := json.Marshal(req.body)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(req.method, "/pg/Users/"+bob, bytes.NewReader(data)))
+		if rec.Code != http.StatusConflict {
+			t.Errorf("%s renaming bob to alice: %d %s, want 409", req.method, rec.Code, rec.Body.String())
+		}
+	}
+}

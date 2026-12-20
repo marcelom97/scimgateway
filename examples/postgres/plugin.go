@@ -337,6 +337,15 @@ func (p *PostgresPlugin) ModifyUser(ctx context.Context, id string, patch *scim.
 		return err // a *scim.SCIMError with the right status and scimType
 	}
 
+	// A PATCH or a PUT can rename the user: keep userName unique, as CreateUser does
+	var taken bool
+	if err := p.db.GetContext(ctx, &taken, "SELECT EXISTS(SELECT 1 FROM users WHERE username = $1 AND id <> $2)", user.UserName, id); err != nil {
+		return internalError("failed to check existing userName", err)
+	}
+	if taken {
+		return scim.ErrUniqueness(fmt.Sprintf("userName '%s' already exists", user.UserName))
+	}
+
 	// Update metadata
 	now := time.Now()
 	user.Meta.LastModified = &now
@@ -490,6 +499,15 @@ func (p *PostgresPlugin) ModifyGroup(ctx context.Context, id string, patch *scim
 	patcher := scim.NewPatchProcessor()
 	if err := patcher.ApplyPatch(group, patch); err != nil {
 		return err // a *scim.SCIMError with the right status and scimType
+	}
+
+	// A PATCH or a PUT can rename the group: keep displayName unique, as CreateGroup does
+	var taken bool
+	if err := p.db.GetContext(ctx, &taken, "SELECT EXISTS(SELECT 1 FROM groups WHERE display_name = $1 AND id <> $2)", group.DisplayName, id); err != nil {
+		return internalError("failed to check existing displayName", err)
+	}
+	if taken {
+		return scim.ErrUniqueness(fmt.Sprintf("displayName '%s' already exists", group.DisplayName))
 	}
 
 	// Update metadata
