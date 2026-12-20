@@ -7,13 +7,19 @@ jobs:
 
     runs-on: ubuntu-latest
 
+    # The oldest Go that go.mod allows, and the latest release
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.25.x', 'stable']
+
     steps:
       - uses: actions/checkout@v5
 
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
-          go-version-file: go.mod
+          go-version: ${{ matrix.go }}
 
       - name: Install Dependencies
         run: go mod download
@@ -52,10 +58,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # Current Go: govulncheck needs it, and it reports vulnerabilities in
+      # the standard library that users of an older Go must fix themselves
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
-          go-version-file: ${{ matrix.module }}/go.mod
+          go-version: stable
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
