@@ -2,8 +2,10 @@ package scim
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"slices"
+	"strings"
 )
 
 const (
@@ -67,63 +69,83 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin Plu
 	}
 
 	pluginName := r.PathValue("plugin")
+	searchUsers, searchGroups := searchScope(r.URL.Path)
 
-	// Search across both Users and Groups
-	var allResources []any
-
-	// Get users
-	usersResp, err := plugin.GetUsers(r.Context(), params)
-	if err != nil {
-		s.logSearchError(r, err)
+	// Each resource type is asked for its first startIndex-1+count matches,
+	// sorted, so that the requested page can be cut from their combination
+	fetch := params
+	fetch.StartIndex = 1
+	fetch.Count = params.Count
+	if params.StartIndex-1 > math.MaxInt-params.Count {
+		fetch.Count = math.MaxInt
 	} else {
-		for _, user := range usersResp.Resources {
-			allResources = append(allResources, s.prepareUser(user, pluginName))
+		fetch.Count += params.StartIndex - 1
+	}
+	fetch.Attributes, fetch.ExcludedAttr = nil, nil
+
+	resources := []any{}
+	total := 0
+
+	if searchUsers {
+		users, err := plugin.GetUsers(r.Context(), fetch)
+		if err != nil {
+			s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
+			return
+		}
+		total += users.TotalResults
+		for _, user := range users.Resources {
+			resources = append(resources, s.versioned(s.prepareUser(user, pluginName)))
 		}
 	}
 
-	// Get groups
-	groupsResp, err := plugin.GetGroups(r.Context(), params)
-	if err != nil {
-		s.logSearchError(r, err)
-	} else {
-		for _, group := range groupsResp.Resources {
-			allResources = append(allResources, s.prepareGroup(group, pluginName))
+	if searchGroups {
+		groups, err := plugin.GetGroups(r.Context(), fetch)
+		if err != nil {
+			s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
+			return
+		}
+		total += groups.TotalResults
+		for _, group := range groups.Resources {
+			resources = append(resources, s.versioned(s.prepareGroup(group, pluginName)))
 		}
 	}
 
-	// Apply filtering, sorting, and pagination to combined results
-	filtered, err := FilterByFilter(allResources, params.Filter)
-	if err != nil {
-		s.handler.WriteError(w, http.StatusBadRequest, err.Error(), "invalidFilter")
-		return
+	if searchUsers && searchGroups && params.SortBy != "" {
+		resources = SortResources(resources, params.SortBy, params.SortOrder)
 	}
-
-	sorted := SortResources(filtered, params.SortBy, params.SortOrder)
-	paged, startIndex, itemsPerPage := ApplyPagination(sorted, params.StartIndex, params.Count)
+	page := pageBounds(resources, params.StartIndex, params.Count)
 
 	// Apply attribute selection
 	selector := NewAttributeSelector(params.Attributes, params.ExcludedAttr)
-	resources, err := selector.FilterResources(paged)
+	selected, err := selector.FilterResources(page)
 	if err != nil {
 		s.handler.WriteError(w, http.StatusInternalServerError, "Failed to select attributes", "")
 		return
 	}
+	if selected == nil {
+		selected = []any{}
+	}
 
 	response := &ListResponse[any]{
 		Schemas:      []string{SchemaListResponse},
-		TotalResults: len(filtered),
-		StartIndex:   startIndex,
-		ItemsPerPage: itemsPerPage,
-		Resources:    resources,
+		TotalResults: total,
+		StartIndex:   params.StartIndex,
+		ItemsPerPage: len(selected),
+		Resources:    selected,
 	}
 
 	s.handler.WriteJSON(w, http.StatusOK, response)
 }
 
-// logSearchError logs a plugin error that search leaves out of its results.
-// A *SCIMError, such as an invalid filter, is the client's mistake and is not logged.
-func (s *Server) logSearchError(r *http.Request, err error) {
-	if _, ok := asSCIMError(err); !ok {
-		s.logPluginError(r, err, http.StatusInternalServerError)
+// searchScope returns the resource types a search request covers: a search on
+// /Users or /Groups is scoped to that type (RFC 7644 section 3.4.3)
+func searchScope(path string) (users, groups bool) {
+	switch {
+	case strings.HasSuffix(path, "/Users/.search"):
+		return true, false
+	case strings.HasSuffix(path, "/Groups/.search"):
+		return false, true
+	default:
+		return true, true
 	}
 }

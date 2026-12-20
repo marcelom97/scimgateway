@@ -20,6 +20,12 @@ func NewAdapter(plugin Plugin) *Adapter {
 // GetUsers implements scim.PluginGetter
 // The adapter applies SCIM protocol operations (filtering, pagination, attribute selection)
 func (a *Adapter) GetUsers(ctx context.Context, params scim.QueryParams) (*scim.ListResponse[*scim.User], error) {
+	// A plugin that filters, sorts and pages itself returns the page as it is
+	if querier, ok := a.plugin.(scim.UserQuerier); ok {
+		list, err := querier.QueryUsers(ctx, params)
+		return completeList(params, list, err)
+	}
+
 	// Get raw data from plugin
 	users, err := a.plugin.GetUsers(ctx, params)
 	if err != nil {
@@ -53,6 +59,12 @@ func (a *Adapter) DeleteUser(ctx context.Context, id string) error {
 // GetGroups implements scim.PluginGetter
 // The adapter applies SCIM protocol operations (filtering, pagination, attribute selection)
 func (a *Adapter) GetGroups(ctx context.Context, params scim.QueryParams) (*scim.ListResponse[*scim.Group], error) {
+	// A plugin that filters, sorts and pages itself returns the page as it is
+	if querier, ok := a.plugin.(scim.GroupQuerier); ok {
+		list, err := querier.QueryGroups(ctx, params)
+		return completeList(params, list, err)
+	}
+
 	// Get raw data from plugin
 	groups, err := a.plugin.GetGroups(ctx, params)
 	if err != nil {
@@ -145,4 +157,29 @@ func (am *AdaptedManager) AuthenticationSchemes(pluginName string) []scim.Authen
 		})
 	}
 	return result
+}
+
+// completeList fills in the fields of a querier's list response that the
+// plugin may leave out: the schema, the start index, the page size and an
+// empty page
+func completeList[T any](params scim.QueryParams, list *scim.ListResponse[T], err error) (*scim.ListResponse[T], error) {
+	if err != nil {
+		return nil, err
+	}
+	if list == nil {
+		list = &scim.ListResponse[T]{}
+	}
+	if len(list.Schemas) == 0 {
+		list.Schemas = []string{scim.SchemaListResponse}
+	}
+	if list.Resources == nil {
+		list.Resources = []T{}
+	}
+	if list.StartIndex == 0 {
+		list.StartIndex = max(params.StartIndex, 1)
+	}
+	if list.ItemsPerPage == 0 {
+		list.ItemsPerPage = len(list.Resources)
+	}
+	return list, nil
 }

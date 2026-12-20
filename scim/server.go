@@ -394,6 +394,7 @@ func (s *Server) getUsers(w http.ResponseWriter, r *http.Request, plugin PluginG
 	users := make([]*User, len(response.Resources))
 	for i, user := range response.Resources {
 		users[i] = s.prepareUser(user, pluginName)
+		s.versioned(users[i])
 	}
 	prepared := *response
 	prepared.Resources = users
@@ -688,6 +689,7 @@ func (s *Server) getGroups(w http.ResponseWriter, r *http.Request, plugin Plugin
 	groups := make([]*Group, len(response.Resources))
 	for i, group := range response.Resources {
 		groups[i] = s.prepareGroup(group, pluginName)
+		s.versioned(groups[i])
 	}
 	prepared := *response
 	prepared.Resources = groups

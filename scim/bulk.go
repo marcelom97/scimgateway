@@ -225,7 +225,7 @@ func (s *Server) bulkCreateUser(r *http.Request, plugin PluginGetter, op BulkOpe
 
 	resp.Status = "201"
 	resp.Location = s.handler.GetResourceLocation(pluginName, "Users", created.ID)
-	resp.Response = s.prepareUser(created, pluginName)
+	resp.Response = s.versioned(s.prepareUser(created, pluginName))
 	return resp
 }
 
@@ -257,7 +257,7 @@ func (s *Server) bulkCreateGroup(r *http.Request, plugin PluginGetter, op BulkOp
 
 	resp.Status = "201"
 	resp.Location = s.handler.GetResourceLocation(pluginName, "Groups", created.ID)
-	resp.Response = s.prepareGroup(created, pluginName)
+	resp.Response = s.versioned(s.prepareGroup(created, pluginName))
 	return resp
 }
 

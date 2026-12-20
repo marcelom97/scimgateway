@@ -43,6 +43,29 @@ func (s *Server) prepareMeta(meta *Meta, pluginName, resourceType, id string) *M
 	return &prepared
 }
 
+// versioned sets meta.version of a resource prepared for the client to its
+// ETag (RFC 7643 section 3.1), and returns the resource
+func (s *Server) versioned(resource any) any {
+	var meta *Meta
+	switch r := resource.(type) {
+	case *User:
+		if r != nil {
+			meta = r.Meta
+		}
+	case *Group:
+		if r != nil {
+			meta = r.Meta
+		}
+	}
+	if meta == nil {
+		return resource
+	}
+	if etag, err := s.etagGen.Generate(resource); err == nil {
+		UpdateResourceVersion(meta, etag)
+	}
+	return resource
+}
+
 // handlePluginError writes the response for an error a plugin returned.
 //
 // A *SCIMError, also when wrapped, is sent as it is. Any other error is logged,
