@@ -138,3 +138,19 @@ func TestQueryBuilderSortHasATieBreaker(t *testing.T) {
 		t.Errorf("no tie-breaker: %s", query)
 	}
 }
+
+// RFC 7644 section 3.4.2.3 allows sorting by a multi-valued attribute. It has
+// no SQL path here, so the in-memory query sorts by its first value; writing
+// ORDER BY with an empty expression was a syntax error.
+func TestQueryBuilderSortByMultiValuedFallsBack(t *testing.T) {
+	for _, sortBy := range []string{"emails", "emails.value", "schemas", "addresses.locality", "members"} {
+		qb := NewQueryBuilder("users", "data", UserAttributeMapping)
+		query, _ := qb.Build(scim.QueryParams{SortBy: sortBy})
+		if qb.Translated() {
+			t.Errorf("sortBy=%s: translated to SQL: %s", sortBy, query)
+		}
+		if strings.Contains(query, "ORDER BY  ") || strings.Contains(query, "BY ASC") {
+			t.Errorf("sortBy=%s: empty sort expression: %s", sortBy, query)
+		}
+	}
+}

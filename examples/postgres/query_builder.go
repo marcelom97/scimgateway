@@ -359,6 +359,11 @@ func (qb *QueryBuilder) buildOrderClause(sortBy string, sortOrder string) string
 	}
 
 	sqlPath := qb.getSQLPath(sortBy)
+	if sqlPath == "" {
+		// A multi-valued attribute: the in-memory query sorts by its first value
+		qb.untranslated = true
+		return "ORDER BY created_at ASC, id ASC"
+	}
 	direction := "ASC"
 	if strings.EqualFold(sortOrder, "descending") {
 		direction = "DESC"
