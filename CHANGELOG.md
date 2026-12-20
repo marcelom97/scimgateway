@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.3.0] - 2026-12-20
+
+
+## Changelog
+### Features
+* feat(scim): parse and evaluate filters as RFC 7644 specifies (@marcelom97)
+* feat(scim): serve discovery as RFC 7644 section 4 specifies (@marcelom97)
+* feat: make the request limits configurable (@marcelom97)
+### Bug Fixes
+* fix(postgres): leave pr on complex attributes to the gateway (@marcelom97)
+* fix(postgres): make SQL filters match the gateway's (@marcelom97)
+* fix(postgres): sort by multi-valued attributes in memory (@marcelom97)
+* fix(scim): accept schema-qualified names in attribute selection (@marcelom97)
+* fix(scim): evaluate filters on embedded and custom-JSON resources (@marcelom97)
+* fix(scim): null, presence and JSON-form comparisons in filters (@marcelom97)
+* fix(scim): sort without case, keep list order stable, honour count=0 (@marcelom97)
+* fix: accept any userName, and fix location, active and empty lists (@marcelom97)
+
+**Full Changelog**: https://github.com/marcelom97/scimgateway/compare/v1.2.0...v1.3.0
+
+[v1.3.0]: https://github.com/marcelom97/scimgateway/compare/v1.2.0...v1.3.0
+
+
 ## [v1.2.0] - 2026-12-20
 
 ### Highlights
