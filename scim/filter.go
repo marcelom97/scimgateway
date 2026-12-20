@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -357,6 +358,42 @@ func closingQuote(input string, open int) (int, error) {
 	return 0, fmt.Errorf("unterminated string at position %d", open)
 }
 
+// escapeLoneBackslashes escapes each backslash of a quoted JSON string that
+// does not start a valid JSON escape, so that it decodes as itself
+func escapeLoneBackslashes(quoted string) string {
+	var b strings.Builder
+	for i := 0; i < len(quoted); i++ {
+		if quoted[i] != '\\' {
+			b.WriteByte(quoted[i])
+			continue
+		}
+		next := byte(0)
+		if i+1 < len(quoted)-1 { // the last byte is the closing quote
+			next = quoted[i+1]
+		}
+		switch {
+		case next != 0 && strings.IndexByte(`"\\/bfnrt`, next) >= 0:
+			b.WriteString(quoted[i : i+2])
+			i++
+		case next == 'u' && i+6 < len(quoted) && isHex(quoted[i+2:i+6]):
+			b.WriteString(quoted[i : i+6])
+			i += 5
+		default:
+			b.WriteString(`\\`) // an escaped backslash
+		}
+	}
+	return b.String()
+}
+
+func isHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", rune(s[i])) {
+			return false
+		}
+	}
+	return true
+}
+
 // validateAttributeName checks a name outside value filters: ATTRNAME
 // sub-attributes separated by dots, optionally after a schema URN
 func validateAttributeName(name string) error {
@@ -417,9 +454,15 @@ func (p *FilterParser) parseValue() (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		raw := p.input[p.pos : end+1]
 		var value string
-		if err := json.Unmarshal([]byte(p.input[p.pos:end+1]), &value); err != nil {
-			return nil, fmt.Errorf("invalid string at position %d", p.pos)
+		if err := json.Unmarshal([]byte(raw), &value); err != nil {
+			// Clients send Windows account names such as "DOMAIN\user"
+			// unescaped, which v1.2.0 accepted: a backslash that starts no
+			// JSON escape is kept as it is
+			if err := json.Unmarshal([]byte(escapeLoneBackslashes(raw)), &value); err != nil {
+				return nil, fmt.Errorf("invalid string at position %d", p.pos)
+			}
 		}
 		p.pos = end + 1
 		return value, nil
@@ -462,14 +505,20 @@ func (p *FilterParser) parseValue() (any, error) {
 // multi-valued attribute it matches when any value does (RFC 7644 section
 // 3.4.2.2), and a complex value is compared by its "value" sub-attribute.
 func (ae *AttributeExpression) Matches(resource any) bool {
+	// pr, and eq or ne with null, ask whether the attribute has a value:
+	// x eq null is not (x pr), and x ne null is x pr
+	if ae.Operator == "pr" || (ae.Value == nil && (ae.Operator == "eq" || ae.Operator == "ne")) {
+		values, ok := attributeValuesFor(resource, ae.AttributePath, true)
+		present := ok && slices.ContainsFunc(values, isPresent)
+		return present == (ae.Operator != "eq")
+	}
+
 	values, ok := attributeValues(resource, ae.AttributePath)
 	if !ok {
 		return false
 	}
 
 	switch ae.Operator {
-	case "pr":
-		return slices.ContainsFunc(values, isPresent)
 	case "ne":
 		return !slices.ContainsFunc(values, func(v any) bool { return compareEqual(simpleValue(v), ae.Value) })
 	}
@@ -576,6 +625,12 @@ func splitFilterPath(path string) (filterPath, bool) {
 // attributeValues returns the values a path selects in a resource. Values of
 // multi-valued attributes are flattened, so a comparison applies to each.
 func attributeValues(resource any, path string) ([]any, bool) {
+	return attributeValuesFor(resource, path, false)
+}
+
+// attributeValuesFor is attributeValues; for presence it also leaves out
+// the zero values of fields tagged omitempty, which the JSON form omits
+func attributeValuesFor(resource any, path string, presence bool) ([]any, bool) {
 	fp, ok := splitFilterPath(path)
 	if !ok {
 		return nil, false
@@ -583,10 +638,10 @@ func attributeValues(resource any, path string) ([]any, bool) {
 
 	values := []any{resource}
 	if fp.schema != "" {
-		values = step(values, fp.schema)
+		values = step(values, fp.schema, presence)
 	}
 	for _, attr := range fp.attrs {
-		values = step(values, attr)
+		values = step(values, attr, presence)
 	}
 
 	if fp.filter != "" {
@@ -604,14 +659,15 @@ func attributeValues(resource any, path string) ([]any, bool) {
 	}
 
 	if fp.sub != "" {
-		values = step(values, fp.sub)
+		values = step(values, fp.sub, presence)
 	}
 	return values, true
 }
 
 // step returns the attribute name of each value: a struct field by its JSON
-// name or a map key, both case-insensitive. Lists are flattened.
-func step(values []any, name string) []any {
+// name or a map key, both case-insensitive. Lists are flattened. For presence,
+// the zero value of a field tagged omitempty is left out.
+func step(values []any, name string, presence bool) []any {
 	var out []any
 	for _, v := range values {
 		rv := reflect.ValueOf(v)
@@ -635,7 +691,11 @@ func step(values []any, name string) []any {
 		var field reflect.Value
 		switch rv.Kind() {
 		case reflect.Struct:
-			field = structField(rv, name)
+			var omitEmpty bool
+			field, omitEmpty = structField(rv, name, 0)
+			if presence && omitEmpty && field.IsValid() && isEmptyJSONValue(field) {
+				continue
+			}
 		case reflect.Map:
 			if rv.Type().Key().Kind() != reflect.String {
 				continue
@@ -653,10 +713,18 @@ func step(values []any, name string) []any {
 	return out
 }
 
+// maxEmbeddingDepth bounds the search through embedded structs, which a type
+// that embeds a pointer to itself would make endless
+const maxEmbeddingDepth = 16
+
 // structField returns the field of a struct whose JSON name (or Go name) is
-// name. As in encoding/json, the fields of an embedded struct without a JSON
-// name are promoted, and the struct's own fields take precedence over them.
-func structField(v reflect.Value, name string) reflect.Value {
+// name, and whether its tag has omitempty. As in encoding/json, the fields of
+// an embedded struct without a JSON name are promoted, and the struct's own
+// fields take precedence over them.
+func structField(v reflect.Value, name string, depth int) (reflect.Value, bool) {
+	if depth > maxEmbeddingDepth {
+		return reflect.Value{}, false
+	}
 	t := v.Type()
 	var embedded []int
 	for i := 0; i < t.NumField(); i++ {
@@ -664,12 +732,13 @@ func structField(v reflect.Value, name string) reflect.Value {
 		if !field.IsExported() {
 			continue
 		}
-		jsonName := ""
+		jsonName, omitEmpty := "", false
 		if tag := field.Tag.Get("json"); tag != "" {
 			if tag == "-" {
 				continue
 			}
-			jsonName = strings.Split(tag, ",")[0]
+			options := strings.Split(tag, ",")
+			jsonName, omitEmpty = options[0], slices.Contains(options[1:], "omitempty")
 		}
 		if field.Anonymous && jsonName == "" {
 			embedded = append(embedded, i)
@@ -679,7 +748,7 @@ func structField(v reflect.Value, name string) reflect.Value {
 			jsonName = field.Name
 		}
 		if asciiEqualFold(jsonName, name) {
-			return v.Field(i)
+			return v.Field(i), omitEmpty
 		}
 	}
 
@@ -692,32 +761,53 @@ func structField(v reflect.Value, name string) reflect.Value {
 			fv = fv.Elem()
 		}
 		if fv.Kind() == reflect.Struct {
-			if found := structField(fv, name); found.IsValid() {
-				return found
+			if found, omitEmpty := structField(fv, name, depth+1); found.IsValid() {
+				return found, omitEmpty
 			}
 		}
 	}
-	return reflect.Value{}
+	return reflect.Value{}, false
 }
 
-// marshalledForm returns the JSON form of a value whose type has its own
-// MarshalJSON, decoded into maps and lists, because its fields need not be
-// its attributes. time.Time is a value, not a container, and is left as is.
+// isEmptyJSONValue reports whether encoding/json leaves a value out of a field
+// tagged omitempty
+func isEmptyJSONValue(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Array, reflect.Map, reflect.Slice, reflect.String:
+		return v.Len() == 0
+	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Interface, reflect.Pointer:
+		return v.IsZero()
+	}
+	return false
+}
+
+var (
+	marshalerType = reflect.TypeFor[json.Marshaler]()
+	timeType      = reflect.TypeFor[time.Time]()
+	jsonFormTypes sync.Map // reflect.Type -> bool
+)
+
+// marshalledForm returns the JSON form of a value, decoded into maps, lists
+// and plain values, when reflection cannot read its attributes: its type has
+// its own MarshalJSON, so its fields need not be its attributes, or it embeds
+// a struct of an unexported type, whose promoted fields reflection cannot
+// read. time.Time is a value, not a container, and is left as is.
 func marshalledForm(rv reflect.Value) (reflect.Value, bool) {
-	if !rv.CanInterface() {
+	if !rv.CanInterface() || !needsJSONForm(rv.Type()) {
 		return rv, false
 	}
-	if _, isTime := rv.Interface().(time.Time); isTime {
-		return rv, false
+	var data []byte
+	var err error
+	switch {
+	case rv.Type().Implements(marshalerType):
+		data, err = rv.Interface().(json.Marshaler).MarshalJSON()
+	case rv.CanAddr() && reflect.PointerTo(rv.Type()).Implements(marshalerType):
+		data, err = rv.Addr().Interface().(json.Marshaler).MarshalJSON()
+	default:
+		data, err = json.Marshal(rv.Interface())
 	}
-	marshaler, ok := rv.Interface().(json.Marshaler)
-	if !ok && rv.CanAddr() {
-		marshaler, ok = rv.Addr().Interface().(json.Marshaler)
-	}
-	if !ok {
-		return rv, false
-	}
-	data, err := marshaler.MarshalJSON()
 	if err != nil {
 		return reflect.Value{}, true
 	}
@@ -726,6 +816,44 @@ func marshalledForm(rv reflect.Value) (reflect.Value, bool) {
 		return reflect.Value{}, true
 	}
 	return reflect.ValueOf(generic), true
+}
+
+// needsJSONForm reports whether marshalledForm applies to a type
+func needsJSONForm(t reflect.Type) bool {
+	if cached, ok := jsonFormTypes.Load(t); ok {
+		return cached.(bool)
+	}
+	needs := t != timeType && (t.Implements(marshalerType) ||
+		reflect.PointerTo(t).Implements(marshalerType) ||
+		embedsUnexportedStruct(t, map[reflect.Type]bool{}))
+	jsonFormTypes.Store(t, needs)
+	return needs
+}
+
+// embedsUnexportedStruct reports whether a struct type embeds, directly or
+// through exported embedded structs, a struct of an unexported type
+func embedsUnexportedStruct(t reflect.Type, seen map[reflect.Type]bool) bool {
+	if t.Kind() != reflect.Struct || seen[t] {
+		return false
+	}
+	seen[t] = true
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		if !field.Anonymous {
+			continue
+		}
+		ft := field.Type
+		if ft.Kind() == reflect.Pointer {
+			ft = ft.Elem()
+		}
+		if ft.Kind() != reflect.Struct {
+			continue
+		}
+		if !field.IsExported() || embedsUnexportedStruct(ft, seen) {
+			return true
+		}
+	}
+	return false
 }
 
 // appendFlattened appends a value, or each element of a list. A pointer to a
@@ -787,9 +915,16 @@ func simpleValue(v any) any {
 	if t, ok := rv.Interface().(time.Time); ok {
 		return t
 	}
+	// A value with its own MarshalJSON compares as its JSON form
+	if generic, ok := marshalledForm(rv); ok {
+		if !generic.IsValid() {
+			return nil
+		}
+		return simpleValue(generic.Interface())
+	}
 	switch rv.Kind() {
 	case reflect.Struct, reflect.Map:
-		values := step([]any{rv.Interface()}, "value")
+		values := step([]any{rv.Interface()}, "value", false)
 		if len(values) == 0 {
 			return nil
 		}
@@ -808,12 +943,27 @@ func simpleValue(v any) any {
 	return rv.Interface()
 }
 
-// isPresent reports whether a value counts for the pr operator: a value set
-// through a pointer counts even when it is zero (active: false), and a plain
-// zero value, which the JSON form omits, does not
+// isPresent reports whether a value counts for the pr operator (RFC 7644
+// section 3.4.2.2): any value but null, an empty string, an empty list and an
+// empty complex value. false and 0 are values.
 func isPresent(v any) bool {
 	rv := reflect.ValueOf(v)
-	return rv.IsValid() && !rv.IsZero()
+	for rv.IsValid() && (rv.Kind() == reflect.Pointer || rv.Kind() == reflect.Interface) {
+		if rv.IsNil() {
+			return false
+		}
+		rv = rv.Elem()
+	}
+	if !rv.IsValid() {
+		return false
+	}
+	switch rv.Kind() {
+	case reflect.String, reflect.Slice, reflect.Map, reflect.Array:
+		return rv.Len() > 0
+	case reflect.Struct:
+		return !rv.IsZero()
+	}
+	return true
 }
 
 // Comparison functions
