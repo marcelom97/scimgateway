@@ -155,14 +155,19 @@ func (s *Server) searchUsersThenGroups(users func(QueryParams) (*ListResponse[*U
 		return nil, 0, err
 	}
 
-	// Groups continue where users end. They are asked for at least one value,
-	// because a count of zero means "all" to the adapter, and for the total.
+	// Groups continue where users end. A plugin may return a short page of
+	// users before the end; groups then wait for the next page, so that no
+	// user is skipped. Groups are asked for at least one value, because a
+	// count of zero means "all" to the adapter, and for their total.
 	groupQuery := query
 	groupQuery.StartIndex = max(1, query.StartIndex-userTotal)
 	if query.StartIndex <= userTotal {
 		groupQuery.StartIndex = 1
 	}
 	remaining := query.Count - len(page)
+	if query.StartIndex-1+len(page) < userTotal {
+		remaining = 0
+	}
 	groupQuery.Count = max(remaining, 1)
 
 	groupPage, groupTotal, err := searchOne(groups, groupQuery, prepareGroup)

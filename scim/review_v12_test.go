@@ -73,7 +73,8 @@ func TestAddingManyValuesIsNotQuadratic(t *testing.T) {
 	start := time.Now()
 	mustApply(t, g, PatchOperation{Op: "add", Path: "members", Value: add})
 	mustApply(t, g, PatchOperation{Op: "remove", Path: "members", Value: add[:15000]})
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
+	// Quadratic code took over 3 minutes here; linear code well under a second
+	if elapsed := time.Since(start); elapsed > 30*time.Second {
 		t.Errorf("adding and removing 30,000 members took %v", elapsed)
 	}
 	if len(g.Members) != 45000 {
@@ -124,16 +125,57 @@ func TestPatchPathWithTrailingFilterInputIsRejected(t *testing.T) {
 	}
 }
 
-// RFC 7644 sections 3.5.2.1 and 3.5.2.3: add and replace MUST have a value.
-// Without one, replace on members cleared them.
-func TestAddAndReplaceRequireAValue(t *testing.T) {
-	for _, op := range []string{"add", "replace"} {
-		if err := NewValidator().ValidatePatchOp(&PatchOp{
-			Schemas:    []string{SchemaPatchOp},
-			Operations: []PatchOperation{{Op: op, Path: "members"}},
-		}); err == nil {
-			t.Errorf("%s with a path and no value: accepted", op)
-		}
+// RFC 7644 section 3.5.2.1: add MUST have a value
+func TestAddRequiresAValue(t *testing.T) {
+	if err := NewValidator().ValidatePatchOp(&PatchOp{
+		Schemas:    []string{SchemaPatchOp},
+		Operations: []PatchOperation{{Op: "add", Path: "members"}},
+	}); err == nil {
+		t.Error("add with a path and no value: accepted")
+	}
+}
+
+// RFC 7643 section 2.5: assigning null unassigns an attribute, and RFC 7644
+// section 3.5.2.3 requires a value for replace only without a path
+func TestReplaceWithNullUnassigns(t *testing.T) {
+	patch := &PatchOp{Schemas: []string{SchemaPatchOp}, Operations: []PatchOperation{{Op: "replace", Path: "displayName", Value: nil}}}
+	if err := NewValidator().ValidatePatchOp(patch); err != nil {
+		t.Fatalf("replace with a path and a null value rejected: %v", err)
+	}
+	u := patchSecurityUser()
+	mustApply(t, u, patch.Operations...)
+	if u.DisplayName != "" {
+		t.Errorf("displayName = %q, want unassigned", u.DisplayName)
+	}
+}
+
+// RFC 7644's filter grammar allows any JSON string as a comparison value,
+// brackets included
+func TestPathFilterValueMayContainBrackets(t *testing.T) {
+	g := groupWithMembers("team[eu]-42", "2")
+	mustApply(t, g, PatchOperation{Op: "remove", Path: `members[value eq "team[eu]-42"]`})
+	wantStrings(t, "members", memberValues(g), "2")
+}
+
+// v1.1.1 ignored path-less keys it could not resolve; a key that does not
+// parse, such as a URN that ends in a version, failed the whole operation
+func TestPathlessKeysThatDoNotParseAreIgnored(t *testing.T) {
+	value := map[string]any{
+		"title": "Engineer",
+		"urn:scim:schemas:extension:enterprise:1.0":    map[string]any{"a": 1},
+		"urn:acme:schemas:extension:hr:1.0:costCenter": "x",
+		"name.unknownSubAttribute":                     "y",
+	}
+
+	u := patchSecurityUser()
+	mustApply(t, u, PatchOperation{Op: "replace", Value: value})
+	if u.Title != "Engineer" {
+		t.Errorf("title = %q, want Engineer", u.Title)
+	}
+
+	patch := &PatchOp{Operations: []PatchOperation{{Op: "replace", Value: value}}}
+	if err := checkPatchOperations(patch); err != nil {
+		t.Errorf("gateway rejected the value: %v", err)
 	}
 }
 

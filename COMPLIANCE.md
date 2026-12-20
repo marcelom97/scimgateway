@@ -174,7 +174,7 @@ All errors return proper SCIM error responses:
 
 **SCIM Error Types (`scimType`):**
 - ✅ `invalidFilter` - Malformed filter expression
-- ✅ `tooMany` - Too many results (not currently enforced)
+- ✅ `tooMany` - A search over users and groups sorted by an attribute beyond its first 10,000 results
 - ✅ `uniqueness` - Duplicate userName
 - ✅ `mutability` - Attempt to modify read-only attribute
 - ✅ `invalidSyntax` - Malformed JSON

@@ -53,11 +53,12 @@ type Plugin interface {
 	//
 	// Parameters:
 	//   - ctx: Request context for cancellation and timeouts. Always respect ctx.Done().
-	//   - params: Query parameters containing:
+	//   - params: Query parameters, for information only:
 	//       * Filter: SCIM filter expression (e.g., "userName eq \"john\"")
 	//       * StartIndex/Count: Pagination parameters (1-based index)
 	//       * SortBy/SortOrder: Sorting parameters
-	//       * Attributes: Requested attributes for optimization
+	//       * Attributes/ExcludedAttr: empty on list calls, because the
+	//         gateway needs whole resources to compute meta.version
 	//
 	// Returns:
 	//   - All users; params is for information only

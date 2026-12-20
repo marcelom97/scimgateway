@@ -149,7 +149,7 @@ type Plugin interface {
 ### Method Parameters Explained
 
 - **`ctx context.Context`**: Request context for cancellation, timeouts, and tracing. **Always respect context cancellation**.
-- **`params scim.QueryParams`**: Contains filter, sorting, pagination info. You can ignore this and return all data, or use it to optimize queries.
+- **`params scim.QueryParams`**: Contains filter, sorting, pagination info. `GetUsers` must ignore it and return all data, because the adapter applies it; to apply it in your backend, implement `scim.UserQuerier`. On list calls `Attributes` and `ExcludedAttr` are empty: the gateway needs whole resources to compute `meta.version`.
 - **`attributes []string`**: Requested attributes for optimization. Adapter handles selection, but you can use this for database query optimization.
 - **`patch *scim.PatchOp`**: PATCH operations to apply. Use `scim.NewPatchProcessor().ApplyPatch()` to apply patches.
 

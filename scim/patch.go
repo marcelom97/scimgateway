@@ -128,12 +128,10 @@ func applyWithoutPath(doc map[string]any, resourceType reflect.Type, op string, 
 		case strings.ContainsAny(key, ".:["):
 			// An attribute path used as a key, as Microsoft Entra ID sends
 			// "name.givenName" or "<extension URN>:department"
+			// Keys that do not parse or name unknown attributes are ignored,
+			// as plain unknown keys are and as v1.1.1 did
 			path, err := parsePatchPath(key)
-			if err != nil {
-				return err
-			}
-			// Unknown attributes are ignored, as plain keys are
-			if path.readOnly() || !pathExists(resourceType, path) {
+			if err != nil || path.readOnly() || !pathExists(resourceType, path) {
 				continue
 			}
 			if err := setAtPath(doc, resourceType, op, path, v); err != nil {
@@ -493,7 +491,9 @@ func parsePatchPath(pathStr string) (*patchPath, error) {
 
 	attr := parts[0]
 	if open := strings.IndexByte(attr, '['); open >= 0 {
-		if open == 0 || !strings.HasSuffix(attr, "]") || strings.Count(attr, "[") != 1 || strings.Count(attr, "]") != 1 {
+		// The filter's string values may contain brackets; input after the
+		// filter is caught below, when the parser stops before the end
+		if open == 0 || !strings.HasSuffix(attr, "]") {
 			return nil, ErrInvalidPath(fmt.Sprintf("invalid attribute in path %q", pathStr))
 		}
 		filterStr := strings.TrimSpace(attr[open+1 : len(attr)-1])
@@ -550,7 +550,11 @@ func pathExists(resourceType reflect.Type, p *patchPath) bool {
 	if p.attr == "" {
 		return true
 	}
-	_, _, ok := jsonField(t, p.attr)
+	attrType, _, ok := jsonField(t, p.attr)
+	if !ok || p.sub == "" || attrType == nil {
+		return ok
+	}
+	_, _, ok = jsonField(attrType, p.sub)
 	return ok
 }
 
@@ -912,7 +916,7 @@ func checkPatchOperations(patch *PatchOp) *SCIMError {
 // is not modified.
 //
 // A key shaped like a path is parsed, and its read-only status decided on the
-// parsed path; a key that does not parse is an error.
+// parsed path; a key that does not parse is dropped.
 func withoutReadOnly(value any) (any, *SCIMError) {
 	values, ok := value.(map[string]any)
 	if !ok {
@@ -929,15 +933,10 @@ func withoutReadOnly(value any) (any, *SCIMError) {
 			}
 			filtered[key] = inner
 		case strings.ContainsAny(key, ".:["):
+			// A key that does not parse is dropped: PatchProcessor ignores it,
+			// and a plugin must not see a spelling the gateway cannot judge
 			path, err := parsePatchPath(key)
-			if err != nil {
-				scimErr, _ := asSCIMError(err)
-				if scimErr == nil {
-					scimErr = ErrInvalidPath(err.Error())
-				}
-				return nil, scimErr
-			}
-			if !path.readOnly() {
+			if err == nil && !path.readOnly() {
 				filtered[key] = v
 			}
 		default:

@@ -234,3 +234,50 @@ func TestRootSearchPagesFromUsersIntoGroups(t *testing.T) {
 		t.Errorf("last page: totalResults %v, page %d, want 5 and 1", total, len(page))
 	}
 }
+
+// shortPageQuerier returns at most two users per page, as backends with a
+// page cap do
+type shortPageQuerier struct {
+	*testutil.MemoryPlugin
+	users int
+}
+
+func (p *shortPageQuerier) QueryUsers(ctx context.Context, params scim.QueryParams) (*scim.ListResponse[*scim.User], error) {
+	users := []*scim.User{}
+	for i := params.StartIndex - 1; i < p.users && len(users) < min(params.Count, 2); i++ {
+		users = append(users, &scim.User{ID: fmt.Sprintf("u%d", i), UserName: fmt.Sprintf("user%d", i)})
+	}
+	return &scim.ListResponse[*scim.User]{TotalResults: p.users, Resources: users}, nil
+}
+
+// QueryGroups returns five groups in a stable order. The memory plugin's
+// order changes between calls, which would make paging look broken.
+func (p *shortPageQuerier) QueryGroups(ctx context.Context, params scim.QueryParams) (*scim.ListResponse[*scim.Group], error) {
+	groups := []*scim.Group{}
+	for i := params.StartIndex - 1; i < 5 && len(groups) < params.Count; i++ {
+		groups = append(groups, &scim.Group{ID: fmt.Sprintf("g%d", i), DisplayName: fmt.Sprintf("group%d", i)})
+	}
+	return &scim.ListResponse[*scim.Group]{TotalResults: 5, Resources: groups}, nil
+}
+
+// Groups were appended right after a short page of users, so the users the
+// page left out were never returned
+func TestRootSearchWithShortUserPagesReturnsEveryResource(t *testing.T) {
+	p := &shortPageQuerier{MemoryPlugin: testutil.NewMemoryPlugin("sec"), users: 7}
+	h := newSecurityGateway(t, p, nil)
+
+	seen := map[string]bool{}
+	for start := 1; start <= 12; {
+		_, page := searchPage(t, h, "/sec/.search", map[string]any{"startIndex": start, "count": 5})
+		if len(page) == 0 {
+			t.Fatalf("empty page at startIndex %d", start)
+		}
+		for _, r := range page {
+			seen[r["id"].(string)] = true
+		}
+		start += len(page)
+	}
+	if len(seen) != 12 {
+		t.Errorf("paging returned %d distinct resources, want 12", len(seen))
+	}
+}
