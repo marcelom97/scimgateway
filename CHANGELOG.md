@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.4.0] - 2026-12-20
+
+
+## Changelog
+### Features
+* feat(auth): pass the caller's identity to plugins (@marcelom97)
+* feat(scim): warn when a plugin returns nil results (@marcelom97)
+* feat(scimtest): a test kit for plugin authors (@marcelom97)
+* feat: an error contract clients can rely on (@marcelom97)
+* feat: register plugins with their authenticator, and stop the server (@marcelom97)
+### Bug Fixes
+* fix(auth): Authenticate decides, also for embedded authenticators (@marcelom97)
+* fix(auth): embedding a built-in authenticator works as before v1.4 (@marcelom97)
+* fix(examples): ModifyUser enforces CreateUser's rules (@marcelom97)
+* fix(scim): errors.Is with a SCIM error target ignores scimType when the target has none (@marcelom97)
+* fix(scimtest): a DELETE fixture checks that the resource is gone (@marcelom97)
+* fix(scimtest): fixtures that can fail, a read-only known-failure list (@marcelom97)
+* fix: keep plugins' authenticators, and serve while initializing safely (@marcelom97)
+* fix: re-registration keeps the current authenticator; Initialize is serialised (@marcelom97)
+### Tests
+* scimtest: keep unlicensed vendor prose out of the Okta and OneLogin fixtures (@marcelom97)
+### Others
+* ci: check that every example's go.mod is tidy (@marcelom97)
+* feat(examples/jwt-auth): give plugins the token's subject and claims (@marcelom97)
+
+**Full Changelog**: https://github.com/marcelom97/scimgateway/compare/v1.3.1...v1.4.0
+
+[v1.4.0]: https://github.com/marcelom97/scimgateway/compare/v1.3.1...v1.4.0
+
+
 ## [v1.3.1] - 2026-12-20
 
 ### Highlights
