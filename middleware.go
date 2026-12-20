@@ -1,8 +1,11 @@
 package scimgateway
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
+	"slices"
+	"sync/atomic"
 	"time"
 )
 
@@ -55,15 +58,57 @@ func LoggingMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
 				level = slog.LevelWarn
 			}
 
-			logger.Log(r.Context(), level, "HTTP request",
+			attrs := []any{
 				"method", r.Method,
 				"path", r.URL.Path,
-				"query", r.URL.RawQuery,
 				"status", wrapped.statusCode,
 				"duration_ms", duration.Milliseconds(),
 				"remote_addr", r.RemoteAddr,
 				"user_agent", r.Header.Get("User-Agent"),
-			)
+			}
+			// The query can hold personal data in filter values, such as
+			// userName eq "alice@example.com": only at DEBUG
+			if r.URL.RawQuery != "" && logger.Enabled(r.Context(), slog.LevelDebug) {
+				attrs = append(attrs, "query", r.URL.RawQuery)
+			}
+			logger.Log(r.Context(), level, "HTTP request", attrs...)
 		})
 	}
+}
+
+// forwardingHandler is a slog.Handler that writes through the logger a
+// gateway currently has, so that a logger captured at Initialize follows
+// later calls to SetLogger. Attributes and groups added with WithAttrs and
+// WithGroup are applied to that logger's handler on each record.
+type forwardingHandler struct {
+	current *atomic.Pointer[slog.Logger]
+	derive  []func(slog.Handler) slog.Handler
+}
+
+func (h *forwardingHandler) target() slog.Handler {
+	target := h.current.Load().Handler()
+	for _, derive := range h.derive {
+		target = derive(target)
+	}
+	return target
+}
+
+func (h *forwardingHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	return h.target().Enabled(ctx, level)
+}
+
+func (h *forwardingHandler) Handle(ctx context.Context, record slog.Record) error {
+	return h.target().Handle(ctx, record)
+}
+
+func (h *forwardingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return h.with(func(target slog.Handler) slog.Handler { return target.WithAttrs(attrs) })
+}
+
+func (h *forwardingHandler) WithGroup(name string) slog.Handler {
+	return h.with(func(target slog.Handler) slog.Handler { return target.WithGroup(name) })
+}
+
+func (h *forwardingHandler) with(derive func(slog.Handler) slog.Handler) slog.Handler {
+	return &forwardingHandler{current: h.current, derive: append(slices.Clone(h.derive), derive)}
 }

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/marcelom97/scimgateway/config"
@@ -24,16 +25,21 @@ type Gateway struct {
 	pluginManager *plugin.Manager
 	server        *scim.Server
 	handler       http.Handler
-	logger        *slog.Logger
+	logger        *slog.Logger                // forwards to current
+	current       atomic.Pointer[slog.Logger] // the logger SetLogger set
 }
 
 // New creates a new Gateway instance
 func New(cfg *config.Config) *Gateway {
-	return &Gateway{
+	g := &Gateway{
 		config:        cfg,
 		pluginManager: plugin.NewManager(),
-		logger:        discardLogger(), // Default to no-op logger
 	}
+	g.current.Store(discardLogger()) // no logging until SetLogger
+	// The server and middleware keep this logger, which writes through the
+	// one SetLogger set last, so SetLogger also works after Initialize
+	g.logger = slog.New(&forwardingHandler{current: &g.current})
+	return g
 }
 
 // NewWithDefaults creates a new Gateway with default valid configuration
@@ -55,15 +61,18 @@ func (g *Gateway) RegisterPlugin(p plugin.Plugin) {
 	g.pluginManager.Register(p, pluginCfg)
 }
 
-// SetLogger sets the optional logger for the gateway.
-// Pass nil to disable logging (default behavior).
-// The logger will be used to log critical errors and warnings only.
+// SetLogger sets the logger for the gateway; nil, the default, disables
+// logging. It may be called before or after Initialize.
+//
+// Every request is logged: at INFO, at WARN for a 4xx status (including
+// failed authentication) and at ERROR for a 5xx status. The query string,
+// which can hold filter values such as e-mail addresses, is logged only at
+// DEBUG. Startup and configuration errors are logged as well.
 func (g *Gateway) SetLogger(logger *slog.Logger) {
 	if logger == nil {
-		g.logger = discardLogger()
-	} else {
-		g.logger = logger
+		logger = discardLogger()
 	}
+	g.current.Store(logger)
 }
 
 // Initialize initializes the gateway (must be called before Start)
@@ -108,11 +117,11 @@ func (g *Gateway) Initialize() error {
 	// Setup handler with middleware chain
 	var handler http.Handler = g.server
 
-	// Add request logging middleware
-	handler = LoggingMiddleware(g.logger)(handler)
-
 	// Add per-plugin authentication middleware
 	handler = plugin.PerPluginAuthMiddleware(g.pluginManager)(handler)
+
+	// Log every request, including those authentication rejects
+	handler = LoggingMiddleware(g.logger)(handler)
 
 	g.handler = handler
 

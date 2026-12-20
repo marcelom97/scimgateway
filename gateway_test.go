@@ -1450,12 +1450,14 @@ func TestLoggingMiddleware(t *testing.T) {
 			shouldContain: []string{"HTTP request", "DELETE", "/test/Users/123", "500"},
 		},
 		{
-			name:          "logs include query parameters",
+			// The query can hold personal data; it is logged only at DEBUG
+			// (see TestQueryIsLoggedOnlyAtDebug)
+			name:          "logs leave out query parameters at INFO",
 			statusCode:    http.StatusOK,
 			expectedLevel: "INFO",
 			path:          "/test/Users?filter=userName+eq+john&count=10",
 			method:        "GET",
-			shouldContain: []string{"HTTP request", "GET", "/test/Users", "filter=userName"},
+			shouldContain: []string{"HTTP request", "GET", "/test/Users"},
 		},
 	}
 

@@ -328,7 +328,7 @@ type CustomAuth struct {
 func DefaultConfig() *Config {
 	return &Config{
 		Gateway: GatewayConfig{
-			BaseURL: "http://localhost",
+			BaseURL: "http://localhost:8880",
 			Port:    8880,
 		},
 		Plugins: []PluginConfig{
