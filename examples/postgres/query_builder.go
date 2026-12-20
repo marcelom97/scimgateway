@@ -509,7 +509,7 @@ func findAttribute(types []reflect.Type, name string) (attributeType, bool) {
 				continue
 			}
 			typ := field.Type
-			for typ.Kind() == reflect.Ptr {
+			for typ.Kind() == reflect.Pointer {
 				typ = typ.Elem()
 			}
 			return attributeType{name: tag, typ: typ}, true

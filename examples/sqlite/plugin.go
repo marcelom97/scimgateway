@@ -142,7 +142,7 @@ func NewSQLitePlugin(name string, dbPath string) (*SQLitePlugin, error) {
 
 	// Initialize database schema
 	if err := plugin.initSchema(); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("failed to initialize schema: %w", err)
 	}
 

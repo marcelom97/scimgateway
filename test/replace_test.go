@@ -142,7 +142,7 @@ func (p *replacingPlugin) ReplaceUser(ctx context.Context, id string, user *scim
 	p.mu.Lock()
 	p.replaced = append(p.replaced, id+":"+user.UserName)
 	p.mu.Unlock()
-	stored, err := p.MemoryPlugin.GetUser(ctx, id, nil)
+	stored, err := p.GetUser(ctx, id, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +226,7 @@ func TestPutDoesNotPassClientGroupsToReplaceUser(t *testing.T) {
 		"groups":   []any{map[string]any{"value": "admins"}},
 	}), http.StatusOK)
 
-	stored, err := p.MemoryPlugin.GetUser(context.Background(), id, nil)
+	stored, err := p.GetUser(context.Background(), id, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

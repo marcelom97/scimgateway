@@ -22,18 +22,6 @@ func createBenchUsers(n int) []*User {
 	return users
 }
 
-// createBenchGroups creates test groups for benchmarks
-func createBenchGroups(n int) []*Group {
-	groups := make([]*Group, n)
-	for i := 0; i < n; i++ {
-		groups[i] = &Group{
-			ID:          fmt.Sprintf("group%d", i),
-			DisplayName: fmt.Sprintf("Group %d", i),
-		}
-	}
-	return groups
-}
-
 // ============================================================================
 // Filter Parsing Benchmarks
 // ============================================================================

@@ -1,0 +1,16 @@
+version: "2"
+
+linters:
+  # errcheck, govet, ineffassign, staticcheck and unused
+  default: standard
+  exclusions:
+    rules:
+      # Tests close response bodies and read buffers without checking errors
+      - path: _test\.go
+        linters:
+          - errcheck
+
+issues:
+  # Report every finding, not the first few of each kind
+  max-issues-per-linter: 0
+  max-same-issues: 0

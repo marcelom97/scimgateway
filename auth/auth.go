@@ -152,7 +152,7 @@ func Middleware(authenticator Authenticator) func(http.Handler) http.Handler {
 				setChallenges(w.Header(), authenticator)
 				w.Header().Set("Content-Type", "application/scim+json")
 				w.WriteHeader(http.StatusUnauthorized)
-				w.Write([]byte(`{"schemas":["urn:ietf:params:scim:api:messages:2.0:Error"],"status":"401","detail":"Unauthorized"}`))
+				_, _ = w.Write([]byte(`{"schemas":["urn:ietf:params:scim:api:messages:2.0:Error"],"status":"401","detail":"Unauthorized"}`))
 				return
 			}
 

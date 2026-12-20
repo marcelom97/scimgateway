@@ -79,7 +79,7 @@ func main() {
 			return
 		}
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("Healthy"))
+		_, _ = w.Write([]byte("Healthy"))
 	})
 
 	log.Printf("Starting SCIM Gateway on port %d...", cfg.Gateway.Port)

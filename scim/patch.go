@@ -32,7 +32,7 @@ func NewPatchProcessor() *PatchProcessor {
 // not serialised to JSON (tag "-") are kept; unexported fields are reset.
 func (pp *PatchProcessor) ApplyPatch(resource any, patch *PatchOp) error {
 	target := reflect.ValueOf(resource)
-	if target.Kind() != reflect.Ptr || target.IsNil() || target.Elem().Kind() != reflect.Struct {
+	if target.Kind() != reflect.Pointer || target.IsNil() || target.Elem().Kind() != reflect.Struct {
 		return fmt.Errorf("resource must be a non-nil pointer to a struct, got %T", resource)
 	}
 	resourceType := target.Elem().Type()
@@ -422,7 +422,7 @@ func removeAtPath(doc map[string]any, resourceType reflect.Type, path *patchPath
 // type first, so that a filter also sees sub-attributes the JSON leaves out,
 // such as primary eq false.
 func elementMatcher(filter Filter, attrType reflect.Type) func(any) bool {
-	for attrType != nil && attrType.Kind() == reflect.Ptr {
+	for attrType != nil && attrType.Kind() == reflect.Pointer {
 		attrType = attrType.Elem()
 	}
 	if attrType == nil || (attrType.Kind() != reflect.Slice && attrType.Kind() != reflect.Array) {
@@ -580,7 +580,7 @@ func isAttributeName(name string) bool {
 // attribute name, matched case-insensitively. Inside a map, such as an
 // extension object, every name is allowed and the type is nil.
 func jsonField(t reflect.Type, name string) (reflect.Type, string, bool) {
-	for t != nil && t.Kind() == reflect.Ptr {
+	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	if t == nil || t.Kind() == reflect.Map || t.Kind() == reflect.Interface {
@@ -615,7 +615,7 @@ func jsonField(t reflect.Type, name string) (reflect.Type, string, bool) {
 }
 
 func isMultiValuedType(t reflect.Type) bool {
-	for t != nil && t.Kind() == reflect.Ptr {
+	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	return t != nil && (t.Kind() == reflect.Slice || t.Kind() == reflect.Array)
@@ -751,7 +751,7 @@ func valuesFromFilter(filter Filter) map[string]any {
 // coerceBooleans converts the strings "true" and "false", in any case, to
 // booleans where the resource type has a boolean
 func coerceBooleans(value any, t reflect.Type) {
-	for t != nil && t.Kind() == reflect.Ptr {
+	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	if t == nil {
@@ -769,7 +769,7 @@ func coerceBooleans(value any, t reflect.Type) {
 				continue
 			}
 			ft := fieldType
-			for ft.Kind() == reflect.Ptr {
+			for ft.Kind() == reflect.Pointer {
 				ft = ft.Elem()
 			}
 			if s, isString := v.(string); isString && ft.Kind() == reflect.Bool {
@@ -991,9 +991,10 @@ func splitPath(pathStr string) ([]string, error) {
 	for i := 0; i < len(pathStr); i++ {
 		switch ch := pathStr[i]; {
 		case inQuote:
-			if ch == '\\' {
+			switch ch {
+			case '\\':
 				i++ // skip the escaped character
-			} else if ch == '"' {
+			case '"':
 				inQuote = false
 			}
 		case inBracket:

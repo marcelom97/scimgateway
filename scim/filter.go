@@ -671,7 +671,7 @@ func step(values []any, name string, presence bool) []any {
 	var out []any
 	for _, v := range values {
 		rv := reflect.ValueOf(v)
-		for rv.IsValid() && (rv.Kind() == reflect.Ptr || rv.Kind() == reflect.Interface) {
+		for rv.IsValid() && (rv.Kind() == reflect.Pointer || rv.Kind() == reflect.Interface) {
 			if rv.IsNil() {
 				rv = reflect.Value{}
 				break
@@ -754,7 +754,7 @@ func structField(v reflect.Value, name string, depth int) (reflect.Value, bool) 
 
 	for _, i := range embedded {
 		fv := v.Field(i)
-		if fv.Kind() == reflect.Ptr {
+		if fv.Kind() == reflect.Pointer {
 			if fv.IsNil() {
 				continue
 			}
@@ -860,11 +860,11 @@ func embedsUnexportedStruct(t reflect.Type, seen map[reflect.Type]bool) bool {
 // value that is not a list is kept, so that pr sees a value that is set but
 // zero, such as an explicit active: false.
 func appendFlattened(out []any, v reflect.Value) []any {
-	for v.IsValid() && (v.Kind() == reflect.Ptr || v.Kind() == reflect.Interface) {
+	for v.IsValid() && (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) {
 		if v.IsNil() {
 			return out
 		}
-		if v.Kind() == reflect.Ptr && v.Elem().Kind() != reflect.Slice && v.Elem().Kind() != reflect.Array {
+		if v.Kind() == reflect.Pointer && v.Elem().Kind() != reflect.Slice && v.Elem().Kind() != reflect.Array {
 			if !v.CanInterface() {
 				return out
 			}
@@ -902,7 +902,7 @@ func getAttributeValue(resource any, path string) any {
 // plain Go types
 func simpleValue(v any) any {
 	rv := reflect.ValueOf(v)
-	for rv.IsValid() && (rv.Kind() == reflect.Ptr || rv.Kind() == reflect.Interface) {
+	for rv.IsValid() && (rv.Kind() == reflect.Pointer || rv.Kind() == reflect.Interface) {
 		if rv.IsNil() {
 			return nil
 		}
