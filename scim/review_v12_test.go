@@ -203,3 +203,31 @@ func TestPluginReturningNoResourceDoesNotPanic(t *testing.T) {
 		}
 	}
 }
+
+// RFC 7643 section 2.5: null unassigns. A replace with null on a value filter
+// wrote the null as a value: it left {"value":""}, and with no match it
+// appended one on every request.
+func TestReplaceWithNullUnassignsWhateverThePath(t *testing.T) {
+	g := groupWithMembers("u1", "u2")
+	mustApply(t, g, PatchOperation{Op: "replace", Path: `members[value eq "u1"]`, Value: nil})
+	wantStrings(t, "members", memberValues(g), "u2")
+	mustApply(t, g, PatchOperation{Op: "replace", Path: `members[value eq "nobody"]`, Value: nil})
+	wantStrings(t, "members", memberValues(g), "u2")
+
+	u := patchSecurityUser()
+	mustApply(t, u, PatchOperation{Op: "replace", Path: `emails[type eq "work"].display`, Value: "Work"})
+	mustApply(t, u, PatchOperation{Op: "replace", Path: `emails[type eq "work"].display`, Value: nil})
+	if u.Emails[0].Display != "" {
+		t.Errorf("emails[work].display = %q, want unassigned", u.Emails[0].Display)
+	}
+
+	u.EnterpriseUser = map[string]any{"department": "Eng", "costCenter": "42"}
+	mustApply(t, u, PatchOperation{Op: "replace", Path: enterpriseURN + ":department", Value: nil})
+	if _, ok := u.EnterpriseUser["department"]; ok {
+		t.Errorf("department kept as %v, want removed", u.EnterpriseUser["department"])
+	}
+	mustApply(t, u, PatchOperation{Op: "replace", Path: enterpriseURN, Value: nil})
+	if u.EnterpriseUser != nil {
+		t.Errorf("enterprise extension = %v, want removed", u.EnterpriseUser)
+	}
+}

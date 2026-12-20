@@ -176,6 +176,13 @@ func container(doc map[string]any, resourceType reflect.Type, path *patchPath, c
 
 // setAtPath applies an add or replace at a path (RFC 7644 sections 3.5.2.1 and 3.5.2.3)
 func setAtPath(doc map[string]any, resourceType reflect.Type, op string, path *patchPath, value any) error {
+	// RFC 7643 section 2.5: assigning null unassigns, whatever the path
+	// targets, so a replace with null is a remove of the same path
+	targetsExtension := path.schema != "" && !isCoreSchemaURN(path.schema)
+	if op == "replace" && value == nil && (path.attr != "" || targetsExtension) {
+		return removeAtPath(doc, resourceType, path, false, nil)
+	}
+
 	obj, objType, err := container(doc, resourceType, path, true)
 	if err != nil {
 		return err
