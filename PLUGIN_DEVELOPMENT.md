@@ -234,6 +234,8 @@ func (p *MyPlugin) ReplaceUser(ctx context.Context, id string, user *scim.User) 
 
 Return an error made with `scim.ErrNotImplemented` to let the gateway fall back to `ModifyUser`.
 
+Because a PUT can reach `ModifyUser`, it must enforce the same rules as `CreateUser`, such as a unique `userName`, and return `scim.ErrUniqueness` when a change would break them.
+
 ## Design Philosophy & API Decisions
 
 ### Why `attributes` is passed but `excludedAttributes` is not
