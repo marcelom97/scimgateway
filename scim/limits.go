@@ -36,7 +36,8 @@ type Limits struct {
 	// (default 10 MiB)
 	MaxRequestBodyBytes int64
 
-	// MaxBulkOperations and MaxBulkPayloadBytes bound a bulk request
+	// MaxBulkOperations and MaxBulkPayloadBytes bound a bulk request.
+	// MaxBulkOperations also bounds the operations of one PATCH request.
 	// (defaults 1,000 operations and 1 MiB)
 	MaxBulkOperations   int
 	MaxBulkPayloadBytes int64
@@ -242,4 +243,15 @@ var quotedStringPattern = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 // resolve such paths to the password too. Quoted values do not count.
 func pathMentionsPassword(path string) bool {
 	return passwordToken.MatchString(quotedStringPattern.ReplaceAllString(path, `""`))
+}
+
+// checkPatchSize bounds the operations of one PATCH request by
+// MaxBulkOperations, as for a bulk request: each operation can walk a whole
+// multi-valued attribute, such as a group's members
+func (s *Server) checkPatchSize(patch *PatchOp) *SCIMError {
+	if n := len(patch.Operations); n > s.limits.MaxBulkOperations {
+		return NewSCIMError(http.StatusRequestEntityTooLarge,
+			fmt.Sprintf("PATCH request has %d operations; the maximum is %d", n, s.limits.MaxBulkOperations), "")
+	}
+	return nil
 }

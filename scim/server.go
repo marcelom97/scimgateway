@@ -764,6 +764,10 @@ func (s *Server) modifyUser(w http.ResponseWriter, r *http.Request, plugin Plugi
 		s.writeValidationError(w, err)
 		return
 	}
+	if scimErr := s.checkPatchSize(&patch); scimErr != nil {
+		s.handler.WriteSCIMError(w, scimErr)
+		return
+	}
 	if scimErr := checkPatchOperations(&patch, clientReadOnlyUserAttributes); scimErr != nil {
 		s.handler.WriteSCIMError(w, scimErr)
 		return
@@ -1036,6 +1040,10 @@ func (s *Server) modifyGroup(w http.ResponseWriter, r *http.Request, plugin Plug
 	validator := NewValidator()
 	if err := validator.ValidatePatchOp(&patch); err != nil {
 		s.writeValidationError(w, err)
+		return
+	}
+	if scimErr := s.checkPatchSize(&patch); scimErr != nil {
+		s.handler.WriteSCIMError(w, scimErr)
 		return
 	}
 	if scimErr := checkPatchOperations(&patch, readOnlyAttributes); scimErr != nil {

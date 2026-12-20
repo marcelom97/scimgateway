@@ -309,6 +309,9 @@ func runBulkOperation[T any](s *Server, bc *bulkContext, kind bulkKind[T], resp 
 		if err := NewValidator().ValidatePatchOp(&patch); err != nil {
 			return s.bulkFailure(bc, resp, ErrInvalidValue(err.Error()), 0, "")
 		}
+		if scimErr := s.checkPatchSize(&patch); scimErr != nil {
+			return s.bulkFailure(bc, resp, scimErr, 0, "")
+		}
 		if scimErr := checkPatchOperations(&patch, kind.readOnly); scimErr != nil {
 			return s.bulkFailure(bc, resp, scimErr, 0, "")
 		}

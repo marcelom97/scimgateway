@@ -429,12 +429,14 @@ func elementMatcher(filter Filter, attrType reflect.Type) func(any) bool {
 		return filter.Matches
 	}
 	elemType := attrType.Elem()
-	match := filter.Matches
 	// The value and $ref of member and group references are identifiers,
-	// which compare with case
+	// which compare with case. References have no sub-attribute whose zero
+	// value the JSON leaves out, so they are matched as they are, without
+	// decoding each one: a group can have tens of thousands of members.
 	if elemType == reflect.TypeFor[MemberRef]() || elemType == reflect.TypeFor[GroupRef]() {
-		match = func(v any) bool { return matchesReference(filter, v) }
+		return func(elem any) bool { return matchesReference(filter, elem) }
 	}
+	match := filter.Matches
 	return func(elem any) bool {
 		data, err := json.Marshal(elem)
 		if err != nil {
