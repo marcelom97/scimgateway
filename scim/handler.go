@@ -31,24 +31,34 @@ func NewHandler(baseURL string) *Handler {
 
 // WriteError writes a SCIM error response
 func (h *Handler) WriteError(w http.ResponseWriter, status int, detail string, scimType string) {
-	w.Header().Set("Content-Type", "application/scim+json")
-	w.WriteHeader(status)
-
 	err := Error{
 		Schemas:  []string{SchemaError},
 		Status:   strconv.Itoa(status),
 		Detail:   detail,
 		ScimType: scimType,
 	}
-
-	json.NewEncoder(w).Encode(err)
+	body, _ := json.Marshal(err) // an Error always encodes
+	writeBody(w, status, body)
 }
 
-// WriteJSON writes a successful JSON response
+// WriteJSON writes a successful JSON response. The data is encoded before the
+// status is sent, so a value that cannot be encoded is a 500 error rather
+// than the given status with a truncated body.
 func (h *Handler) WriteJSON(w http.ResponseWriter, status int, data any) {
+	body, err := json.Marshal(data)
+	if err != nil {
+		h.WriteError(w, http.StatusInternalServerError, "the response could not be encoded", "")
+		return
+	}
+	writeBody(w, status, body)
+}
+
+// writeBody sends a SCIM JSON response. An error writing the body means the
+// client went away after the status was sent, which cannot be reported.
+func writeBody(w http.ResponseWriter, status int, body []byte) {
 	w.Header().Set("Content-Type", "application/scim+json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(data)
+	_, _ = w.Write(append(body, '\n'))
 }
 
 // ParseQueryParams extracts SCIM query parameters from the request
