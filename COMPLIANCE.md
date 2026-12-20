@@ -64,7 +64,8 @@ All filter operators are fully implemented and tested:
 - ✅ `sortBy` - Any attribute path including nested attributes
 - ✅ `sortOrder` - `ascending` or `descending`
 - ✅ Stable sorting for consistent results; strings sort case-insensitively, DateTime chronologically
-- ✅ Works with simple and complex attributes
+- ✅ Works with simple and complex attributes; a multi-valued attribute sorts by its primary value, or else its first
+- ✅ A resource with no value for `sortBy` comes last when ascending and first when descending
 - ✅ Without `sortBy`, lists are ordered by `meta.created` and then `id`, so pages are consistent
 
 #### Pagination (RFC 7644 Section 3.4.2.4)
@@ -270,6 +271,8 @@ When using PATCH with filtered paths (e.g., `emails[type eq "work"].value`):
 - **If no matching element exists**: Creates a new element with filter criteria automatically applied (e.g., creates email with `type="work"`)
 
 This behavior ensures PATCH operations work correctly for bulk provisioning scenarios where array elements may not exist yet.
+
+Read-only attributes cannot be changed: a path into `id`, `meta` or a user's `groups` is rejected with 400 `mutability`, and those attributes are ignored in a value without a path, which clients such as Okta send with the resource's `id`. A user's `groups` follows group membership (RFC 7643 section 4.1.2), so it is changed through the group's `members`.
 
 ### Microsoft SCIM Validator Compatibility
 This implementation includes several enhancements for Microsoft SCIM validator compatibility:
