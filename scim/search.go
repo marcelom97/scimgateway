@@ -83,6 +83,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin Plu
 	query := params
 	query.Attributes, query.ExcludedAttr = nil, nil
 
+	// count 0 asks for totalResults only (RFC 7644 section 3.4.2.4)
+	countOnly := searchRequestsCountOnly(body)
+	if countOnly {
+		query.Count = 1
+	}
+
 	users := func(q QueryParams) (*ListResponse[*User], error) { return plugin.GetUsers(r.Context(), q) }
 	groups := func(q QueryParams) (*ListResponse[*Group], error) { return plugin.GetGroups(r.Context(), q) }
 
@@ -102,6 +108,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin Plu
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
 		return
+	}
+	if countOnly {
+		page = nil
 	}
 
 	// Apply attribute selection

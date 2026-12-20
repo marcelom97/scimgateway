@@ -2,6 +2,8 @@ package scim
 
 import (
 	"encoding/json"
+	"sort"
+	"time"
 )
 
 // ApplyResourceFilter applies a SCIM filter expression to a slice of resources
@@ -111,6 +113,9 @@ func ProcessListQuery[T any](allResources []T, params QueryParams) (*ListRespons
 	totalResults := len(filtered)
 
 	sorted := SortResources(filtered, params.SortBy, params.SortOrder)
+	if params.SortBy == "" {
+		sorted = defaultOrder(filtered)
+	}
 
 	// Apply pagination
 	paged, startIndex, itemsPerPage := ApplyResourcePagination(sorted, params.StartIndex, params.Count)
@@ -128,4 +133,43 @@ func ProcessListQuery[T any](allResources []T, params QueryParams) (*ListRespons
 		ItemsPerPage: itemsPerPage,
 		Resources:    resources,
 	}, nil
+}
+
+// defaultOrder sorts resources by meta.created and then id, so that a plugin
+// that returns them in a different order on every call, as a map-backed plugin
+// does, still pages without overlaps or gaps. Resources without meta.created
+// come last.
+func defaultOrder[T any](resources []T) []T {
+	type key struct {
+		created time.Time
+		hasTime bool
+		id      string
+	}
+	keys := make([]key, len(resources))
+	for i, r := range resources {
+		created, ok := asTime(getAttributeValue(r, "meta.created"))
+		id, _ := getAttributeValue(r, "id").(string)
+		keys[i] = key{created: created, hasTime: ok, id: id}
+	}
+
+	order := make([]int, len(resources))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		a, b := keys[order[i]], keys[order[j]]
+		if a.hasTime != b.hasTime {
+			return a.hasTime
+		}
+		if c := a.created.Compare(b.created); c != 0 {
+			return c < 0
+		}
+		return a.id < b.id
+	})
+
+	sorted := make([]T, len(resources))
+	for i, idx := range order {
+		sorted[i] = resources[idx]
+	}
+	return sorted
 }

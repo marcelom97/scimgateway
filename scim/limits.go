@@ -1,11 +1,13 @@
 package scim
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -140,4 +142,43 @@ func filterReferencesAttribute(filter Filter, name string) bool {
 // also qualified with the core User or Group schema URN
 func pathReferencesAttribute(path, name string) bool {
 	return asciiEqualFold(coreAttributeName(path), name)
+}
+
+// requestsCountOnly reports whether a list request asks for no resources, only
+// totalResults: count=0, or a negative count, which counts as 0 (RFC 7644
+// section 3.4.2.4). QueryParams cannot carry a count of 0, because 0 there
+// means the default page.
+func requestsCountOnly(r *http.Request) bool {
+	raw := r.URL.Query().Get("count")
+	if raw == "" {
+		return false
+	}
+	count, err := strconv.Atoi(raw)
+	return err == nil && count <= 0
+}
+
+// searchRequestsCountOnly is requestsCountOnly for the JSON body of a search
+func searchRequestsCountOnly(body []byte) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return false
+	}
+	for key, raw := range fields {
+		if asciiEqualFold(key, "count") {
+			var count float64
+			return json.Unmarshal(raw, &count) == nil && count <= 0
+		}
+	}
+	return false
+}
+
+// countOnlyList is the response to a request for totalResults only
+func countOnlyList[T any](total, startIndex int) *ListResponse[T] {
+	return &ListResponse[T]{
+		Schemas:      []string{SchemaListResponse},
+		TotalResults: total,
+		StartIndex:   startIndex,
+		ItemsPerPage: 0,
+		Resources:    []T{},
+	}
 }

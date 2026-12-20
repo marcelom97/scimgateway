@@ -325,7 +325,9 @@ func SortResources[T any](resources []T, sortBy, sortOrder string) []T {
 		}
 	}
 
-	sort.Slice(pairs, func(i, j int) bool {
+	// Stable, so resources with equal keys keep their order and pages do
+	// not overlap
+	sort.SliceStable(pairs, func(i, j int) bool {
 		cmp := compareForSort(pairs[i].value, pairs[j].value)
 		if ascending {
 			return cmp < 0
@@ -354,16 +356,12 @@ func compareForSort(a, b any) int {
 		return 1
 	}
 
+	// Strings sort ignoring case: userName and most other attributes are not
+	// case-exact (RFC 7643 section 2.2)
 	aStr, aIsStr := a.(string)
 	bStr, bIsStr := b.(string)
 	if aIsStr && bIsStr {
-		if aStr < bStr {
-			return -1
-		}
-		if aStr > bStr {
-			return 1
-		}
-		return 0
+		return strings.Compare(strings.ToLower(aStr), strings.ToLower(bStr))
 	}
 
 	aNum := toFloat64(a)

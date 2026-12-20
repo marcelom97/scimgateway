@@ -392,10 +392,17 @@ func (s *Server) getUsers(w http.ResponseWriter, r *http.Request, plugin PluginG
 	// resource, and the attributes are selected below
 	listQuery := params
 	listQuery.Attributes, listQuery.ExcludedAttr = nil, nil
+	countOnly := requestsCountOnly(r)
+	if countOnly {
+		listQuery.Count = 1
+	}
 	response, err := plugin.GetUsers(r.Context(), listQuery)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
 		return
+	}
+	if countOnly {
+		response = countOnlyList[*User](response.TotalResults, params.StartIndex)
 	}
 
 	users := make([]*User, len(response.Resources))
@@ -695,10 +702,17 @@ func (s *Server) getGroups(w http.ResponseWriter, r *http.Request, plugin Plugin
 
 	listQuery := params
 	listQuery.Attributes, listQuery.ExcludedAttr = nil, nil
+	countOnly := requestsCountOnly(r)
+	if countOnly {
+		listQuery.Count = 1
+	}
 	response, err := plugin.GetGroups(r.Context(), listQuery)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
 		return
+	}
+	if countOnly {
+		response = countOnlyList[*Group](response.TotalResults, params.StartIndex)
 	}
 
 	groups := make([]*Group, len(response.Resources))
