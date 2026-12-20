@@ -12,10 +12,18 @@ import (
 // QueryBuilder helps construct optimized PostgreSQL queries from SCIM QueryParams
 // Uses ? placeholders for compatibility with sqlx.Rebind()
 type QueryBuilder struct {
-	table       string
-	dataColumn  string
-	params      []any
-	attrMapping map[string]string // Maps SCIM attribute to database column or JSONB path
+	table        string
+	dataColumn   string
+	params       []any
+	attrMapping  map[string]string // Maps SCIM attribute to database column or JSONB path
+	untranslated bool              // part of the filter could not be expressed in SQL
+}
+
+// Translated reports whether the whole filter of the last Build or BuildCount
+// was expressed in SQL. When it was not, the query omits the filter, and the
+// caller must filter in memory instead (see QueryUsers).
+func (qb *QueryBuilder) Translated() bool {
+	return !qb.untranslated
 }
 
 // NewQueryBuilder creates a new query builder for the specified table
@@ -100,7 +108,7 @@ func (qb *QueryBuilder) buildWhereClause(filter string) string {
 	parser := scim.NewFilterParser(filter)
 	parsedFilter, err := parser.Parse()
 	if err != nil {
-		// If filter parsing fails, return empty (let server-side filtering handle it)
+		qb.untranslated = true
 		return ""
 	}
 
@@ -108,7 +116,15 @@ func (qb *QueryBuilder) buildWhereClause(filter string) string {
 		return ""
 	}
 
-	return qb.filterToSQL(parsedFilter)
+	// A filter is translated whole or not at all: dropping one side of an
+	// AND or OR would change which rows match
+	start := len(qb.params)
+	where := qb.filterToSQL(parsedFilter)
+	if qb.untranslated {
+		qb.params = qb.params[:start]
+		return ""
+	}
+	return where
 }
 
 // filterToSQL converts a parsed SCIM filter to SQL WHERE clause
@@ -128,11 +144,37 @@ func (qb *QueryBuilder) filterToSQL(filter scim.Filter) string {
 	return ""
 }
 
-// attributeExpressionToSQL converts a single attribute expression to SQL
+// attributeExpressionToSQL converts a single attribute expression to SQL, and
+// records when it cannot
 func (qb *QueryBuilder) attributeExpressionToSQL(expr *scim.AttributeExpression) string {
+	clause := qb.attributeClause(expr)
+	if clause == "" {
+		qb.untranslated = true
+	}
+	return clause
+}
+
+func (qb *QueryBuilder) attributeClause(expr *scim.AttributeExpression) string {
+	// Value paths such as emails[type eq "work"].value have no JSONB path
+	if strings.ContainsAny(expr.AttributePath, "[]") {
+		qb.untranslated = true
+		return ""
+	}
 	sqlPath := qb.getSQLPath(expr.AttributePath)
 	if sqlPath == "" {
+		qb.untranslated = true
 		return ""
+	}
+
+	// Ordering comparisons are numeric in SQL; strings and dates are not
+	switch expr.Operator {
+	case "gt", "ge", "lt", "le":
+		switch expr.Value.(type) {
+		case int64, float64:
+		default:
+			qb.untranslated = true
+			return ""
+		}
 	}
 
 	switch expr.Operator {
@@ -157,6 +199,7 @@ func (qb *QueryBuilder) attributeExpressionToSQL(expr *scim.AttributeExpression)
 	case "le":
 		return qb.buildComparisonClause(sqlPath, expr.Value, "<=")
 	}
+	qb.untranslated = true
 	return ""
 }
 

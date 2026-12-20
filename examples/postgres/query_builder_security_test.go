@@ -37,3 +37,43 @@ func TestGetSQLPathQuotesEachSegment(t *testing.T) {
 		}
 	}
 }
+
+// Filters the builder cannot translate used to be dropped from the WHERE
+// clause, or sent with bind parameters that no placeholder used (a 500 from
+// PostgreSQL). Now the builder reports them, and QueryUsers filters in memory.
+func TestQueryBuilderReportsUntranslatableFilters(t *testing.T) {
+	untranslatable := []string{
+		`emails[type eq "work"].value eq "a@example.com"`,
+		`meta.lastModified gt "2011-05-13T04:42:34Z"`,
+		`userName eq "a" and title co 5`,
+		`userName eq "a" or emails[type eq "work"] pr`,
+		`not (emails[type eq "work"] pr)`,
+		`this is not a filter`,
+	}
+	for _, filter := range untranslatable {
+		qb := NewQueryBuilder("users", "data", UserAttributeMapping)
+		query, args := qb.Build(scim.QueryParams{Filter: filter})
+		if qb.Translated() {
+			t.Errorf("%q: reported as translated: %s %v", filter, query, args)
+		}
+		if n := strings.Count(query, "?"); n != len(args) {
+			t.Errorf("%q: %d placeholders but %d args: %s", filter, n, len(args), query)
+		}
+	}
+
+	for _, filter := range []string{
+		`userName eq "alice"`,
+		`userName sw "a" and (displayName co "b" or not (title pr))`,
+		`meta.version gt 5`,
+		"",
+	} {
+		qb := NewQueryBuilder("users", "data", UserAttributeMapping)
+		query, args := qb.Build(scim.QueryParams{Filter: filter})
+		if !qb.Translated() {
+			t.Errorf("%q: reported as untranslated: %s", filter, query)
+		}
+		if n := strings.Count(query, "?"); n != len(args) {
+			t.Errorf("%q: %d placeholders but %d args: %s", filter, n, len(args), query)
+		}
+	}
+}

@@ -204,18 +204,44 @@ func (p *PostgresPlugin) Close() error {
 	return p.db.Close()
 }
 
-// GetUsers retrieves users with optional filtering, sorting, and pagination
+// GetUsers returns all users. The gateway lists users through QueryUsers,
+// which filters, sorts and pages in PostgreSQL; GetUsers is its fallback.
 func (p *PostgresPlugin) GetUsers(ctx context.Context, params scim.QueryParams) ([]*scim.User, error) {
-	// Build optimized query from QueryParams
-	qb := NewQueryBuilder("users", "data", UserAttributeMapping)
-	query, args := qb.Build(params)
+	return p.selectUsers(ctx, scim.QueryParams{})
+}
 
-	// Rebind for PostgreSQL ($1, $2, etc.)
-	query = p.db.Rebind(query)
+// QueryUsers implements scim.UserQuerier: the filter, sorting and paging run in
+// PostgreSQL, and a COUNT query gives totalResults. A filter the query builder
+// cannot express in SQL is applied in memory to all users instead.
+func (p *PostgresPlugin) QueryUsers(ctx context.Context, params scim.QueryParams) (*scim.ListResponse[*scim.User], error) {
+	qb := NewQueryBuilder("users", "data", UserAttributeMapping)
+	qb.Build(params)
+	if !qb.Translated() {
+		users, err := p.selectUsers(ctx, scim.QueryParams{})
+		if err != nil {
+			return nil, err
+		}
+		return scim.ProcessListQuery(users, params)
+	}
+
+	total, err := p.count(ctx, NewQueryBuilder("users", "data", UserAttributeMapping), params)
+	if err != nil {
+		return nil, err
+	}
+	users, err := p.selectUsers(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	return &scim.ListResponse[*scim.User]{TotalResults: total, Resources: users}, nil
+}
+
+// selectUsers runs the SELECT that the query builder makes from params
+func (p *PostgresPlugin) selectUsers(ctx context.Context, params scim.QueryParams) ([]*scim.User, error) {
+	query, args := NewQueryBuilder("users", "data", UserAttributeMapping).Build(params)
 
 	var rows []userRow
-	if err := p.db.SelectContext(ctx, &rows, query, args...); err != nil {
-		return nil, fmt.Errorf("failed to query users: %w", err)
+	if err := p.db.SelectContext(ctx, &rows, p.db.Rebind(query), args...); err != nil {
+		return nil, internalError("failed to query users", err)
 	}
 
 	users := make([]*scim.User, 0, len(rows))
@@ -224,8 +250,17 @@ func (p *PostgresPlugin) GetUsers(ctx context.Context, params scim.QueryParams) 
 			users = append(users, row.Data.User)
 		}
 	}
-
 	return users, nil
+}
+
+// count runs the COUNT query that the query builder makes from params
+func (p *PostgresPlugin) count(ctx context.Context, qb *QueryBuilder, params scim.QueryParams) (int, error) {
+	query, args := qb.BuildCount(params)
+	var total int
+	if err := p.db.GetContext(ctx, &total, p.db.Rebind(query), args...); err != nil {
+		return 0, internalError("failed to count rows", err)
+	}
+	return total, nil
 }
 
 // CreateUser creates a new user
@@ -337,18 +372,41 @@ func (p *PostgresPlugin) DeleteUser(ctx context.Context, id string) error {
 	return nil
 }
 
-// GetGroups retrieves groups with optional filtering, sorting, and pagination
+// GetGroups returns all groups; QueryGroups is what the gateway uses
 func (p *PostgresPlugin) GetGroups(ctx context.Context, params scim.QueryParams) ([]*scim.Group, error) {
-	// Build optimized query from QueryParams
-	qb := NewQueryBuilder("groups", "data", GroupAttributeMapping)
-	query, args := qb.Build(params)
+	return p.selectGroups(ctx, scim.QueryParams{})
+}
 
-	// Rebind for PostgreSQL ($1, $2, etc.)
-	query = p.db.Rebind(query)
+// QueryGroups implements scim.GroupQuerier, as QueryUsers does for users
+func (p *PostgresPlugin) QueryGroups(ctx context.Context, params scim.QueryParams) (*scim.ListResponse[*scim.Group], error) {
+	qb := NewQueryBuilder("groups", "data", GroupAttributeMapping)
+	qb.Build(params)
+	if !qb.Translated() {
+		groups, err := p.selectGroups(ctx, scim.QueryParams{})
+		if err != nil {
+			return nil, err
+		}
+		return scim.ProcessListQuery(groups, params)
+	}
+
+	total, err := p.count(ctx, NewQueryBuilder("groups", "data", GroupAttributeMapping), params)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := p.selectGroups(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	return &scim.ListResponse[*scim.Group]{TotalResults: total, Resources: groups}, nil
+}
+
+// selectGroups runs the SELECT that the query builder makes from params
+func (p *PostgresPlugin) selectGroups(ctx context.Context, params scim.QueryParams) ([]*scim.Group, error) {
+	query, args := NewQueryBuilder("groups", "data", GroupAttributeMapping).Build(params)
 
 	var rows []groupRow
-	if err := p.db.SelectContext(ctx, &rows, query, args...); err != nil {
-		return nil, fmt.Errorf("failed to query groups: %w", err)
+	if err := p.db.SelectContext(ctx, &rows, p.db.Rebind(query), args...); err != nil {
+		return nil, internalError("failed to query groups", err)
 	}
 
 	groups := make([]*scim.Group, 0, len(rows))
@@ -357,7 +415,6 @@ func (p *PostgresPlugin) GetGroups(ctx context.Context, params scim.QueryParams)
 			groups = append(groups, row.Data.Group)
 		}
 	}
-
 	return groups, nil
 }
 
