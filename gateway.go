@@ -1,14 +1,18 @@
 package scimgateway
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/marcelom97/scimgateway/auth"
 	"github.com/marcelom97/scimgateway/config"
 	"github.com/marcelom97/scimgateway/plugin"
 	"github.com/marcelom97/scimgateway/scim"
@@ -27,6 +31,13 @@ type Gateway struct {
 	handler       http.Handler
 	logger        *slog.Logger                // forwards to current
 	current       atomic.Pointer[slog.Logger] // the logger SetLogger set
+
+	// registrations behind a pointer keeps Gateway comparable, as it was
+	reg *registrations
+
+	mu         sync.Mutex
+	httpServer *http.Server // the server Start runs, for Shutdown
+	stopped    bool         // Shutdown was called
 }
 
 // New creates a new Gateway instance
@@ -34,6 +45,7 @@ func New(cfg *config.Config) *Gateway {
 	g := &Gateway{
 		config:        cfg,
 		pluginManager: plugin.NewManager(),
+		reg:           &registrations{count: map[string]int{}, explicitAuth: map[string]bool{}},
 	}
 	g.current.Store(discardLogger()) // no logging until SetLogger
 	// The server and middleware keep this logger, which writes through the
@@ -58,7 +70,60 @@ func (g *Gateway) RegisterPlugin(p plugin.Plugin) {
 			break
 		}
 	}
+	g.reg.count[p.Name()]++
 	g.pluginManager.Register(p, pluginCfg)
+}
+
+// registrations counts registrations per plugin name, so that Initialize can
+// refuse a name registered twice, and holds the plugins registered with
+// RegisterPluginWithAuth
+type registrations struct {
+	count        map[string]int
+	explicitAuth map[string]bool
+}
+
+// RegisterPluginWithAuth registers a plugin together with its authenticator,
+// instead of an authentication setting in the configuration matched by name.
+// Pass &auth.NoAuth{} to serve the plugin without authentication on purpose.
+//
+// It returns an error for a nil plugin or authenticator, a plugin without a
+// name, a name that is already registered, and a plugin whose configuration
+// also sets authentication.
+func (g *Gateway) RegisterPluginWithAuth(p plugin.Plugin, authenticator auth.Authenticator) error {
+	if p == nil {
+		return fmt.Errorf("plugin is nil")
+	}
+	name := p.Name()
+	if name == "" {
+		return fmt.Errorf("plugin has no name")
+	}
+	if authenticator == nil {
+		return fmt.Errorf("plugin %q: authenticator is nil; use &auth.NoAuth{} to serve it without authentication", name)
+	}
+	if g.reg.count[name] > 0 {
+		return fmt.Errorf("a plugin named %q is already registered", name)
+	}
+	for _, pc := range g.config.Plugins {
+		if pc.Name == name && pc.Auth != nil {
+			return fmt.Errorf("plugin %q: authentication is also set in the configuration; set it in one place", name)
+		}
+	}
+	g.reg.count[name]++
+	g.reg.explicitAuth[name] = true
+	g.pluginManager.RegisterWithAuthenticator(p, authenticator)
+	return nil
+}
+
+// ServeHTTP serves SCIM requests, so that the gateway is an http.Handler
+// once Initialize has succeeded. Before that it answers 503.
+func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if g.handler == nil {
+		w.Header().Set("Content-Type", "application/scim+json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"schemas":["urn:ietf:params:scim:api:messages:2.0:Error"],"status":"503","detail":"the gateway is not initialized"}`))
+		return
+	}
+	g.handler.ServeHTTP(w, r)
 }
 
 // SetLogger sets the logger for the gateway; nil, the default, disables
@@ -78,7 +143,7 @@ func (g *Gateway) SetLogger(logger *slog.Logger) {
 // Initialize initializes the gateway (must be called before Start)
 func (g *Gateway) Initialize() error {
 	// Validate configuration first
-	if err := g.config.Validate(); err != nil {
+	if err := g.validateConfig(); err != nil {
 		g.logger.Error("configuration validation failed", "error", err)
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
@@ -88,6 +153,14 @@ func (g *Gateway) Initialize() error {
 		err := fmt.Errorf("no plugins registered: at least one plugin must be registered via RegisterPlugin() before initialization")
 		g.logger.Error("plugin registration validation failed", "error", err)
 		return err
+	}
+
+	for name, count := range g.reg.count {
+		if count > 1 {
+			err := fmt.Errorf("plugin %q is registered more than once; a later registration replaced the earlier one", name)
+			g.logger.Error("plugin registration validation failed", "error", err)
+			return err
+		}
 	}
 
 	if err := g.validateAuthPlugins(); err != nil {
@@ -127,12 +200,63 @@ func (g *Gateway) Initialize() error {
 	g.handler = handler
 
 	pluginNames := g.pluginManager.List()
+	g.warnAboutPlugins(pluginNames)
 	g.logger.Info("gateway initialized successfully",
 		"plugins", pluginNames,
 		"plugin_count", len(pluginNames),
 	)
 
 	return nil
+}
+
+// validateConfig validates the configuration. Plugins registered with
+// RegisterPluginWithAuth need no entry in it, so with those the rule that the
+// configuration lists a plugin does not apply.
+func (g *Gateway) validateConfig() error {
+	err := g.config.Validate()
+	var problems config.ValidationErrors
+	if err == nil || len(g.reg.explicitAuth) == 0 || !errors.As(err, &problems) {
+		return err
+	}
+	remaining := problems[:0:0]
+	for _, p := range problems {
+		if p.Field != "plugins" || len(g.config.Plugins) != 0 {
+			remaining = append(remaining, p)
+		}
+	}
+	if len(remaining) == 0 {
+		return nil
+	}
+	return remaining
+}
+
+// warnAboutPlugins logs plugins that are open by omission, and names that
+// some clients cannot use
+func (g *Gateway) warnAboutPlugins(names []string) {
+	for _, name := range names {
+		if _, hasAuth := g.pluginManager.GetAuthenticator(name); !hasAuth && !g.explicitlyOpen(name) {
+			g.logger.Warn("plugin is served without authentication; configure authentication, or set Auth to Type \"none\" (or register it with auth.NoAuth) to make that explicit",
+				"plugin", name)
+		}
+		if strings.Contains(name, "_") {
+			g.logger.Warn("plugin name contains an underscore, which Okta does not accept in a SCIM base URL",
+				"plugin", name)
+		}
+	}
+}
+
+// explicitlyOpen reports whether a plugin is meant to have no authentication:
+// registered with an authenticator, or configured with Type "none"
+func (g *Gateway) explicitlyOpen(name string) bool {
+	if g.reg.explicitAuth[name] {
+		return true
+	}
+	for _, pc := range g.config.Plugins {
+		if pc.Name == name && pc.Auth != nil && strings.EqualFold(pc.Auth.Type, "none") {
+			return true
+		}
+	}
+	return false
 }
 
 // validateAuthPlugins checks that every plugin config with authentication belongs
@@ -184,27 +308,47 @@ func (g *Gateway) Start() error {
 
 	addr := fmt.Sprintf(":%d", g.config.Gateway.Port)
 
+	server := g.newHTTPServer(addr)
+	g.mu.Lock()
+	if g.stopped {
+		g.mu.Unlock()
+		return nil
+	}
+	g.httpServer = server
+	g.mu.Unlock()
+
+	var err error
 	if g.config.Gateway.TLS != nil && g.config.Gateway.TLS.Enabled {
 		g.logger.Info("starting SCIM gateway with TLS",
 			"addr", addr,
 			"cert_file", g.config.Gateway.TLS.CertFile,
 		)
-		err := g.newHTTPServer(addr).ListenAndServeTLS(
-			g.config.Gateway.TLS.CertFile,
-			g.config.Gateway.TLS.KeyFile,
-		)
-		if err != nil {
-			g.logger.Error("gateway server stopped", "error", err)
-		}
-		return err
+		err = server.ListenAndServeTLS(g.config.Gateway.TLS.CertFile, g.config.Gateway.TLS.KeyFile)
+	} else {
+		g.logger.Info("starting SCIM gateway", "addr", addr)
+		err = server.ListenAndServe()
 	}
-
-	g.logger.Info("starting SCIM gateway", "addr", addr)
-	err := g.newHTTPServer(addr).ListenAndServe()
-	if err != nil {
-		g.logger.Error("gateway server stopped", "error", err)
+	if errors.Is(err, http.ErrServerClosed) {
+		g.logger.Info("gateway server stopped")
+		return nil
 	}
+	g.logger.Error("gateway server stopped", "error", err)
 	return err
+}
+
+// Shutdown stops the server Start runs: it stops accepting connections and
+// waits for requests in progress until ctx ends, as http.Server.Shutdown
+// does. Start then returns nil. Shutdown before Start makes Start return nil
+// at once.
+func (g *Gateway) Shutdown(ctx context.Context) error {
+	g.mu.Lock()
+	g.stopped = true
+	server := g.httpServer
+	g.mu.Unlock()
+	if server == nil {
+		return nil
+	}
+	return server.Shutdown(ctx)
 }
 
 // newHTTPServer returns the server Start runs. http.ListenAndServe sets no

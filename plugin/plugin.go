@@ -181,6 +181,19 @@ func (m *Manager) Register(plugin Plugin, cfg *config.PluginConfig) {
 	}
 }
 
+// RegisterWithAuthenticator registers a plugin with an authenticator instead
+// of a configuration. A nil authenticator means no authentication.
+func (m *Manager) RegisterWithAuthenticator(plugin Plugin, authenticator auth.Authenticator) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.plugins[plugin.Name()] = plugin
+	delete(m.authenticators, plugin.Name())
+	if authenticator != nil {
+		m.authenticators[plugin.Name()] = authenticator
+	}
+}
+
 // createAuthenticator creates an authenticator from config.
 // The type is case-insensitive, matching config.AuthConfig.Validate.
 //
