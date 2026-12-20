@@ -32,8 +32,11 @@ func (a *Adapter) GetUsers(ctx context.Context, params scim.QueryParams) (*scim.
 		return nil, err
 	}
 
-	// Apply SCIM query operations internally
-	return scim.ProcessListQuery(users, params)
+	// Apply SCIM query operations internally. Attribute selection is left
+	// to the server, which computes meta.version on the whole resource first.
+	query := params
+	query.Attributes, query.ExcludedAttr = nil, nil
+	return scim.ProcessListQuery(users, query)
 }
 
 // CreateUser implements scim.PluginGetter
@@ -71,8 +74,11 @@ func (a *Adapter) GetGroups(ctx context.Context, params scim.QueryParams) (*scim
 		return nil, err
 	}
 
-	// Apply SCIM query operations internally
-	return scim.ProcessListQuery(groups, params)
+	// Apply SCIM query operations internally. Attribute selection is left
+	// to the server, which computes meta.version on the whole resource first.
+	query := params
+	query.Attributes, query.ExcludedAttr = nil, nil
+	return scim.ProcessListQuery(groups, query)
 }
 
 // CreateGroup implements scim.PluginGetter

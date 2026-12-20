@@ -90,9 +90,10 @@ func (s *Server) setupRoutes() {
 	s.mux.HandleFunc("GET /{plugin}/Schemas", s.handleSchemas)
 
 	// Search endpoints
-	s.mux.HandleFunc("POST /{plugin}/.search", s.handleSearchEndpoint)
-	s.mux.HandleFunc("POST /{plugin}/Users/.search", s.handleSearchEndpoint)
-	s.mux.HandleFunc("POST /{plugin}/Groups/.search", s.handleSearchEndpoint)
+	// The route decides the scope (RFC 7644 section 3.4.3)
+	s.mux.HandleFunc("POST /{plugin}/.search", s.searchHandler(searchScope{users: true, groups: true}))
+	s.mux.HandleFunc("POST /{plugin}/Users/.search", s.searchHandler(searchScope{users: true}))
+	s.mux.HandleFunc("POST /{plugin}/Groups/.search", s.searchHandler(searchScope{groups: true}))
 
 	// Bulk endpoint
 	s.mux.HandleFunc("POST /{plugin}/Bulk", s.handleBulkEndpoint)
@@ -190,17 +191,19 @@ func (s *Server) handleSchemas(w http.ResponseWriter, r *http.Request) {
 	s.handler.WriteJSON(w, http.StatusOK, schemas)
 }
 
-// handleSearchEndpoint handles POST /{plugin}/.search
-func (s *Server) handleSearchEndpoint(w http.ResponseWriter, r *http.Request) {
-	pluginName := r.PathValue("plugin")
+// searchHandler returns the handler for a search route with its scope
+func (s *Server) searchHandler(scope searchScope) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		pluginName := r.PathValue("plugin")
 
-	plugin, ok := s.pluginManager.Get(pluginName)
-	if !ok {
-		s.handler.WriteError(w, http.StatusNotFound, fmt.Sprintf("Plugin '%s' not found", pluginName), "invalidPath")
-		return
+		plugin, ok := s.pluginManager.Get(pluginName)
+		if !ok {
+			s.handler.WriteError(w, http.StatusNotFound, fmt.Sprintf("Plugin '%s' not found", pluginName), "invalidPath")
+			return
+		}
+
+		s.handleSearch(w, r, plugin, scope)
 	}
-
-	s.handleSearch(w, r, plugin)
 }
 
 // handleBulkEndpoint handles POST /{plugin}/Bulk

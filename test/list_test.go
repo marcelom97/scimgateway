@@ -150,3 +150,87 @@ func TestListVersionIsTheETag(t *testing.T) {
 		t.Errorf("search meta.version = %v, want %v", got, want)
 	}
 }
+
+// The adapter selected attributes before the server computed meta.version, so
+// with excludedAttributes the version of a list item was not its ETag
+func TestListVersionWithAttributeSelectionIsTheETag(t *testing.T) {
+	h := newSecurityGateway(t, testutil.NewMemoryPlugin("sec"), nil)
+	id := createUser(t, h, "sec", map[string]any{"userName": "alice", "emails": []any{map[string]any{"value": "a@example.com"}}})
+	etag := send(t, h, "GET", "/sec/Users/"+id, nil).Header().Get("ETag")
+
+	list := decodeBody(t, send(t, h, "GET", "/sec/Users?excludedAttributes=emails", nil))
+	item := list["Resources"].([]any)[0].(map[string]any)
+	if item["meta"].(map[string]any)["version"] != etag {
+		t.Errorf("meta.version = %v, want the ETag %v", item["meta"].(map[string]any)["version"], etag)
+	}
+	if _, ok := item["emails"]; ok {
+		t.Error("excludedAttributes=emails was not applied")
+	}
+}
+
+// The scope came from the end of the URL path, so for a plugin named "Users"
+// the root search /Users/.search was treated as a search on users only
+func TestSearchScopeComesFromTheRoute(t *testing.T) {
+	mem := testutil.NewMemoryPlugin("Users")
+	if _, err := mem.CreateUser(context.Background(), &scim.User{UserName: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mem.CreateGroup(context.Background(), &scim.Group{DisplayName: "admins"}); err != nil {
+		t.Fatal(err)
+	}
+	h := newSecurityGateway(t, mem, nil)
+
+	total, _ := searchPage(t, h, "/Users/.search", map[string]any{})
+	if total != 2 {
+		t.Errorf("root search of plugin Users: totalResults %v, want 2", total)
+	}
+	total, _ = searchPage(t, h, "/Users/Users/.search", map[string]any{})
+	if total != 1 {
+		t.Errorf("user search of plugin Users: totalResults %v, want 1", total)
+	}
+}
+
+// recordingQuerier records the paging it is asked for
+type recordingQuerier struct {
+	*testutil.MemoryPlugin
+	counts []int
+}
+
+func (p *recordingQuerier) QueryUsers(ctx context.Context, params scim.QueryParams) (*scim.ListResponse[*scim.User], error) {
+	p.counts = append(p.counts, params.Count)
+	return &scim.ListResponse[*scim.User]{TotalResults: 0, Resources: []*scim.User{}}, nil
+}
+
+// /.search asked each type for startIndex-1+count values, up to math.MaxInt.
+// A scoped or unsorted search can pass the page through instead.
+func TestSearchDoesNotAskForHugePages(t *testing.T) {
+	p := &recordingQuerier{MemoryPlugin: testutil.NewMemoryPlugin("sec")}
+	h := newSecurityGateway(t, p, nil)
+
+	searchPage(t, h, "/sec/Users/.search", map[string]any{"startIndex": 9000000000, "count": 10})
+	searchPage(t, h, "/sec/.search", map[string]any{"startIndex": 9000000000, "count": 10})
+	for _, count := range p.counts {
+		if count > 1000 {
+			t.Errorf("plugin was asked for %d users", count)
+		}
+	}
+}
+
+// Without sortBy, a search over users and groups pages through users first,
+// then groups
+func TestRootSearchPagesFromUsersIntoGroups(t *testing.T) {
+	h := newSearchGateway(t, 3, 2)
+
+	total, page := searchPage(t, h, "/sec/.search", map[string]any{"startIndex": 3, "count": 2})
+	if total != 5 || len(page) != 2 {
+		t.Fatalf("totalResults %v, page %d, want 5 and 2", total, len(page))
+	}
+	if page[0]["meta"].(map[string]any)["resourceType"] != "User" || page[1]["meta"].(map[string]any)["resourceType"] != "Group" {
+		t.Errorf("page holds %v and %v, want a user then a group", page[0]["meta"], page[1]["meta"])
+	}
+
+	total, page = searchPage(t, h, "/sec/.search", map[string]any{"startIndex": 5, "count": 10})
+	if total != 5 || len(page) != 1 {
+		t.Errorf("last page: totalResults %v, page %d, want 5 and 1", total, len(page))
+	}
+}

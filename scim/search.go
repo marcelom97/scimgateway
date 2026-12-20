@@ -2,10 +2,9 @@ package scim
 
 import (
 	"encoding/json"
-	"math"
+	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 )
 
 const (
@@ -24,8 +23,18 @@ type SearchRequest struct {
 	Count              int      `json:"count,omitempty"`
 }
 
-// handleSearch handles POST /.search
-func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin PluginGetter) {
+// searchScope is the resource types a search route covers
+type searchScope struct {
+	users, groups bool
+}
+
+// maxSortedSearchWindow bounds how far a search over users and groups sorted
+// by an attribute can page: the page is cut from the first startIndex-1+count
+// values of each type, merged
+const maxSortedSearchWindow = 10 * maxResults
+
+// handleSearch handles POST /.search and the searches on /Users and /Groups
+func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin PluginGetter, scope searchScope) {
 	if r.Method != http.MethodPost {
 		s.handler.WriteError(w, http.StatusMethodNotAllowed, "Method not allowed", "invalidMethod")
 		return
@@ -69,51 +78,31 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin Plu
 	}
 
 	pluginName := r.PathValue("plugin")
-	searchUsers, searchGroups := searchScope(r.URL.Path)
 
-	// Each resource type is asked for its first startIndex-1+count matches,
-	// sorted, so that the requested page can be cut from their combination
-	fetch := params
-	fetch.StartIndex = 1
-	fetch.Count = params.Count
-	if params.StartIndex-1 > math.MaxInt-params.Count {
-		fetch.Count = math.MaxInt
-	} else {
-		fetch.Count += params.StartIndex - 1
+	// Attribute selection is applied to the page below, after versioning
+	query := params
+	query.Attributes, query.ExcludedAttr = nil, nil
+
+	users := func(q QueryParams) (*ListResponse[*User], error) { return plugin.GetUsers(r.Context(), q) }
+	groups := func(q QueryParams) (*ListResponse[*Group], error) { return plugin.GetGroups(r.Context(), q) }
+
+	var page []any
+	var total int
+	var err error
+	switch {
+	case scope.users && !scope.groups:
+		page, total, err = searchOne(users, query, func(u *User) any { return s.versioned(s.prepareUser(u, pluginName)) })
+	case scope.groups && !scope.users:
+		page, total, err = searchOne(groups, query, func(g *Group) any { return s.versioned(s.prepareGroup(g, pluginName)) })
+	case params.SortBy == "":
+		page, total, err = s.searchUsersThenGroups(users, groups, query, pluginName)
+	default:
+		page, total, err = s.searchSorted(users, groups, query, pluginName)
 	}
-	fetch.Attributes, fetch.ExcludedAttr = nil, nil
-
-	resources := []any{}
-	total := 0
-
-	if searchUsers {
-		users, err := plugin.GetUsers(r.Context(), fetch)
-		if err != nil {
-			s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
-			return
-		}
-		total += users.TotalResults
-		for _, user := range users.Resources {
-			resources = append(resources, s.versioned(s.prepareUser(user, pluginName)))
-		}
+	if err != nil {
+		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
+		return
 	}
-
-	if searchGroups {
-		groups, err := plugin.GetGroups(r.Context(), fetch)
-		if err != nil {
-			s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
-			return
-		}
-		total += groups.TotalResults
-		for _, group := range groups.Resources {
-			resources = append(resources, s.versioned(s.prepareGroup(group, pluginName)))
-		}
-	}
-
-	if searchUsers && searchGroups && params.SortBy != "" {
-		resources = SortResources(resources, params.SortBy, params.SortOrder)
-	}
-	page := pageBounds(resources, params.StartIndex, params.Count)
 
 	// Apply attribute selection
 	selector := NewAttributeSelector(params.Attributes, params.ExcludedAttr)
@@ -137,15 +126,75 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, plugin Plu
 	s.handler.WriteJSON(w, http.StatusOK, response)
 }
 
-// searchScope returns the resource types a search request covers: a search on
-// /Users or /Groups is scoped to that type (RFC 7644 section 3.4.3)
-func searchScope(path string) (users, groups bool) {
-	switch {
-	case strings.HasSuffix(path, "/Users/.search"):
-		return true, false
-	case strings.HasSuffix(path, "/Groups/.search"):
-		return false, true
-	default:
-		return true, true
+// searchOne searches one resource type, passing the page through
+func searchOne[T any](list func(QueryParams) (*ListResponse[*T], error), query QueryParams, prepare func(*T) any) ([]any, int, error) {
+	resp, err := list(query)
+	if err != nil {
+		return nil, 0, err
 	}
+	// Never more than the page size, also from a plugin that ignores it
+	resources := resp.Resources
+	if query.Count > 0 && len(resources) > query.Count {
+		resources = resources[:query.Count]
+	}
+	page := make([]any, 0, len(resources))
+	for _, resource := range resources {
+		page = append(page, prepare(resource))
+	}
+	return page, resp.TotalResults, nil
+}
+
+// searchUsersThenGroups pages through users first and then groups, so each
+// type is asked only for the part of the page it fills
+func (s *Server) searchUsersThenGroups(users func(QueryParams) (*ListResponse[*User], error), groups func(QueryParams) (*ListResponse[*Group], error), query QueryParams, pluginName string) ([]any, int, error) {
+	prepareUser := func(u *User) any { return s.versioned(s.prepareUser(u, pluginName)) }
+	prepareGroup := func(g *Group) any { return s.versioned(s.prepareGroup(g, pluginName)) }
+
+	page, userTotal, err := searchOne(users, query, prepareUser)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	// Groups continue where users end. They are asked for at least one value,
+	// because a count of zero means "all" to the adapter, and for the total.
+	groupQuery := query
+	groupQuery.StartIndex = max(1, query.StartIndex-userTotal)
+	if query.StartIndex <= userTotal {
+		groupQuery.StartIndex = 1
+	}
+	remaining := query.Count - len(page)
+	groupQuery.Count = max(remaining, 1)
+
+	groupPage, groupTotal, err := searchOne(groups, groupQuery, prepareGroup)
+	if err != nil {
+		return nil, 0, err
+	}
+	if remaining > 0 {
+		page = append(page, groupPage[:min(remaining, len(groupPage))]...)
+	}
+	return page, userTotal + groupTotal, nil
+}
+
+// searchSorted searches users and groups sorted by one attribute. Each type is
+// asked for its first startIndex-1+count values, sorted, and the page is cut
+// from their combination, so the window is bounded.
+func (s *Server) searchSorted(users func(QueryParams) (*ListResponse[*User], error), groups func(QueryParams) (*ListResponse[*Group], error), query QueryParams, pluginName string) ([]any, int, error) {
+	if query.StartIndex-1 > maxSortedSearchWindow-query.Count {
+		return nil, 0, ErrTooMany(fmt.Sprintf("a search over users and groups sorted by an attribute can page through the first %d results; search /Users or /Groups instead", maxSortedSearchWindow))
+	}
+	fetch := query
+	fetch.StartIndex = 1
+	fetch.Count = query.StartIndex - 1 + query.Count
+
+	userPage, userTotal, err := searchOne(users, fetch, func(u *User) any { return s.versioned(s.prepareUser(u, pluginName)) })
+	if err != nil {
+		return nil, 0, err
+	}
+	groupPage, groupTotal, err := searchOne(groups, fetch, func(g *Group) any { return s.versioned(s.prepareGroup(g, pluginName)) })
+	if err != nil {
+		return nil, 0, err
+	}
+
+	merged := SortResources(append(userPage, groupPage...), query.SortBy, query.SortOrder)
+	return pageBounds(merged, query.StartIndex, query.Count), userTotal + groupTotal, nil
 }
