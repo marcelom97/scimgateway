@@ -242,10 +242,10 @@ The library includes comprehensive tests covering all SCIM operations:
 ### Case Sensitivity (RFC 7644 Section 3.4.2.2)
 **Attribute Names**: Case-insensitive per RFC spec (e.g., `userName` matches `username`)
 
-**Filter Values**: RFC 7644 specifies case-sensitive comparison, but this implementation uses **case-insensitive** filtering for practical compatibility with Microsoft's SCIM validator and real-world SCIM providers. This means:
+**Filter Values**: RFC 7644 section 3.4.2.2 ties the case sensitivity of a string comparison to the attribute's `caseExact` characteristic (RFC 7643 section 2.2). Most attributes, including `userName`, `displayName` and `emails.value`, are not case-exact, so comparing them without case is what the RFC requires. This implementation compares every string without case:
 - `userName eq "john.doe"` matches "John.Doe", "JOHN.DOE", etc.
 - `userName co "JOHN"` matches "john", "John", "JOHN"
-- All string operators (eq, ne, co, sw, ew) are case-insensitive
+- All string operators (eq, ne, co, sw, ew, gt, ge, lt, le) are case-insensitive, and so is sorting
 
 **Boolean-String Comparison**: Filters can compare Boolean fields with string values:
 - `primary eq "True"` matches `Boolean(true)` (case-insensitive: "true", "True", "TRUE")
@@ -282,13 +282,8 @@ These enhancements ensure the gateway passes Microsoft's SCIM validator tests wh
 
 ## Known Deviations
 
-### Case-Insensitive Filtering (Intentional)
-**RFC 7644 Section 3.4.2.2** specifies case-sensitive value comparison for filters. However, this implementation uses **case-insensitive** comparison for practical reasons:
-- Microsoft's SCIM validator requires case-insensitive filtering
-- Most real-world SCIM providers (Azure AD, Okta, etc.) use case-insensitive filtering
-- Better user experience (users don't need to remember exact casing)
-
-**Rationale**: While this deviates from the RFC, it ensures compatibility with the largest SCIM ecosystem (Microsoft Azure AD) and matches real-world expectations. Attribute names remain case-insensitive per spec.
+### Case-Exact Attributes Compared Without Case
+RFC 7644 section 3.4.2.2 compares a string by its attribute's `caseExact` characteristic. For most attributes, such as `userName`, comparing without case is correct. The deviation is the case-exact attributes, `id`, `externalId` and the `meta` sub-attributes (RFC 7643 sections 3.1 and 8.7.1), which the gateway also compares without case: `externalId eq "abc"` matches `ABC`. The gateway has no schema model that records `caseExact` per attribute; one is planned for v2.
 
 ### Schema Discovery
 The enterprise User extension is listed and stored. Attributes of other schema extensions are dropped when a resource is created or replaced, and custom schemas cannot be added to `/Schemas` without code changes.

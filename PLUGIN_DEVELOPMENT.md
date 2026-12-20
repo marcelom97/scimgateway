@@ -618,6 +618,22 @@ func (p *SimplePlugin) DeleteGroup(ctx context.Context, id string) error {
 
 ## Testing Your Plugin
 
+Start with `scimtest.TestPlugin`. It checks the contract below for you, and replays against your plugin the requests Microsoft Entra ID, Okta and OneLogin send (`scimtest/clients/INDEX.md` lists them):
+
+```go
+func TestMyPlugin(t *testing.T) {
+    scimtest.TestPlugin(t, func(t *testing.T) plugin.Plugin {
+        return New("myplugin") // a fresh, empty plugin for each check
+    })
+}
+```
+
+It checks that a missing resource is `scim.ErrNotFound`, that `userName` is unique without case on create and rename, that a PATCH cannot remove `userName`, that returned resources are copies, and that a PATCH which fails changes nothing. The memory, SQLite and PostgreSQL examples pass it.
+
+The caller's identity, when the authenticator implements `auth.PrincipalAuthenticator`, is in every method's `ctx`: `caller, _ := auth.FromContext(ctx)`.
+
+### Your own tests
+
 ### Unit Tests
 
 ```go
@@ -878,6 +894,7 @@ multi := auth.NewMultiAuthenticator(
 
 - **[SECURITY.md](SECURITY.md)** - Security guidelines for plugin developers
 - **[CHANGELOG.md](CHANGELOG.md)** - What changed in each release, with upgrade notes
+- **[COMPATIBILITY.md](COMPATIBILITY.md)** - What a release may change in the API, in plugin obligations and on the wire
 - **[COMPLIANCE.md](COMPLIANCE.md)** - SCIM 2.0 RFC compliance status
 
 ### Source Reference

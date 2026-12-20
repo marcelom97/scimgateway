@@ -220,6 +220,50 @@ mux.Handle("/scim/", http.StripPrefix("/scim", handler))
 http.ListenAndServe(":8080", mux)
 ```
 
+The `Gateway` is itself an `http.Handler` once `Initialize` has succeeded, so `mux.Handle("/scim/", http.StripPrefix("/scim", gw))` works as well.
+
+### Registering a Plugin with Its Authentication
+
+`RegisterPluginWithAuth` binds a plugin and its authenticator in one call, without a configuration entry matched by name. It returns an error for a missing authenticator or a repeated plugin name:
+
+```go
+gw := scimgateway.New(&config.Config{
+    Gateway: config.GatewayConfig{BaseURL: "https://scim.example.com"},
+})
+if err := gw.RegisterPluginWithAuth(NewMyPlugin("hr"), auth.NewBearerAuthenticator(token)); err != nil {
+    log.Fatal(err)
+}
+// Serve a plugin without authentication on purpose:
+// gw.RegisterPluginWithAuth(NewMyPlugin("public"), &auth.NoAuth{})
+```
+
+`Initialize` warns about a plugin served without authentication unless that is explicit, and fails when two plugins share a name.
+
+### Stopping the Server
+
+`Start` runs a server of its own; `Shutdown` stops it gracefully, and `Start` then returns nil:
+
+```go
+go func() {
+    if err := gw.Start(); err != nil {
+        log.Fatal(err)
+    }
+}()
+
+<-ctx.Done() // for example, on SIGTERM
+shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+defer cancel()
+gw.Shutdown(shutdownCtx)
+```
+
+### Backend Errors
+
+A plugin reports a missing resource with `scim.ErrNotFound`, a taken name with `scim.ErrUniqueness`, and any other client error with a `*scim.SCIMError`. An error of another type is logged and answered with a generic message; on GET, PATCH, PUT and DELETE of one resource it is answered 404 by default, which tells Entra ID and Okta that the resource does not exist although the backend may only be down. Set `StrictPluginErrors` to answer such errors with 500 everywhere, which v2 will make the only behaviour:
+
+```go
+cfg.Gateway.StrictPluginErrors = true
+```
+
 ### Multiple Plugins with Different Authentication
 
 Each plugin can have its own independent authentication configuration:
@@ -370,6 +414,23 @@ func (a *MyJWTAuthenticator) Schemes() []auth.Scheme {
 ```
 
 Without it, `401` responses carry a `Basic` challenge and `authenticationSchemes` is empty.
+
+Implement `auth.PrincipalAuthenticator` as well to tell plugins who the caller is. The gateway stores the `auth.Principal` it returns in the request context, which every plugin call receives:
+
+```go
+func (a *MyJWTAuthenticator) AuthenticatePrincipal(r *http.Request) (auth.Principal, error) {
+    claims, err := a.validate(r)
+    if err != nil {
+        return auth.Principal{}, err
+    }
+    return auth.Principal{Subject: claims.Subject, Scheme: "Bearer", Claims: claims.Map()}, nil
+}
+
+// In a plugin
+caller, _ := auth.FromContext(ctx)
+```
+
+The built-in Basic and Bearer authenticators implement it too.
 
 **Example:** `examples/jwt-auth/` - JWT with RSA signatures (~100 lines)
 
@@ -618,10 +679,25 @@ go test ./plugin -v
 go test ./auth -v
 
 # Using Makefile
-make test
-make build
-make all  # tidy, fmt, test, build
+make test      # tests with the race detector
+make examples  # build and test every example module
+make lint      # golangci-lint on the library and the examples
+make all       # tidy, fmt, build, test, examples, lint
 ```
+
+### Testing a Plugin
+
+`scimtest.TestPlugin` checks that a plugin keeps the contract the gateway relies on (not-found errors, unique user names, copies, failed PATCH changing nothing), and replays against it the requests that Microsoft Entra ID, Okta and OneLogin send:
+
+```go
+func TestMyPlugin(t *testing.T) {
+    scimtest.TestPlugin(t, func(t *testing.T) plugin.Plugin {
+        return NewMyPlugin("myplugin") // a fresh, empty plugin for each check
+    })
+}
+```
+
+`scimtest.MemoryPlugin` is an in-memory plugin for tests and prototypes.
 
 ## Project Structure
 
@@ -675,7 +751,7 @@ This library implements the SCIM 2.0 specifications, with the exceptions in [Kno
 - ✅ All comparison operators: `eq`, `ne`, `co`, `sw`, `ew`, `pr`, `gt`, `ge`, `lt`, `le`
 - ✅ Logical operators: `and`, `or`, `not` with proper precedence
 - ✅ Complex attribute paths: `emails[type eq "work"].value`
-- ✅ Case-insensitive value comparisons (a deliberate deviation for Microsoft Entra ID compatibility; see COMPLIANCE.md)
+- ✅ Case-insensitive value comparisons, as RFC 7644 requires for attributes that are not case-exact (see COMPLIANCE.md for `id` and `externalId`)
 
 **Query Parameters:**
 - ✅ `attributes` and `excludedAttributes` with mutual exclusivity enforcement
@@ -768,7 +844,7 @@ err := gw.Initialize()
 
 ## Known Limitations
 
-- **Case Sensitivity**: Attribute names are case-insensitive, as the spec requires. String values in filters also compare case-insensitively, a deliberate deviation for Microsoft Entra ID compatibility (see COMPLIANCE.md).
+- **Case Sensitivity**: Attribute names are case-insensitive, as the spec requires. String values in filters compare case-insensitively, which RFC 7644 requires for attributes that are not case-exact; the case-exact `id` and `externalId` are also compared without case (see COMPLIANCE.md).
 
 - **Filter Limits**: Filters are limited to 64 KiB, 64 levels of parentheses and 100 comparisons.
 
@@ -818,6 +894,8 @@ MIT License - see [LICENSE](LICENSE) file for details.
 - [Security](SECURITY.md) - Security considerations and vulnerability reporting
 - [Plugin Development](PLUGIN_DEVELOPMENT.md) - Guide to building custom plugins
 - [Compliance](COMPLIANCE.md) - SCIM 2.0 RFC compliance status
+- [Compatibility](COMPATIBILITY.md) - What a release may change, and versioning
+- [Changelog](CHANGELOG.md) - Changes and upgrade notes for each release
 
 ## Links
 
