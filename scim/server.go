@@ -71,7 +71,7 @@ func NewServerWithLogger(baseURL string, pluginManager PluginManager, logger *sl
 
 	s := &Server{
 		baseURL:       strings.TrimSuffix(baseURL, "/"),
-		handler:       NewHandler(baseURL),
+		handler:       NewHandler(strings.TrimSuffix(baseURL, "/")),
 		pluginManager: pluginManager,
 		mux:           http.NewServeMux(),
 		etagGen:       NewETagGenerator(),
@@ -457,11 +457,9 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, plugin Plugi
 		return
 	}
 
-	// Set active to true by default if not provided
-	// Note: We check against the raw JSON to see if 'active' was explicitly set
-	var rawData map[string]any
-	json.Unmarshal(body, &rawData)
-	if _, exists := rawData["active"]; !exists {
+	// Set active to true by default if not provided. The decoder matches
+	// "active" in any case, so a nil value means the request had none.
+	if user.Active == nil {
 		user.Active = Bool(true)
 	}
 

@@ -40,11 +40,12 @@ func TestValidator_ValidateUser(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name: "invalid userName chars",
+			// RFC 7643 places no character rule on userName
+			name: "userName with any characters",
 			user: &User{
 				UserName: "john$doe!",
 			},
-			wantErr: true,
+			wantErr: false,
 		},
 		{
 			name:    "nil user",

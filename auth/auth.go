@@ -43,11 +43,12 @@ func (ba *BasicAuthenticator) Authenticate(r *http.Request) error {
 		return fmt.Errorf("missing authorization header")
 	}
 
-	if !strings.HasPrefix(auth, "Basic ") {
+	credentials, ok := cutScheme(auth, "Basic")
+	if !ok {
 		return fmt.Errorf("invalid authorization type")
 	}
 
-	payload, err := base64.StdEncoding.DecodeString(auth[6:])
+	payload, err := base64.StdEncoding.DecodeString(credentials)
 	if err != nil {
 		return fmt.Errorf("invalid base64 encoding")
 	}
@@ -89,11 +90,10 @@ func (ba *BearerAuthenticator) Authenticate(r *http.Request) error {
 		return fmt.Errorf("missing authorization header")
 	}
 
-	if !strings.HasPrefix(auth, "Bearer ") {
+	token, ok := cutScheme(auth, "Bearer")
+	if !ok {
 		return fmt.Errorf("invalid authorization type")
 	}
-
-	token := auth[7:]
 
 	// Use constant-time comparison
 	if subtle.ConstantTimeCompare([]byte(token), []byte(ba.Token)) != 1 {
@@ -167,4 +167,13 @@ type NoAuth struct{}
 // Authenticate always succeeds
 func (n *NoAuth) Authenticate(r *http.Request) error {
 	return nil
+}
+
+// cutScheme returns the credentials of an Authorization header that uses the
+// scheme, which is case-insensitive (RFC 7235 section 2.1)
+func cutScheme(header, scheme string) (string, bool) {
+	if len(header) <= len(scheme) || header[len(scheme)] != ' ' || !strings.EqualFold(header[:len(scheme)], scheme) {
+		return "", false
+	}
+	return header[len(scheme)+1:], true
 }

@@ -302,3 +302,24 @@ func TestEmptyMultiAuthenticatorRejects(t *testing.T) {
 		}
 	}
 }
+
+// RFC 7235 section 2.1: the authentication scheme is case-insensitive
+func TestAuthSchemeIsCaseInsensitive(t *testing.T) {
+	basic := NewBasicAuthenticator("admin", "secret")
+	bearer := NewBearerAuthenticator("tok")
+
+	for _, header := range []string{"basic", "BASIC", "Basic"} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Authorization", header+" "+base64.StdEncoding.EncodeToString([]byte("admin:secret")))
+		if err := basic.Authenticate(r); err != nil {
+			t.Errorf("%q: %v", header, err)
+		}
+	}
+	for _, header := range []string{"bearer", "BEARER", "Bearer"} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Authorization", header+" tok")
+		if err := bearer.Authenticate(r); err != nil {
+			t.Errorf("%q: %v", header, err)
+		}
+	}
+}

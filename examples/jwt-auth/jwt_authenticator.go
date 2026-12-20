@@ -67,11 +67,12 @@ func (j *JWTAuthenticator) Authenticate(r *http.Request) error {
 		return fmt.Errorf("missing authorization header")
 	}
 
-	if !strings.HasPrefix(authHeader, "Bearer ") {
+	// The scheme is case-insensitive (RFC 7235 section 2.1)
+	if len(authHeader) < 7 || !strings.EqualFold(authHeader[:7], "Bearer ") {
 		return fmt.Errorf("invalid authorization type")
 	}
 
-	tokenString := strings.TrimPrefix(authHeader, "Bearer ")
+	tokenString := authHeader[7:]
 
 	// Let the JWT library validate the claims: it requires exp, so a leaked
 	// token cannot work forever, and it accepts aud as a string or an array

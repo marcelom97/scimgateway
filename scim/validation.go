@@ -2,7 +2,6 @@ package scim
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -21,14 +20,11 @@ func (v *Validator) ValidateUser(user *User) error {
 		return ErrInvalidValue("user cannot be nil")
 	}
 
-	// userName is required
+	// userName is required. RFC 7643 places no character rule on it: e-mail
+	// addresses with "+", apostrophes, spaces, non-ASCII names and Microsoft
+	// Entra ID guest UPNs ("#EXT#") are all valid.
 	if strings.TrimSpace(user.UserName) == "" {
 		return ErrInvalidValue("userName is required")
-	}
-
-	// Validate userName format (alphanumeric, dots, underscores, hyphens, @ allowed)
-	if !isValidUserName(user.UserName) {
-		return ErrInvalidValue("userName contains invalid characters")
 	}
 
 	// Validate schemas
@@ -105,13 +101,6 @@ func (v *Validator) validatePatchOperation(op PatchOperation) error {
 	}
 
 	return nil
-}
-
-// isValidUserName checks if a userName is valid
-func isValidUserName(userName string) bool {
-	// Allow alphanumeric, dots, underscores, hyphens, and @
-	validUserNameRegex := regexp.MustCompile(`^[a-zA-Z0-9._@\-]+$`)
-	return validUserNameRegex.MatchString(userName)
 }
 
 // SanitizeInput sanitizes user input to prevent injection attacks

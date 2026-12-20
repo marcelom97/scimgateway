@@ -47,6 +47,9 @@ func ApplyResourcePagination[T any](resources []T, startIndex, count int) ([]T, 
 	}
 
 	paged := pageBounds(resources, startIndex, count)
+	if paged == nil {
+		paged = []T{} // encoded as "Resources": [] rather than null
+	}
 	return paged, startIndex, len(paged)
 }
 
