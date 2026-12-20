@@ -31,3 +31,37 @@ jobs:
             echo "== $dir"
             (cd "$dir" && go build -o /dev/null ./... && go test -race ./...)
           done
+
+  # The PostgreSQL example's end-to-end tests need a database; they are
+  # skipped in the job above
+  postgres:
+
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: scimtest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Test the PostgreSQL example against PostgreSQL
+        working-directory: examples/postgres
+        env:
+          SCIMGATEWAY_TEST_POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/scimtest?sslmode=disable
+        run: go test -race -run TestPostgres -v ./...

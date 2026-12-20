@@ -289,32 +289,32 @@ func TestQueryBuilder_FilterOperators(t *testing.T) {
 
 		// Comparison operators
 		{
-			name:     "gt greater than",
-			filter:   `age gt 18`,
+			name:   "gt greater than",
+			filter: `age gt 18`,
 			// Numeric comparisons are filtered in memory: the cast fails for
 			// any row whose value is not a number
 			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC",
 			wantArgs: []any{},
 		},
 		{
-			name:     "ge greater than or equal",
-			filter:   `age ge 21`,
+			name:   "ge greater than or equal",
+			filter: `age ge 21`,
 			// Numeric comparisons are filtered in memory: the cast fails for
 			// any row whose value is not a number
 			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC",
 			wantArgs: []any{},
 		},
 		{
-			name:     "lt less than",
-			filter:   `age lt 65`,
+			name:   "lt less than",
+			filter: `age lt 65`,
 			// Numeric comparisons are filtered in memory: the cast fails for
 			// any row whose value is not a number
 			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC",
 			wantArgs: []any{},
 		},
 		{
-			name:     "le less than or equal",
-			filter:   `age le 30`,
+			name:   "le less than or equal",
+			filter: `age le 30`,
 			// Numeric comparisons are filtered in memory: the cast fails for
 			// any row whose value is not a number
 			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC",
