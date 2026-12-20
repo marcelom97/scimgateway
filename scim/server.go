@@ -713,7 +713,7 @@ func (s *Server) modifyUser(w http.ResponseWriter, r *http.Request, plugin Plugi
 		s.handler.WriteError(w, http.StatusBadRequest, err.Error(), "invalidValue")
 		return
 	}
-	if scimErr := checkPatchOperations(&patch); scimErr != nil {
+	if scimErr := checkPatchOperations(&patch, clientReadOnlyUserAttributes); scimErr != nil {
 		s.handler.WriteSCIMError(w, scimErr)
 		return
 	}
@@ -987,7 +987,7 @@ func (s *Server) modifyGroup(w http.ResponseWriter, r *http.Request, plugin Plug
 		s.handler.WriteError(w, http.StatusBadRequest, err.Error(), "invalidValue")
 		return
 	}
-	if scimErr := checkPatchOperations(&patch); scimErr != nil {
+	if scimErr := checkPatchOperations(&patch, readOnlyAttributes); scimErr != nil {
 		s.handler.WriteSCIMError(w, scimErr)
 		return
 	}

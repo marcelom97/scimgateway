@@ -125,7 +125,8 @@ type bulkContext struct {
 
 // bulkKind describes how bulk operations reach one resource type
 type bulkKind[T any] struct {
-	endpoint string // "Users" or "Groups"
+	endpoint string   // "Users" or "Groups"
+	readOnly []string // attributes a client's PATCH must not change
 	get      func(ctx context.Context, id string) (*T, error)
 	create   func(ctx context.Context, resource *T) (*T, error)
 	replace  func(ctx context.Context, id string, current, resource *T) (*T, error)
@@ -141,6 +142,7 @@ func (s *Server) userKind(bc *bulkContext) bulkKind[User] {
 	v := NewValidator()
 	return bulkKind[User]{
 		endpoint: "Users",
+		readOnly: clientReadOnlyUserAttributes,
 		get:      func(ctx context.Context, id string) (*User, error) { return getUser(ctx, bc.plugin, id) },
 		create:   bc.plugin.CreateUser,
 		replace: func(ctx context.Context, id string, current, user *User) (*User, error) {
@@ -159,6 +161,7 @@ func (s *Server) groupKind(bc *bulkContext) bulkKind[Group] {
 	v := NewValidator()
 	return bulkKind[Group]{
 		endpoint: "Groups",
+		readOnly: readOnlyAttributes,
 		get:      func(ctx context.Context, id string) (*Group, error) { return getGroup(ctx, bc.plugin, id) },
 		create:   bc.plugin.CreateGroup,
 		replace: func(ctx context.Context, id string, current, group *Group) (*Group, error) {
@@ -306,7 +309,7 @@ func runBulkOperation[T any](s *Server, bc *bulkContext, kind bulkKind[T], resp 
 		if err := NewValidator().ValidatePatchOp(&patch); err != nil {
 			return s.bulkFailure(bc, resp, ErrInvalidValue(err.Error()), 0, "")
 		}
-		if scimErr := checkPatchOperations(&patch); scimErr != nil {
+		if scimErr := checkPatchOperations(&patch, kind.readOnly); scimErr != nil {
 			return s.bulkFailure(bc, resp, scimErr, 0, "")
 		}
 		if _, err := current(); err != nil {

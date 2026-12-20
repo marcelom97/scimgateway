@@ -173,7 +173,7 @@ func TestCheckPatchOperationsRecognisesAllSpellingsOfReadOnlyAttributes(t *testi
 		"urn:ietf:params:scim:schemas:core:2.0:Group:meta.lastModified",
 	} {
 		patch := &PatchOp{Operations: []PatchOperation{{Op: "replace", Path: path, Value: "x"}}}
-		if err := checkPatchOperations(patch); err == nil || err.ScimType != ScimTypeMutability {
+		if err := checkPatchOperations(patch, readOnlyAttributes); err == nil || err.ScimType != ScimTypeMutability {
 			t.Errorf("path %q: got %v, want 400 mutability", path, err)
 		}
 	}
@@ -185,7 +185,7 @@ func TestCheckPatchOperationsRecognisesAllSpellingsOfReadOnlyAttributes(t *testi
 	}
 	for _, op := range containers {
 		patch := &PatchOp{Operations: []PatchOperation{op}}
-		if err := checkPatchOperations(patch); err != nil {
+		if err := checkPatchOperations(patch, readOnlyAttributes); err != nil {
 			t.Errorf("%+v: got %v, want nil", op, err)
 			continue
 		}
@@ -197,7 +197,7 @@ func TestCheckPatchOperationsRecognisesAllSpellingsOfReadOnlyAttributes(t *testi
 
 	// The extension's own attributes are not the resource's id or meta
 	ext := &PatchOp{Operations: []PatchOperation{{Op: "replace", Path: enterpriseURN + ":department", Value: "Eng"}}}
-	if err := checkPatchOperations(ext); err != nil {
+	if err := checkPatchOperations(ext, readOnlyAttributes); err != nil {
 		t.Errorf("extension attribute rejected: %v", err)
 	}
 }

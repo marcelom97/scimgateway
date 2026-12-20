@@ -47,7 +47,7 @@ func TestReadOnlyAttributesCannotBeChangedInAnySpelling(t *testing.T) {
 				// The gateway check: a path is rejected, and a value keeps no
 				// key that a plugin could resolve to id or meta
 				patch := &PatchOp{Operations: []PatchOperation{patchOp}}
-				if err := checkPatchOperations(patch); err == nil {
+				if err := checkPatchOperations(patch, readOnlyAttributes); err == nil {
 					if patchOp.Path != "" {
 						t.Errorf("%s: gateway accepted the path", name)
 					} else if values, _ := patch.Operations[0].Value.(map[string]any); len(values) != 0 {
@@ -174,7 +174,7 @@ func TestPathlessKeysThatDoNotParseAreIgnored(t *testing.T) {
 	}
 
 	patch := &PatchOp{Operations: []PatchOperation{{Op: "replace", Value: value}}}
-	if err := checkPatchOperations(patch); err != nil {
+	if err := checkPatchOperations(patch, readOnlyAttributes); err != nil {
 		t.Errorf("gateway rejected the value: %v", err)
 	}
 }

@@ -542,7 +542,12 @@ func parsePatchPath(pathStr string) (*patchPath, error) {
 // It is decided on the parsed path, so every spelling the parser accepts is
 // covered, not only the ones a string comparison anticipates.
 func (p *patchPath) readOnly() bool {
-	return (p.schema == "" || isCoreSchemaURN(p.schema)) && isReadOnlyAttribute(p.attr)
+	return p.readOnlyIn(readOnlyAttributes)
+}
+
+// readOnlyIn is readOnly for a list of read-only attributes
+func (p *patchPath) readOnlyIn(attrs []string) bool {
+	return (p.schema == "" || isCoreSchemaURN(p.schema)) && isOneOf(p.attr, attrs)
 }
 
 // pathExists reports whether the resource has the attribute a path names.
@@ -803,13 +808,23 @@ func keepUnserializedFields(patched, original reflect.Value) {
 	}
 }
 
-// readOnlyAttributes are the attributes a client must not change: id and
-// meta, which the service provider assigns (RFC 7643 section 3.1), and a
-// user's groups, which follow group membership (section 4.1.2)
-var readOnlyAttributes = []string{"id", "meta", "groups"}
+// readOnlyAttributes are the attributes no PATCH changes, also not one a
+// plugin applies with PatchProcessor: id and meta, which the service
+// provider assigns (RFC 7643 section 3.1)
+var readOnlyAttributes = []string{"id", "meta"}
+
+// clientReadOnlyUserAttributes are the attributes of a user that a client's
+// PATCH must not change: also groups, which follows group membership
+// (section 4.1.2). A plugin may still keep a user's groups up to date with
+// PatchProcessor; checkPatchOperations enforces this for clients.
+var clientReadOnlyUserAttributes = []string{"id", "meta", "groups"}
 
 func isReadOnlyAttribute(name string) bool {
-	for _, attr := range readOnlyAttributes {
+	return isOneOf(name, readOnlyAttributes)
+}
+
+func isOneOf(name string, attrs []string) bool {
+	for _, attr := range attrs {
 		if asciiEqualFold(name, attr) {
 			return true
 		}
@@ -859,7 +874,7 @@ func coreAttributeName(name string) string {
 // targetsReadOnlyAttribute reports whether a PATCH path or attribute key refers
 // to a read-only attribute, in any spelling
 func targetsReadOnlyAttribute(name string) bool {
-	return isReadOnlyAttribute(coreAttributeName(name))
+	return isOneOf(coreAttributeName(name), readOnlyAttributes)
 }
 
 // isCoreSchemaURN reports whether name is the core User or Group schema URN,
@@ -871,31 +886,37 @@ func isCoreSchemaURN(name string) bool {
 
 // parseWritablePath parses a PATCH path and rejects paths into read-only attributes
 func parseWritablePath(pathStr string) (*patchPath, error) {
-	if targetsReadOnlyAttribute(pathStr) {
+	return parseWritablePathIn(pathStr, readOnlyAttributes)
+}
+
+// parseWritablePathIn is parseWritablePath for a list of read-only attributes
+func parseWritablePathIn(pathStr string, readOnly []string) (*patchPath, error) {
+	if isOneOf(coreAttributeName(pathStr), readOnly) {
 		return nil, ErrMutability(fmt.Sprintf("attribute %s is read-only", coreAttributeName(pathStr)))
 	}
 	path, err := parsePatchPath(pathStr)
 	if err != nil {
 		return nil, err
 	}
-	if path.readOnly() {
+	if path.readOnlyIn(readOnly) {
 		return nil, ErrMutability(fmt.Sprintf("attribute %s is read-only", path.attr))
 	}
 	return path, nil
 }
 
-// checkPatchOperations applies the gateway's rules to a PATCH request before a
-// plugin sees it, because a plugin may apply the operations without
-// PatchProcessor: paths must be valid and must not target a read-only
-// attribute (id, meta, groups), and those are removed from the value of an
+// checkPatchOperations applies the gateway's rules to a client's PATCH
+// request before a plugin sees it, because a plugin may apply the operations
+// without PatchProcessor: paths must be valid and must not target a
+// read-only attribute (readOnly: readOnlyAttributes, or for a user
+// clientReadOnlyUserAttributes), and those are removed from the value of an
 // operation without a path.
 //
 // It recognises the spellings the gateway's own parsers understand. A plugin
 // that parses paths itself must still refuse them in its own grammar.
-func checkPatchOperations(patch *PatchOp) *SCIMError {
+func checkPatchOperations(patch *PatchOp, readOnly []string) *SCIMError {
 	for i, op := range patch.Operations {
 		if op.Path != "" {
-			if _, err := parseWritablePath(op.Path); err != nil {
+			if _, err := parseWritablePathIn(op.Path, readOnly); err != nil {
 				if scimErr, ok := asSCIMError(err); ok && scimErr != nil {
 					return scimErr
 				}
@@ -903,7 +924,7 @@ func checkPatchOperations(patch *PatchOp) *SCIMError {
 			}
 			// The core schema URN as a path holds core attributes
 			if isCoreSchemaURN(op.Path) {
-				value, scimErr := withoutReadOnly(op.Value)
+				value, scimErr := withoutReadOnly(op.Value, readOnly)
 				if scimErr != nil {
 					return scimErr
 				}
@@ -912,7 +933,7 @@ func checkPatchOperations(patch *PatchOp) *SCIMError {
 			continue
 		}
 
-		value, scimErr := withoutReadOnly(op.Value)
+		value, scimErr := withoutReadOnly(op.Value, readOnly)
 		if scimErr != nil {
 			return scimErr
 		}
@@ -927,7 +948,7 @@ func checkPatchOperations(patch *PatchOp) *SCIMError {
 //
 // A key shaped like a path is parsed, and its read-only status decided on the
 // parsed path; a key that does not parse is dropped.
-func withoutReadOnly(value any) (any, *SCIMError) {
+func withoutReadOnly(value any, readOnly []string) (any, *SCIMError) {
 	values, ok := value.(map[string]any)
 	if !ok {
 		return value, nil
@@ -935,9 +956,9 @@ func withoutReadOnly(value any) (any, *SCIMError) {
 	filtered := make(map[string]any, len(values))
 	for key, v := range values {
 		switch {
-		case targetsReadOnlyAttribute(key):
+		case isOneOf(coreAttributeName(key), readOnly):
 		case isCoreSchemaURN(key):
-			inner, err := withoutReadOnly(v)
+			inner, err := withoutReadOnly(v, readOnly)
 			if err != nil {
 				return nil, err
 			}
@@ -946,7 +967,7 @@ func withoutReadOnly(value any) (any, *SCIMError) {
 			// A key that does not parse is dropped: PatchProcessor ignores it,
 			// and a plugin must not see a spelling the gateway cannot judge
 			path, err := parsePatchPath(key)
-			if err == nil && !path.readOnly() {
+			if err == nil && !path.readOnlyIn(readOnly) {
 				filtered[key] = v
 			}
 		default:
