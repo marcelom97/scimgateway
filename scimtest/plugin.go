@@ -20,7 +20,9 @@ import (
 //     ModifyUser; a taken name is scim.ErrUniqueness.
 //   - Created resources get an id.
 //   - Returned resources are copies: changing one changes nothing stored.
-//   - A PATCH that fails changes nothing.
+//   - A PATCH that fails changes nothing, and a PATCH that would leave a
+//     user without a valid userName fails, as CreateUser's input would
+//     (ModifyUser must enforce CreateUser's rules).
 func TestPlugin(t *testing.T, newPlugin func(t *testing.T) plugin.Plugin) {
 	t.Helper()
 	ctx := context.Background()
@@ -71,6 +73,26 @@ func TestPlugin(t *testing.T, newPlugin func(t *testing.T) plugin.Plugin) {
 		rename := &scim.PatchOp{Schemas: []string{scim.SchemaPatchOp}, Operations: []scim.PatchOperation{{Op: "replace", Path: "userName", Value: "ALICE"}}}
 		if err := p.ModifyUser(ctx, bob.ID, rename); !scim.IsUniqueness(err) {
 			t.Errorf("rename bob to ALICE: %v, want scim.ErrUniqueness", err)
+		}
+	})
+
+	t.Run("a PATCH cannot leave a user without a userName", func(t *testing.T) {
+		p := newPlugin(t)
+		user, err := p.CreateUser(ctx, &scim.User{UserName: "erin"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, op := range []scim.PatchOperation{
+			{Op: "remove", Path: "userName"},
+			{Op: "replace", Path: "userName", Value: "   "},
+		} {
+			patch := &scim.PatchOp{Schemas: []string{scim.SchemaPatchOp}, Operations: []scim.PatchOperation{op}}
+			if err := p.ModifyUser(ctx, user.ID, patch); err == nil {
+				t.Errorf("%s userName %v: accepted", op.Op, op.Value)
+			}
+		}
+		if got, _ := p.GetUser(ctx, user.ID, nil); got == nil || got.UserName != "erin" {
+			t.Errorf("userName = %q after rejected PATCHes, want erin", userNameOf(got))
 		}
 	})
 
@@ -138,4 +160,11 @@ func titleOf(u *scim.User) string {
 		return "<no user>"
 	}
 	return u.Title
+}
+
+func userNameOf(u *scim.User) string {
+	if u == nil {
+		return "<no user>"
+	}
+	return u.UserName
 }

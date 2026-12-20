@@ -307,6 +307,10 @@ func (p *SQLitePlugin) ModifyUser(ctx context.Context, id string, patch *scim.Pa
 	if err := patcher.ApplyPatch(user, patch); err != nil {
 		return err // a *scim.SCIMError with the right status and scimType
 	}
+	// The same rules as CreateUser: a PATCH must not remove userName
+	if err := scim.NewValidator().ValidateUser(user); err != nil {
+		return err
+	}
 
 	// A PATCH or a PUT can rename the user: keep userName unique, as CreateUser does
 	var taken bool

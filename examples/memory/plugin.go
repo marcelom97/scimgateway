@@ -49,7 +49,11 @@ func (p *Plugin) GetUsers(ctx context.Context, params scim.QueryParams) ([]*scim
 
 	users := make([]*scim.User, 0, len(p.users))
 	for _, user := range p.users {
-		users = append(users, clone(user))
+		copied, err := clone(user)
+		if err != nil {
+			return nil, err
+		}
+		users = append(users, copied)
 	}
 	return users, nil
 }
@@ -63,7 +67,10 @@ func (p *Plugin) CreateUser(ctx context.Context, user *scim.User) (*scim.User, e
 		return nil, scim.ErrUniqueness(fmt.Sprintf("userName '%s' already exists", user.UserName))
 	}
 
-	stored := clone(user)
+	stored, err := clone(user)
+	if err != nil {
+		return nil, err
+	}
 	stored.ID = uuid.New().String()
 	if len(stored.Schemas) == 0 {
 		stored.Schemas = []string{scim.SchemaUser}
@@ -76,7 +83,7 @@ func (p *Plugin) CreateUser(ctx context.Context, user *scim.User) (*scim.User, e
 	}
 
 	p.users[stored.ID] = stored
-	return clone(stored), nil
+	return clone(stored)
 }
 
 // GetUser returns one user. The gateway selects attributes, so the
@@ -89,7 +96,7 @@ func (p *Plugin) GetUser(ctx context.Context, id string, attributes []string) (*
 	if !ok {
 		return nil, scim.ErrNotFound("User", id)
 	}
-	return clone(user), nil
+	return clone(user)
 }
 
 // ModifyUser applies a PATCH. The gateway also uses it for PUT when the
@@ -103,9 +110,16 @@ func (p *Plugin) ModifyUser(ctx context.Context, id string, patch *scim.PatchOp)
 		return scim.ErrNotFound("User", id)
 	}
 
-	patched := clone(current)
+	patched, err := clone(current)
+	if err != nil {
+		return err
+	}
 	if err := scim.NewPatchProcessor().ApplyPatch(patched, patch); err != nil {
 		return err // a *scim.SCIMError with the right status and scimType
+	}
+	// The same rules as CreateUser: a PATCH must not remove userName
+	if err := scim.NewValidator().ValidateUser(patched); err != nil {
+		return err
 	}
 	if p.userNameTaken(patched.UserName, id) {
 		return scim.ErrUniqueness(fmt.Sprintf("userName '%s' already exists", patched.UserName))
@@ -136,7 +150,11 @@ func (p *Plugin) GetGroups(ctx context.Context, params scim.QueryParams) ([]*sci
 
 	groups := make([]*scim.Group, 0, len(p.groups))
 	for _, group := range p.groups {
-		groups = append(groups, clone(group))
+		copied, err := clone(group)
+		if err != nil {
+			return nil, err
+		}
+		groups = append(groups, copied)
 	}
 	return groups, nil
 }
@@ -146,7 +164,10 @@ func (p *Plugin) CreateGroup(ctx context.Context, group *scim.Group) (*scim.Grou
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	stored := clone(group)
+	stored, err := clone(group)
+	if err != nil {
+		return nil, err
+	}
 	stored.ID = uuid.New().String()
 	if len(stored.Schemas) == 0 {
 		stored.Schemas = []string{scim.SchemaGroup}
@@ -159,7 +180,7 @@ func (p *Plugin) CreateGroup(ctx context.Context, group *scim.Group) (*scim.Grou
 	}
 
 	p.groups[stored.ID] = stored
-	return clone(stored), nil
+	return clone(stored)
 }
 
 // GetGroup returns one group
@@ -171,7 +192,7 @@ func (p *Plugin) GetGroup(ctx context.Context, id string, attributes []string) (
 	if !ok {
 		return nil, scim.ErrNotFound("Group", id)
 	}
-	return clone(group), nil
+	return clone(group)
 }
 
 // ModifyGroup applies a PATCH
@@ -184,7 +205,10 @@ func (p *Plugin) ModifyGroup(ctx context.Context, id string, patch *scim.PatchOp
 		return scim.ErrNotFound("Group", id)
 	}
 
-	patched := clone(current)
+	patched, err := clone(current)
+	if err != nil {
+		return err
+	}
 	if err := scim.NewPatchProcessor().ApplyPatch(patched, patch); err != nil {
 		return err
 	}
@@ -219,15 +243,15 @@ func (p *Plugin) userNameTaken(userName, exceptID string) bool {
 }
 
 // clone returns a deep copy of a resource through its JSON form, which holds
-// every attribute the plugin stores
-func clone[T any](resource *T) *T {
+// every attribute the plugin stores. An error is a 500 for the client.
+func clone[T any](resource *T) (*T, error) {
 	data, err := json.Marshal(resource)
 	if err != nil {
-		panic(fmt.Sprintf("memory plugin: copy a resource: %v", err))
+		return nil, scim.ErrInternalServer("could not copy the resource")
 	}
 	var copied T
 	if err := json.Unmarshal(data, &copied); err != nil {
-		panic(fmt.Sprintf("memory plugin: copy a resource: %v", err))
+		return nil, scim.ErrInternalServer("could not copy the resource")
 	}
-	return &copied
+	return &copied, nil
 }
