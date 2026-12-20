@@ -4,8 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 )
+
+// schemaEnterpriseUser is the enterprise User extension (RFC 7643 section 4.3)
+const schemaEnterpriseUser = "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+
+// knownSchemas are the schema URNs a PATCH path can be qualified with
+var knownSchemas = []string{SchemaUser, SchemaGroup, schemaEnterpriseUser}
 
 // PatchProcessor processes SCIM PATCH operations
 type PatchProcessor struct{}
@@ -15,69 +22,696 @@ func NewPatchProcessor() *PatchProcessor {
 	return &PatchProcessor{}
 }
 
-// ApplyPatch applies a PATCH operation to a resource
+// ApplyPatch applies the operations of a PATCH request to a resource, which
+// must be a pointer to a struct such as *User or *Group.
+//
+// The operations are applied to the resource's JSON representation, following
+// RFC 7644 section 3.5.2, and the result is decoded back into the resource. If
+// any operation fails, the resource is left unchanged. Exported fields that are
+// not serialised to JSON (tag "-") are kept; unexported fields are reset.
 func (pp *PatchProcessor) ApplyPatch(resource any, patch *PatchOp) error {
+	target := reflect.ValueOf(resource)
+	if target.Kind() != reflect.Ptr || target.IsNil() || target.Elem().Kind() != reflect.Struct {
+		return fmt.Errorf("resource must be a non-nil pointer to a struct, got %T", resource)
+	}
+	resourceType := target.Elem().Type()
+
+	data, err := json.Marshal(resource)
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+
 	for _, op := range patch.Operations {
-		if err := pp.applyOperation(resource, op); err != nil {
+		if err := applyOperation(doc, resourceType, op); err != nil {
 			return err
+		}
+	}
+
+	// Microsoft Entra ID sends booleans as the strings "True" and "False"
+	coerceBooleans(doc, resourceType)
+
+	data, err = json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	patched := reflect.New(resourceType)
+	if err := json.Unmarshal(data, patched.Interface()); err != nil {
+		return invalidValueError(err)
+	}
+	keepUnserializedFields(patched.Elem(), target.Elem())
+	target.Elem().Set(patched.Elem())
+	return nil
+}
+
+// applyOperation applies one operation to the JSON document of a resource
+func applyOperation(doc map[string]any, resourceType reflect.Type, op PatchOperation) error {
+	name := strings.ToLower(op.Op)
+	switch name {
+	case "add", "replace", "remove":
+	default:
+		return ErrInvalidValue(fmt.Sprintf("invalid operation: %s", op.Op))
+	}
+
+	value, err := toJSONValue(op.Value)
+	if err != nil {
+		return err
+	}
+
+	if op.Path == "" {
+		if name == "remove" {
+			return ErrNoTarget("path is required for remove operation")
+		}
+		return applyWithoutPath(doc, resourceType, name, value)
+	}
+
+	path, err := parseWritablePath(op.Path)
+	if err != nil {
+		return err
+	}
+	if name == "remove" {
+		return removeAtPath(doc, resourceType, path, op.Value != nil, value)
+	}
+	return setAtPath(doc, resourceType, name, path, value)
+}
+
+// applyWithoutPath applies an add or replace whose value is a set of attributes
+func applyWithoutPath(doc map[string]any, resourceType reflect.Type, op string, value any) error {
+	attrs, ok := value.(map[string]any)
+	if !ok {
+		return ErrInvalidValue("value must be an object of attributes when path is omitted")
+	}
+
+	keys := make([]string, 0, len(attrs))
+	for key := range attrs {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+
+	for _, key := range keys {
+		v := attrs[key]
+		switch {
+		case targetsReadOnlyAttribute(key):
+			// Ignored rather than rejected: clients such as Okta send the
+			// resource's id along with the attributes they change
+			continue
+
+		case isCoreSchemaURN(key):
+			if err := applyWithoutPath(doc, resourceType, op, v); err != nil {
+				return err
+			}
+
+		case strings.ContainsAny(key, ".:["):
+			// An attribute path used as a key, as Microsoft Entra ID sends
+			// "name.givenName" or "<extension URN>:department"
+			path, err := parsePatchPath(key)
+			if err != nil {
+				return err
+			}
+			if err := setAtPath(doc, resourceType, op, path, v); err != nil {
+				return err
+			}
+
+		default:
+			if _, _, ok := jsonField(resourceType, key); !ok {
+				continue // unknown attributes are ignored, as before
+			}
+			if err := setAtPath(doc, resourceType, op, &patchPath{attr: key}, v); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-// applyOperation applies a single patch operation
-func (pp *PatchProcessor) applyOperation(resource any, op PatchOperation) error {
-	switch strings.ToLower(op.Op) {
-	case "add":
-		return pp.applyAdd(resource, op)
-	case "remove":
-		return pp.applyRemove(resource, op)
-	case "replace":
-		return pp.applyReplace(resource, op)
-	default:
-		return ErrInvalidValue(fmt.Sprintf("invalid operation: %s", op.Op))
+// container returns the JSON object a path's attribute lives in, with the Go
+// type that describes it. For an extension schema it is the extension's object,
+// created if create is set.
+func container(doc map[string]any, resourceType reflect.Type, path *patchPath, create bool) (map[string]any, reflect.Type, error) {
+	if path.schema == "" || isCoreSchemaURN(path.schema) {
+		return doc, resourceType, nil
 	}
+
+	fieldType, name, ok := jsonField(resourceType, path.schema)
+	if !ok {
+		return nil, nil, ErrNoTarget(fmt.Sprintf("schema %s is not supported", path.schema))
+	}
+	key := findKey(doc, path.schema, name)
+	ext, ok := doc[key].(map[string]any)
+	if !ok {
+		if !create {
+			return nil, nil, nil
+		}
+		ext = map[string]any{}
+		doc[key] = ext
+	}
+	return ext, fieldType, nil
 }
 
-// applyAdd applies an ADD operation
-func (pp *PatchProcessor) applyAdd(resource any, op PatchOperation) error {
-	if op.Path == "" {
-		// Add attributes to resource root
-		return pp.addToRoot(resource, op.Value)
-	}
-
-	path, err := parseWritablePath(op.Path)
+// setAtPath applies an add or replace at a path (RFC 7644 sections 3.5.2.1 and 3.5.2.3)
+func setAtPath(doc map[string]any, resourceType reflect.Type, op string, path *patchPath, value any) error {
+	obj, objType, err := container(doc, resourceType, path, true)
 	if err != nil {
 		return err
 	}
-	return pp.addToPath(resource, path, op.Value)
+
+	// A schema URN alone targets the extension object, or the resource itself
+	if path.attr == "" {
+		if path.schema == "" || isCoreSchemaURN(path.schema) {
+			return applyWithoutPath(doc, resourceType, op, value)
+		}
+		attrs, ok := value.(map[string]any)
+		if !ok {
+			return ErrInvalidValue(fmt.Sprintf("value for %s must be an object", path.schema))
+		}
+		for key, v := range attrs {
+			if err := setAtPath(doc, resourceType, op, &patchPath{schema: path.schema, attr: key}, v); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	attrType, name, ok := jsonField(objType, path.attr)
+	if !ok {
+		return ErrNoTarget(fmt.Sprintf("attribute %s not found", path.attr))
+	}
+	key := findKey(obj, path.attr, name)
+	multi := isMultiValuedType(attrType)
+	if attrType == nil {
+		// Inside an extension object any attribute is allowed; its shape
+		// comes from the data
+		_, multi = obj[key].([]any)
+		if _, isList := value.([]any); isList && obj[key] == nil {
+			multi = true
+		}
+	}
+
+	if path.filter != nil {
+		if !multi {
+			return errFilterOnSingleValued(path.attr)
+		}
+		list, _ := obj[key].([]any)
+		obj[key] = setInFilteredList(list, op, path, value, elementMatcher(path.filter, attrType))
+		return nil
+	}
+
+	if path.sub != "" {
+		return setSubAttribute(obj, key, attrType, multi, path, value)
+	}
+
+	switch existing := obj[key]; {
+	case multi:
+		values := asList(value)
+		if op == "add" {
+			list, _ := existing.([]any)
+			obj[key] = appendMissing(list, values)
+		} else {
+			obj[key] = values
+		}
+	default:
+		// A complex attribute keeps the sub-attributes the value leaves out
+		// (RFC 7644 section 3.5.2.3)
+		current, isObj := existing.(map[string]any)
+		update, isUpdate := value.(map[string]any)
+		if isObj && isUpdate {
+			for k, v := range update {
+				current[findKey(current, k, k)] = v
+			}
+		} else {
+			obj[key] = value
+		}
+	}
+	return nil
 }
 
-// applyRemove applies a REMOVE operation
-func (pp *PatchProcessor) applyRemove(resource any, op PatchOperation) error {
-	if op.Path == "" {
+// setInFilteredList applies an add or replace to the values a filter selects.
+// When no value matches, a new one is added, built from the filter's equality
+// comparisons, so that emails[type eq "work"].value can create the work e-mail.
+func setInFilteredList(list []any, op string, path *patchPath, value any, matches func(any) bool) []any {
+	matched := false
+	for i, elem := range list {
+		if !matches(elem) {
+			continue
+		}
+		matched = true
+		elemObj, _ := elem.(map[string]any)
+		switch {
+		case path.sub != "":
+			if elemObj == nil {
+				elemObj = map[string]any{}
+			}
+			elemObj[findKey(elemObj, path.sub, path.sub)] = value
+			list[i] = elemObj
+		case op == "add" && elemObj != nil:
+			if update, ok := value.(map[string]any); ok {
+				for k, v := range update {
+					elemObj[findKey(elemObj, k, k)] = v
+				}
+				continue
+			}
+			list[i] = value
+		default:
+			list[i] = value
+		}
+	}
+	if matched {
+		return list
+	}
+
+	created := valuesFromFilter(path.filter)
+	if path.sub != "" {
+		created[path.sub] = value
+	} else if update, ok := value.(map[string]any); ok {
+		for k, v := range update {
+			created[k] = v
+		}
+	} else {
+		return append(list, value)
+	}
+	return append(list, created)
+}
+
+// setSubAttribute sets attr.sub. On a multi-valued attribute without a filter
+// it sets the sub-attribute of every value.
+func setSubAttribute(obj map[string]any, key string, attrType reflect.Type, multi bool, path *patchPath, value any) error {
+	if multi {
+		list, _ := obj[key].([]any)
+		if len(list) == 0 {
+			return ErrNoTarget(fmt.Sprintf("attribute %s has no values", path.attr))
+		}
+		for i, elem := range list {
+			elemObj, ok := elem.(map[string]any)
+			if !ok {
+				return ErrInvalidPath(fmt.Sprintf("attribute %s has no sub-attributes", path.attr))
+			}
+			elemObj[findKey(elemObj, path.sub, path.sub)] = value
+			list[i] = elemObj
+		}
+		return nil
+	}
+
+	if attrType != nil {
+		if _, _, ok := jsonField(attrType, path.sub); !ok {
+			return ErrNoTarget(fmt.Sprintf("attribute %s.%s not found", path.attr, path.sub))
+		}
+	}
+	current, ok := obj[key].(map[string]any)
+	if !ok {
+		if obj[key] != nil {
+			return ErrInvalidPath(fmt.Sprintf("attribute %s has no sub-attributes", path.attr))
+		}
+		current = map[string]any{}
+		obj[key] = current
+	}
+	current[findKey(current, path.sub, path.sub)] = value
+	return nil
+}
+
+// removeAtPath applies a remove (RFC 7644 section 3.5.2.2). withValue reports
+// whether the operation carried a value: Microsoft Entra ID removes members by
+// sending them as the value of a path without a filter.
+func removeAtPath(doc map[string]any, resourceType reflect.Type, path *patchPath, withValue bool, value any) error {
+	obj, objType, err := container(doc, resourceType, path, false)
+	if err != nil || obj == nil {
+		return err
+	}
+
+	if path.attr == "" {
+		if path.schema != "" && !isCoreSchemaURN(path.schema) {
+			delete(doc, findKey(doc, path.schema, path.schema))
+			return nil
+		}
 		return ErrNoTarget("path is required for remove operation")
 	}
 
-	path, err := parseWritablePath(op.Path)
-	if err != nil {
-		return err
+	attrType, name, ok := jsonField(objType, path.attr)
+	if !ok {
+		return nil // unknown attribute: nothing to remove
 	}
-	return pp.removeFromPath(resource, path)
+	key := findKey(obj, path.attr, name)
+	multi := isMultiValuedType(attrType)
+	if attrType == nil {
+		_, multi = obj[key].([]any)
+	}
+
+	if path.filter != nil && !multi {
+		return errFilterOnSingleValued(path.attr)
+	}
+
+	existing, present := obj[key]
+	if !present {
+		return nil
+	}
+
+	switch {
+	case path.filter != nil:
+		list, _ := existing.([]any)
+		matches := elementMatcher(path.filter, attrType)
+		kept := make([]any, 0, len(list))
+		for _, elem := range list {
+			if !matches(elem) {
+				kept = append(kept, elem)
+				continue
+			}
+			if path.sub != "" {
+				if elemObj, ok := elem.(map[string]any); ok {
+					delete(elemObj, findKey(elemObj, path.sub, path.sub))
+				}
+				kept = append(kept, elem)
+			}
+		}
+		obj[key] = kept
+
+	case path.sub != "":
+		if list, ok := existing.([]any); ok {
+			for _, elem := range list {
+				if elemObj, ok := elem.(map[string]any); ok {
+					delete(elemObj, findKey(elemObj, path.sub, path.sub))
+				}
+			}
+		} else if current, ok := existing.(map[string]any); ok {
+			delete(current, findKey(current, path.sub, path.sub))
+		}
+
+	case withValue && multi:
+		list, _ := existing.([]any)
+		remove := asList(value)
+		kept := make([]any, 0, len(list))
+		for _, elem := range list {
+			if !slices.ContainsFunc(remove, func(r any) bool { return sameValue(elem, r) }) {
+				kept = append(kept, elem)
+			}
+		}
+		obj[key] = kept
+
+	default:
+		delete(obj, key)
+	}
+	return nil
 }
 
-// applyReplace applies a REPLACE operation
-func (pp *PatchProcessor) applyReplace(resource any, op PatchOperation) error {
-	if op.Path == "" {
-		// Replace entire resource
-		return pp.replaceRoot(resource, op.Value)
+// elementMatcher returns a function that evaluates a value filter against one
+// value of a multi-valued attribute. Values are decoded into the attribute's Go
+// type first, so that a filter also sees sub-attributes the JSON leaves out,
+// such as primary eq false.
+func elementMatcher(filter Filter, attrType reflect.Type) func(any) bool {
+	for attrType != nil && attrType.Kind() == reflect.Ptr {
+		attrType = attrType.Elem()
+	}
+	if attrType == nil || (attrType.Kind() != reflect.Slice && attrType.Kind() != reflect.Array) {
+		return filter.Matches
+	}
+	elemType := attrType.Elem()
+	return func(elem any) bool {
+		data, err := json.Marshal(elem)
+		if err != nil {
+			return false
+		}
+		typed := reflect.New(elemType)
+		if err := json.Unmarshal(data, typed.Interface()); err != nil {
+			return filter.Matches(elem)
+		}
+		return filter.Matches(typed.Interface())
+	}
+}
+
+// patchPath is a parsed PATCH path (RFC 7644 sections 3.5.2 and 3.10):
+//
+//	[schema URN ":"] attribute ["[" filter "]"] ["." sub-attribute]
+type patchPath struct {
+	schema string // the schema URN the path is qualified with, if any
+	attr   string // the attribute; empty when the path is a schema URN alone
+	filter Filter // the value filter, if any
+	sub    string // the sub-attribute, if any
+}
+
+// parsePatchPath parses a PATCH path
+func parsePatchPath(pathStr string) (*patchPath, error) {
+	p := strings.TrimSpace(pathStr)
+	if p == "" {
+		return nil, ErrInvalidPath("empty path")
 	}
 
-	path, err := parseWritablePath(op.Path)
-	if err != nil {
-		return err
+	path := &patchPath{}
+	rest := p
+	if len(p) > 4 && strings.EqualFold(p[:4], "urn:") {
+		head := p
+		if i := strings.IndexByte(p, '['); i >= 0 {
+			head = p[:i]
+		}
+
+		// A known schema URN, alone or followed by ":" and an attribute.
+		// The URN itself contains dots ("2.0"), so it is matched as a whole.
+		for _, urn := range knownSchemas {
+			if strings.EqualFold(head, urn) && head == p {
+				return &patchPath{schema: urn}, nil
+			}
+			if len(head) > len(urn) && strings.EqualFold(head[:len(urn)], urn) && head[len(urn)] == ':' {
+				path.schema = urn
+				rest = p[len(urn)+1:]
+				break
+			}
+		}
+
+		// Another schema: attribute names cannot contain ":", so the URN ends
+		// at the last ":" before any filter
+		if path.schema == "" {
+			i := strings.LastIndexByte(head, ':')
+			path.schema, rest = p[:i], p[i+1:]
+		}
 	}
-	return pp.replaceAtPath(resource, path, op.Value)
+
+	parts, err := splitPath(rest)
+	if err != nil {
+		return nil, err
+	}
+	if len(parts) > 2 {
+		return nil, ErrInvalidPath(fmt.Sprintf("path %q is nested more than one sub-attribute deep", pathStr))
+	}
+
+	attr := parts[0]
+	if open := strings.IndexByte(attr, '['); open >= 0 {
+		if open == 0 || !strings.HasSuffix(attr, "]") {
+			return nil, ErrInvalidPath(fmt.Sprintf("invalid attribute in path %q", pathStr))
+		}
+		filterStr := strings.TrimSpace(attr[open+1 : len(attr)-1])
+		if filterStr == "" {
+			return nil, ErrInvalidFilter(fmt.Sprintf("empty filter in path %q", pathStr))
+		}
+		filter, err := NewFilterParser(filterStr).Parse()
+		if err != nil {
+			return nil, ErrInvalidFilter(fmt.Sprintf("invalid filter in path %q: %v", pathStr, err))
+		}
+		path.filter = filter
+		attr = attr[:open]
+	}
+	path.attr = strings.TrimSpace(attr)
+	if path.attr == "" {
+		return nil, ErrInvalidPath(fmt.Sprintf("empty attribute name in path %q", pathStr))
+	}
+
+	if len(parts) == 2 {
+		path.sub = strings.TrimSpace(parts[1])
+		if path.sub == "" || strings.ContainsAny(path.sub, "[]") {
+			return nil, ErrInvalidPath(fmt.Sprintf("invalid sub-attribute in path %q", pathStr))
+		}
+	}
+	return path, nil
+}
+
+// jsonField returns the type and JSON name of the field of t that holds the
+// attribute name, matched case-insensitively. Inside a map, such as an
+// extension object, every name is allowed and the type is nil.
+func jsonField(t reflect.Type, name string) (reflect.Type, string, bool) {
+	for t != nil && t.Kind() == reflect.Ptr {
+		t = t.Elem()
+	}
+	if t == nil || t.Kind() == reflect.Map || t.Kind() == reflect.Interface {
+		return nil, name, true
+	}
+	if t.Kind() == reflect.Slice {
+		return jsonField(t.Elem(), name)
+	}
+	if t.Kind() != reflect.Struct {
+		return nil, "", false
+	}
+
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		if !field.IsExported() {
+			continue
+		}
+		jsonName := field.Name
+		if tag := field.Tag.Get("json"); tag != "" {
+			if tag == "-" {
+				continue
+			}
+			if n := strings.Split(tag, ",")[0]; n != "" {
+				jsonName = n
+			}
+		}
+		if strings.EqualFold(jsonName, name) {
+			return field.Type, jsonName, true
+		}
+	}
+	return nil, "", false
+}
+
+func isMultiValuedType(t reflect.Type) bool {
+	for t != nil && t.Kind() == reflect.Ptr {
+		t = t.Elem()
+	}
+	return t != nil && (t.Kind() == reflect.Slice || t.Kind() == reflect.Array)
+}
+
+// findKey returns the key of obj that matches name case-insensitively, or
+// fallback when there is none
+func findKey(obj map[string]any, name, fallback string) string {
+	if _, ok := obj[name]; ok {
+		return name
+	}
+	for key := range obj {
+		if strings.EqualFold(key, name) {
+			return key
+		}
+	}
+	return fallback
+}
+
+// toJSONValue converts a PATCH value to the types encoding/json produces
+func toJSONValue(value any) (any, error) {
+	if value == nil {
+		return nil, nil
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, invalidValueError(err)
+	}
+	var out any
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, invalidValueError(err)
+	}
+	return out, nil
+}
+
+func asList(value any) []any {
+	if list, ok := value.([]any); ok {
+		return list
+	}
+	if value == nil {
+		return nil
+	}
+	return []any{value}
+}
+
+// appendMissing appends the values that list does not already contain
+// (RFC 7644 section 3.5.2.1: adding a value that exists makes no change)
+func appendMissing(list, values []any) []any {
+	for _, v := range values {
+		if !slices.ContainsFunc(list, func(existing any) bool { return sameValue(existing, v) }) {
+			list = append(list, v)
+		}
+	}
+	return list
+}
+
+// sameValue reports whether two values of a multi-valued attribute are the
+// same. Complex values with a "value" sub-attribute, such as group members,
+// are the same when their "value" is.
+func sameValue(a, b any) bool {
+	aObj, aIsObj := a.(map[string]any)
+	bObj, bIsObj := b.(map[string]any)
+	if aIsObj && bIsObj {
+		av, aHas := aObj[findKey(aObj, "value", "value")]
+		bv, bHas := bObj[findKey(bObj, "value", "value")]
+		if aHas && bHas {
+			return reflect.DeepEqual(av, bv)
+		}
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+// valuesFromFilter returns the attributes a filter's equality comparisons set,
+// such as {"type": "work"} for type eq "work"
+func valuesFromFilter(filter Filter) map[string]any {
+	values := map[string]any{}
+	var collect func(Filter)
+	collect = func(f Filter) {
+		switch e := f.(type) {
+		case *AttributeExpression:
+			if e.Operator == "eq" && !strings.ContainsAny(e.AttributePath, ".[") {
+				values[e.AttributePath] = e.Value
+			}
+		case *LogicalExpression:
+			if e.Operator == "and" {
+				collect(e.Left)
+				collect(e.Right)
+			}
+		case *GroupExpression:
+			collect(e.Filter)
+		}
+	}
+	collect(filter)
+	return values
+}
+
+// coerceBooleans converts the strings "true" and "false", in any case, to
+// booleans where the resource type has a boolean
+func coerceBooleans(value any, t reflect.Type) {
+	for t != nil && t.Kind() == reflect.Ptr {
+		t = t.Elem()
+	}
+	if t == nil {
+		return
+	}
+	switch t.Kind() {
+	case reflect.Struct:
+		obj, ok := value.(map[string]any)
+		if !ok {
+			return
+		}
+		for key, v := range obj {
+			fieldType, _, ok := jsonField(t, key)
+			if !ok || fieldType == nil {
+				continue
+			}
+			ft := fieldType
+			for ft.Kind() == reflect.Ptr {
+				ft = ft.Elem()
+			}
+			if s, isString := v.(string); isString && ft.Kind() == reflect.Bool {
+				switch strings.ToLower(s) {
+				case "true":
+					obj[key] = true
+				case "false":
+					obj[key] = false
+				}
+				continue
+			}
+			coerceBooleans(v, fieldType)
+		}
+	case reflect.Slice, reflect.Array:
+		if list, ok := value.([]any); ok {
+			for _, elem := range list {
+				coerceBooleans(elem, t.Elem())
+			}
+		}
+	}
+}
+
+// keepUnserializedFields copies the exported fields that JSON does not carry
+// from the original resource to the patched one
+func keepUnserializedFields(patched, original reflect.Value) {
+	t := original.Type()
+	for i := 0; i < t.NumField(); i++ {
+		if field := t.Field(i); field.IsExported() && field.Tag.Get("json") == "-" {
+			patched.Field(i).Set(original.Field(i))
+		}
+	}
 }
 
 // readOnlyAttributes are the attributes a client must not change (RFC 7643
@@ -125,11 +759,11 @@ func isCoreSchemaURN(name string) bool {
 }
 
 // parseWritablePath parses a PATCH path and rejects paths into read-only attributes
-func parseWritablePath(pathStr string) (*Path, error) {
+func parseWritablePath(pathStr string) (*patchPath, error) {
 	if targetsReadOnlyAttribute(pathStr) {
 		return nil, ErrMutability(fmt.Sprintf("attribute %s is read-only", coreAttributeName(pathStr)))
 	}
-	return parsePath(pathStr)
+	return parsePatchPath(pathStr)
 }
 
 // checkPatchOperations applies the gateway's rules to a PATCH request before a
@@ -181,401 +815,26 @@ func withoutReadOnly(value any) any {
 	return filtered
 }
 
-// addToRoot adds attributes to the resource root
-func (pp *PatchProcessor) addToRoot(resource any, value any) error {
-	v := reflect.ValueOf(resource)
-	if v.Kind() == reflect.Ptr {
-		v = v.Elem()
-	}
-
-	if v.Kind() != reflect.Struct {
-		return fmt.Errorf("resource must be a struct")
-	}
-
-	// Convert value to map
-	valueData, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-
-	var valueMap map[string]any
-	if err := json.Unmarshal(valueData, &valueMap); err != nil {
-		return ErrInvalidValue("value must be an object of attributes when path is omitted")
-	}
-
-	// Set each attribute
-	for key, val := range valueMap {
-		// Read-only attributes are ignored rather than rejected: clients such as
-		// Okta send the resource's id along with the attributes they change
-		if targetsReadOnlyAttribute(key) {
-			continue
-		}
-
-		field := findField(v, key)
-		if !field.IsValid() || !field.CanSet() {
-			continue
-		}
-
-		if err := pp.setValue(field, val); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// replaceRoot replaces the entire resource
-func (pp *PatchProcessor) replaceRoot(resource any, value any) error {
-	return pp.addToRoot(resource, value)
-}
-
-// addToPath adds value to a specific path
-func (pp *PatchProcessor) addToPath(resource any, path *Path, value any) error {
-	v := reflect.ValueOf(resource)
-	if v.Kind() == reflect.Ptr {
-		v = v.Elem()
-	}
-
-	// Navigate to the target
-	target := v
-	var parentField reflect.Value // Track the field for map operations
-
-	for i, segment := range path.Segments {
-		if i == len(path.Segments)-1 {
-			// Last segment - perform the add
-
-			// Check if parent is a map (for extension attributes)
-			if parentField.IsValid() && parentField.Kind() == reflect.Map {
-				// Initialize map if nil
-				if parentField.IsNil() {
-					parentField.Set(reflect.MakeMap(parentField.Type()))
-				}
-				// Set value in map
-				valueData, err := json.Marshal(value)
-				if err != nil {
-					return err
-				}
-				var val any
-				if err := json.Unmarshal(valueData, &val); err != nil {
-					return err
-				}
-				parentField.SetMapIndex(reflect.ValueOf(segment.Attribute), reflect.ValueOf(val))
-				return nil
-			}
-
-			// Normal struct field access
-			field := findField(target, segment.Attribute)
-			if !field.IsValid() {
-				return ErrNoTarget(fmt.Sprintf("attribute %s not found", segment.Attribute))
-			}
-
-			if segment.Filter != nil && !isMultiValued(field) {
-				return errFilterOnSingleValued(segment.Attribute)
-			}
-
-			if field.Kind() == reflect.Slice || field.Kind() == reflect.Array {
-				// Add to array
-				return pp.addToArray(field, value, segment.Filter)
-			}
-
-			if !field.CanSet() {
-				return ErrMutability(fmt.Sprintf("attribute %s is not mutable", segment.Attribute))
-			}
-
-			return pp.setValue(field, value)
-		}
-
-		// Paths inside an extension map can be one attribute deep. Resolving
-		// the next segment on the resource itself let a path such as
-		// <extension URN>:meta.created change the resource's own meta.
-		if parentField.IsValid() && parentField.Kind() == reflect.Map {
-			return ErrNoTarget(fmt.Sprintf("attribute %s not found", segment.Attribute))
-		}
-
-		// Navigate deeper
-		field := findField(target, segment.Attribute)
-		if !field.IsValid() {
-			return ErrNoTarget(fmt.Sprintf("attribute %s not found", segment.Attribute))
-		}
-
-		if segment.Filter != nil && !isMultiValued(field) {
-			return errFilterOnSingleValued(segment.Attribute)
-		}
-
-		// Handle intermediate segments with filters (e.g., emails[type eq "work"].value)
-		if segment.Filter != nil && (field.Kind() == reflect.Slice || field.Kind() == reflect.Array) {
-			// Find the first matching element in the array
-			matchFound := false
-			var matchedElem reflect.Value
-			for j := 0; j < field.Len(); j++ {
-				elem := field.Index(j)
-				if segment.Filter.Matches(elem.Interface()) {
-					matchedElem = elem
-					matchFound = true
-					break
-				}
-			}
-
-			if !matchFound {
-				// For ADD operations, create a new element with the filter criteria
-				// and append it to the array
-				elemType := field.Type().Elem()
-				newElem, err := pp.createElementFromFilter(elemType, segment.Filter)
-				if err != nil {
-					return ErrNoTarget(fmt.Sprintf("failed to create element for filter in attribute %s: %v", segment.Attribute, err))
-				}
-
-				// Append the new element to the array
-				field.Set(reflect.Append(field, newElem))
-
-				// Navigate into the newly created element (last element in array)
-				matchedElem = field.Index(field.Len() - 1)
-			}
-
-			// Navigate into the matching (or newly created) element
-			if matchedElem.Kind() == reflect.Ptr {
-				target = matchedElem.Elem()
-			} else {
-				target = matchedElem
-			}
-			parentField = reflect.Value{} // Clear parent field
-		} else if field.Kind() == reflect.Map {
-			// Next segment will access this map
-			parentField = field
-			// Don't update target for maps - we'll use parentField
-		} else if field.Kind() == reflect.Ptr {
-			if field.IsNil() {
-				// Create new instance
-				field.Set(reflect.New(field.Type().Elem()))
-			}
-			target = field.Elem()
-			parentField = reflect.Value{} // Clear parent field
-		} else {
-			target = field
-			parentField = reflect.Value{} // Clear parent field
-		}
-	}
-
-	return nil
-}
-
-// createElementFromFilter creates a new array element with filter criteria applied
-// For example, if filter is "type eq \"work\"", it creates an element with type="work"
-func (pp *PatchProcessor) createElementFromFilter(elemType reflect.Type, filter *AttributeExpression) (reflect.Value, error) {
-	// Create new element
-	newElem := reflect.New(elemType).Elem()
-
-	// If filter is a simple equality check (e.g., type eq "work"), set that attribute
-	if filter != nil && filter.Operator == "eq" {
-		// Find the field to set
-		field := findField(newElem, filter.AttributePath)
-		if field.IsValid() && field.CanSet() {
-			// Set the value from the filter
-			if err := pp.setValue(field, filter.Value); err == nil {
-				return newElem, nil
-			}
-		}
-	}
-
-	return newElem, nil
-}
-
-// removeFromPath removes value from a specific path
-func (pp *PatchProcessor) removeFromPath(resource any, path *Path) error {
-	v := reflect.ValueOf(resource)
-	if v.Kind() == reflect.Ptr {
-		v = v.Elem()
-	}
-
-	target := v
-	var parentField reflect.Value // Track the field for map operations
-
-	for i, segment := range path.Segments {
-		if i == len(path.Segments)-1 {
-			// Last segment - perform the remove
-
-			// Check if parent is a map (for extension attributes)
-			if parentField.IsValid() && parentField.Kind() == reflect.Map {
-				// Delete key from map
-				parentField.SetMapIndex(reflect.ValueOf(segment.Attribute), reflect.Value{})
-				return nil
-			}
-
-			// Normal struct field access
-			field := findField(target, segment.Attribute)
-			if !field.IsValid() {
-				return nil // Attribute doesn't exist, nothing to remove
-			}
-
-			// Without this check the filter was ignored and the attribute cleared
-			if segment.Filter != nil && !isMultiValued(field) {
-				return errFilterOnSingleValued(segment.Attribute)
-			}
-
-			if segment.Filter != nil {
-				// Remove from filtered array
-				if field.Kind() == reflect.Slice || field.Kind() == reflect.Array {
-					return pp.removeFromArray(field, segment.Filter)
-				}
-			}
-
-			if !field.CanSet() {
-				return ErrMutability(fmt.Sprintf("attribute %s is not mutable", segment.Attribute))
-			}
-
-			// Set to zero value
-			field.Set(reflect.Zero(field.Type()))
-			return nil
-		}
-
-		// Paths inside an extension map can be one attribute deep, see addToPath
-		if parentField.IsValid() && parentField.Kind() == reflect.Map {
-			return nil // Attribute doesn't exist, nothing to remove
-		}
-
-		// Navigate deeper
-		field := findField(target, segment.Attribute)
-		if !field.IsValid() {
-			return nil // Attribute doesn't exist, nothing to remove
-		}
-
-		if segment.Filter != nil && !isMultiValued(field) {
-			return errFilterOnSingleValued(segment.Attribute)
-		}
-
-		// Handle intermediate segments with filters (e.g., emails[type eq "work"].value)
-		if segment.Filter != nil && (field.Kind() == reflect.Slice || field.Kind() == reflect.Array) {
-			// Find the first matching element in the array
-			matchFound := false
-			for j := 0; j < field.Len(); j++ {
-				elem := field.Index(j)
-				if segment.Filter.Matches(elem.Interface()) {
-					// Navigate into the matching element
-					if elem.Kind() == reflect.Ptr {
-						target = elem.Elem()
-					} else {
-						target = elem
-					}
-					matchFound = true
-					break
-				}
-			}
-			if !matchFound {
-				return nil // No matching element, nothing to remove
-			}
-			parentField = reflect.Value{} // Clear parent field
-		} else if field.Kind() == reflect.Map {
-			// Next segment will access this map
-			parentField = field
-			// Don't update target for maps - we'll use parentField
-		} else if field.Kind() == reflect.Ptr {
-			if field.IsNil() {
-				return nil
-			}
-			target = field.Elem()
-			parentField = reflect.Value{} // Clear parent field
-		} else {
-			target = field
-			parentField = reflect.Value{} // Clear parent field
-		}
-	}
-
-	return nil
-}
-
-// replaceAtPath replaces value at a specific path
-func (pp *PatchProcessor) replaceAtPath(resource any, path *Path, value any) error {
-	return pp.addToPath(resource, path, value)
-}
-
-// setValue sets a value to a reflect.Value
-func (pp *PatchProcessor) setValue(field reflect.Value, value any) error {
-	// Convert value to the field's type
-	valueData, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-
-	newValue := reflect.New(field.Type())
-	if err := json.Unmarshal(valueData, newValue.Interface()); err != nil {
-		return invalidValueError(err)
-	}
-
-	field.Set(newValue.Elem())
-	return nil
-}
-
 // invalidValueError reports a value that does not fit the attribute as the
 // client's mistake (400 invalidValue) rather than a server error
 func invalidValueError(err error) error {
 	return ErrInvalidValue(fmt.Sprintf("invalid value: %v", err))
 }
 
-func isMultiValued(field reflect.Value) bool {
-	return field.Kind() == reflect.Slice || field.Kind() == reflect.Array
-}
-
 func errFilterOnSingleValued(attribute string) error {
 	return ErrInvalidPath(fmt.Sprintf("attribute %s is not multi-valued and cannot take a filter", attribute))
 }
 
-// addToArray adds an element to an array
-func (pp *PatchProcessor) addToArray(field reflect.Value, value any, filter *AttributeExpression) error {
-	// Convert value to array element type
-	elemType := field.Type().Elem()
-	valueData, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-
-	// Handle both single values and arrays
-	var values []any
-	if err := json.Unmarshal(valueData, &values); err != nil {
-		// Single value
-		newElem := reflect.New(elemType)
-		if err := json.Unmarshal(valueData, newElem.Interface()); err != nil {
-			return invalidValueError(err)
-		}
-		field.Set(reflect.Append(field, newElem.Elem()))
-	} else {
-		// Array of values. Convert them all before appending any, so that an
-		// invalid element leaves the attribute unchanged.
-		newElems := make([]reflect.Value, 0, len(values))
-		for _, v := range values {
-			vData, _ := json.Marshal(v)
-			newElem := reflect.New(elemType)
-			if err := json.Unmarshal(vData, newElem.Interface()); err != nil {
-				return invalidValueError(err)
-			}
-			newElems = append(newElems, newElem.Elem())
-		}
-		field.Set(reflect.Append(field, newElems...))
-	}
-
-	return nil
-}
-
-// removeFromArray removes elements from an array based on a filter
-func (pp *PatchProcessor) removeFromArray(field reflect.Value, filter *AttributeExpression) error {
-	newArray := reflect.MakeSlice(field.Type(), 0, field.Len())
-
-	for i := 0; i < field.Len(); i++ {
-		elem := field.Index(i)
-		if !filter.Matches(elem.Interface()) {
-			newArray = reflect.Append(newArray, elem)
-		}
-	}
-
-	field.Set(newArray)
-	return nil
-}
-
-// Path represents a parsed SCIM path
+// Path represents a parsed SCIM path.
+//
+// Deprecated: PatchProcessor no longer uses Path; it is kept for compatibility.
 type Path struct {
 	Segments []PathSegment
 }
 
-// PathSegment represents a segment of a path
+// PathSegment represents a segment of a path.
+//
+// Deprecated: PatchProcessor no longer uses PathSegment; it is kept for compatibility.
 type PathSegment struct {
 	Attribute string
 	Filter    *AttributeExpression

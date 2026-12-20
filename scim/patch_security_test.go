@@ -70,8 +70,8 @@ func TestPatchPathWithDotInsideFilterValue(t *testing.T) {
 }
 
 // Malformed paths must be rejected and leave the resource as it was. Before,
-// some panicked and an unparseable or compound filter was dropped, so remove
-// cleared every value of the attribute.
+// some panicked and an unparseable filter was dropped, so remove cleared every
+// value of the attribute. Filters with and/or/not are supported since v1.2.0.
 func TestPatchMalformedPathIsRejected(t *testing.T) {
 	cases := []struct {
 		op       string
@@ -85,12 +85,9 @@ func TestPatchMalformedPathIsRejected(t *testing.T) {
 		{"remove", `emails..value`, ScimTypeInvalidPath},
 		{"remove", `emails[]`, ScimTypeInvalidFilter},
 		{"remove", `emails[type eq]`, ScimTypeInvalidFilter},
-		{"remove", `emails[type eq "work" and primary eq true]`, ScimTypeInvalidFilter},
-		{"remove", `emails[value eq "home@example.com" or value eq "x"]`, ScimTypeInvalidFilter},
 		{"remove", `userName[value eq "x"]`, ScimTypeInvalidPath},
 		{"replace", `emails[type eq "work"`, ScimTypeInvalidPath},
 		{"replace", `userName[value eq "x"]`, ScimTypeInvalidPath},
-		{"add", `emails[type eq "work" or type eq "home"].value`, ScimTypeInvalidFilter},
 	}
 
 	for _, tc := range cases {
@@ -182,9 +179,10 @@ func TestPatchWithoutPathIgnoresReadOnlyAttributes(t *testing.T) {
 
 // A value of the wrong type is the client's mistake: 400 invalidValue, not a
 // plain error that the server reported as 404 with the decoder's message.
+// The strings "True" and "False" are accepted for booleans since v1.2.0.
 func TestPatchWrongValueTypeIsInvalidValue(t *testing.T) {
 	cases := []PatchOperation{
-		{Op: "replace", Path: "active", Value: "False"},
+		{Op: "replace", Path: "active", Value: "nope"},
 		{Op: "replace", Path: "name", Value: "not-an-object"},
 		{Op: "add", Path: "emails", Value: 42},
 		{Op: "replace", Value: "not-an-object"},
