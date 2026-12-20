@@ -9,6 +9,9 @@ import (
 )
 
 // AuthType represents the type of authentication
+//
+// Deprecated: nothing uses AuthType; config.AuthConfig.Type is a string. It
+// will be removed in v2.
 type AuthType string
 
 const (

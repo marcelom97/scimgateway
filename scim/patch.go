@@ -985,14 +985,16 @@ func errFilterOnSingleValued(attribute string) error {
 
 // Path represents a parsed SCIM path.
 //
-// Deprecated: PatchProcessor no longer uses Path; it is kept for compatibility.
+// Deprecated: PatchProcessor no longer uses Path, and no function takes or
+// returns it. It will be removed in v2.
 type Path struct {
 	Segments []PathSegment
 }
 
 // PathSegment represents a segment of a path.
 //
-// Deprecated: PatchProcessor no longer uses PathSegment; it is kept for compatibility.
+// Deprecated: PatchProcessor no longer uses PathSegment, and no function takes
+// or returns it. It will be removed in v2.
 type PathSegment struct {
 	Attribute string
 	Filter    *AttributeExpression

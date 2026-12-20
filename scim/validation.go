@@ -108,6 +108,10 @@ func (v *Validator) validatePatchOperation(op PatchOperation) error {
 }
 
 // SanitizeInput sanitizes user input to prevent injection attacks
+//
+// Deprecated: the gateway does not use it, and stripping characters does not
+// prevent injection; use parameterised queries in plugins. It will be removed
+// in v2.
 func SanitizeInput(input string) string {
 	// Remove null bytes
 	input = strings.ReplaceAll(input, "\x00", "")
@@ -119,6 +123,9 @@ func SanitizeInput(input string) string {
 }
 
 // ValidateQueryParams validates query parameters
+//
+// Deprecated: the gateway does not use it, and its fixed limits ignore Limits;
+// the server normalises query parameters itself. It will be removed in v2.
 func ValidateQueryParams(params *QueryParams) error {
 	// Validate startIndex
 	if params.StartIndex < 1 {

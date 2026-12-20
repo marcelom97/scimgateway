@@ -220,8 +220,10 @@ type TLS struct {
 
 // PluginConfig represents plugin-specific configuration
 type PluginConfig struct {
-	Name   string
-	Auth   *AuthConfig
+	Name string
+	Auth *AuthConfig
+	// Deprecated: the gateway never reads Config; pass settings to the plugin
+	// when constructing it. It will be removed in v2.
 	Config map[string]any
 }
 
@@ -332,6 +334,9 @@ type CustomAuth struct {
 }
 
 // DefaultConfig returns a default configuration
+//
+// Deprecated: it configures a plugin named "memory" on port 8880, which only
+// suits a demo. Build a Config for your plugins. It will be removed in v2.
 func DefaultConfig() *Config {
 	return &Config{
 		Gateway: GatewayConfig{

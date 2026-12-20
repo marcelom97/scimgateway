@@ -86,7 +86,7 @@ func TestSetLoggerAfterInitializeTakesEffect(t *testing.T) {
 // DefaultConfig set port 8880 but a base URL without it, so locations
 // pointed at port 80
 func TestDefaultConfigBaseURLHasThePort(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultConfig() //nolint:staticcheck // deprecated, but supported until v2
 	if cfg.Gateway.BaseURL != "http://localhost:8880" {
 		t.Errorf("BaseURL %q, want http://localhost:8880", cfg.Gateway.BaseURL)
 	}

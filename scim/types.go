@@ -7,6 +7,9 @@ import (
 )
 
 // Resource represents a SCIM resource with common attributes
+//
+// Deprecated: nothing uses Resource; User and Group are the resource types.
+// It will be removed in v2.
 type Resource struct {
 	ID         string         `json:"id"`
 	ExternalID string         `json:"externalId,omitempty"`

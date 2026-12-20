@@ -135,6 +135,9 @@ func (h *Handler) GetResourceLocation(pluginName, resourceType, id string) strin
 
 // ExtractPluginAndID extracts plugin name and resource ID from the request path
 // Expected format: /{plugin}/Users/{id} or /{plugin}/Groups/{id}
+//
+// Deprecated: the server routes requests itself and does not use it. It will
+// be removed in v2.
 func (h *Handler) ExtractPluginAndID(path string) (plugin, resourceType, id string, err error) {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 

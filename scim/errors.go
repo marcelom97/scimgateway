@@ -80,6 +80,12 @@ var (
 		return NewSCIMError(http.StatusBadRequest, detail, ScimTypeInvalidValue)
 	}
 
+	// ErrInvalidVersion is a 400 with scimType invalidVers.
+	//
+	// Deprecated: a version that does not match If-Match is 412 Precondition
+	// Failed, which the gateway sends itself; use
+	// NewSCIMError(http.StatusPreconditionFailed, detail, "") for it.
+	// ErrInvalidVersion will be removed in v2.
 	ErrInvalidVersion = func(detail string) *SCIMError {
 		return NewSCIMError(http.StatusBadRequest, detail, ScimTypeInvalidVers)
 	}

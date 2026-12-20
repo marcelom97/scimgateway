@@ -55,6 +55,9 @@ func New(cfg *config.Config) *Gateway {
 }
 
 // NewWithDefaults creates a new Gateway with default valid configuration
+//
+// Deprecated: it uses config.DefaultConfig, which only suits a demo. Use New
+// with a Config for your plugins. It will be removed in v2.
 func NewWithDefaults() *Gateway {
 	return New(config.DefaultConfig())
 }

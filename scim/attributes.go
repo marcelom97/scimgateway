@@ -488,6 +488,9 @@ func toTime(v any) *time.Time {
 }
 
 // ApplyPagination applies pagination to resources
+//
+// Deprecated: use ProcessListQuery, which filters, sorts and pages as the
+// gateway does. ApplyPagination will be removed in v2.
 func ApplyPagination[T any](resources []T, startIndex, count int) ([]T, int, int) {
 	total := len(resources)
 
@@ -512,6 +515,9 @@ func ApplyPagination[T any](resources []T, startIndex, count int) ([]T, int, int
 }
 
 // FilterByFilter applies a SCIM filter to resources
+//
+// Deprecated: use ApplyResourceFilter, or ProcessListQuery. FilterByFilter
+// will be removed in v2.
 func FilterByFilter[T any](resources []T, filterStr string) ([]T, error) {
 	if filterStr == "" {
 		return resources, nil
