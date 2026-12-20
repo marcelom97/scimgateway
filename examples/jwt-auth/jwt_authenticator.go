@@ -22,11 +22,6 @@ type JWTAuthenticator struct {
 	issuer    string
 }
 
-// contextKey is used for storing JWT claims in request context
-type contextKey string
-
-const ClaimsContextKey contextKey = "jwt_claims"
-
 // NewJWTAuthenticator creates a JWT authenticator from a public key file
 func NewJWTAuthenticator(publicKeyPath, audience, issuer string) (*JWTAuthenticator, error) {
 	// Read public key
@@ -61,15 +56,33 @@ func NewJWTAuthenticator(publicKeyPath, audience, issuer string) (*JWTAuthentica
 
 // Authenticate implements the auth.Authenticator interface
 func (j *JWTAuthenticator) Authenticate(r *http.Request) error {
+	_, err := j.validate(r)
+	return err
+}
+
+// AuthenticatePrincipal implements the optional auth.PrincipalAuthenticator
+// interface: the gateway stores the token's subject and claims in the
+// request context, where plugins read them with auth.FromContext
+func (j *JWTAuthenticator) AuthenticatePrincipal(r *http.Request) (auth.Principal, error) {
+	claims, err := j.validate(r)
+	if err != nil {
+		return auth.Principal{}, err
+	}
+	subject, _ := claims["sub"].(string)
+	return auth.Principal{Subject: subject, Scheme: "Bearer", Claims: claims}, nil
+}
+
+// validate checks the bearer token and returns its claims
+func (j *JWTAuthenticator) validate(r *http.Request) (jwt.MapClaims, error) {
 	// Extract token from Authorization header
 	authHeader := r.Header.Get("Authorization")
 	if authHeader == "" {
-		return fmt.Errorf("missing authorization header")
+		return nil, fmt.Errorf("missing authorization header")
 	}
 
 	// The scheme is case-insensitive (RFC 7235 section 2.1)
 	if len(authHeader) < 7 || !strings.EqualFold(authHeader[:7], "Bearer ") {
-		return fmt.Errorf("invalid authorization type")
+		return nil, fmt.Errorf("invalid authorization type")
 	}
 
 	tokenString := authHeader[7:]
@@ -94,24 +107,18 @@ func (j *JWTAuthenticator) Authenticate(r *http.Request) error {
 	}, options...)
 
 	if err != nil {
-		return fmt.Errorf("token validation failed: %w", err)
+		return nil, fmt.Errorf("token validation failed: %w", err)
 	}
 
 	if !token.Valid {
-		return fmt.Errorf("token is invalid")
+		return nil, fmt.Errorf("token is invalid")
 	}
 
-	// Extract claims
 	claims, ok := token.Claims.(jwt.MapClaims)
 	if !ok {
-		return fmt.Errorf("invalid claims format")
+		return nil, fmt.Errorf("invalid claims format")
 	}
-
-	// Add claims to request context
-	ctx := context.WithValue(r.Context(), ClaimsContextKey, claims)
-	*r = *r.WithContext(ctx)
-
-	return nil
+	return claims, nil
 }
 
 // Schemes implements the optional auth.SchemeProvider interface, so that 401
@@ -126,8 +133,12 @@ func (j *JWTAuthenticator) Schemes() []auth.Scheme {
 	}}
 }
 
-// ClaimsFromContext extracts JWT claims from the request context
+// ClaimsFromContext returns the JWT claims of the request, from the
+// principal the gateway stored in the context
 func ClaimsFromContext(ctx context.Context) jwt.MapClaims {
-	claims, _ := ctx.Value(ClaimsContextKey).(jwt.MapClaims)
-	return claims
+	principal, _ := auth.FromContext(ctx)
+	if principal.Claims == nil {
+		return nil
+	}
+	return jwt.MapClaims(principal.Claims)
 }

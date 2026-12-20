@@ -77,7 +77,7 @@ type JWTAuthenticator struct {
 }
 
 func (j *JWTAuthenticator) Authenticate(r *http.Request) error {
-    // Extract token, validate signature/claims, add to context
+    // Extract token, validate signature and claims
 }
 ```
 
@@ -99,10 +99,15 @@ cfg := &config.Config{
 
 **3. Access in plugins**
 
+`JWTAuthenticator` implements `auth.PrincipalAuthenticator`, so the gateway stores the token's subject and claims in the request context that every plugin call receives:
+
 ```go
-claims := ClaimsFromContext(ctx)
-userID, _ := claims["sub"].(string)
+principal, _ := auth.FromContext(ctx)
+clientID := principal.Subject          // the token's "sub"
+tenant, _ := principal.Claims["tid"].(string)
 ```
+
+`ClaimsFromContext(ctx)` returns the same claims as `jwt.MapClaims`.
 
 ## Extending
 

@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/marcelom97/scimgateway/auth"
 )
 
 const (
@@ -148,4 +150,24 @@ func signHS256(t *testing.T, public *rsa.PublicKey, claims jwt.MapClaims) string
 		t.Fatal(err)
 	}
 	return token
+}
+
+// The middleware stores the token's subject and claims as the principal,
+// which plugins read from their context; the example overwrote the request
+// to do this before auth.PrincipalAuthenticator existed
+func TestJWTClaimsReachThePlugin(t *testing.T) {
+	a, key := newTestAuthenticator(t)
+	var got auth.Principal
+	var claims jwt.MapClaims
+	h := auth.Middleware(a)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, _ = auth.FromContext(r.Context())
+		claims = ClaimsFromContext(r.Context())
+	}))
+	req := httptest.NewRequest("GET", "/jwt/Users", nil)
+	req.Header.Set("Authorization", "Bearer "+signRS256(t, key, validClaims()))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || got.Subject != "client-1" || got.Scheme != "Bearer" || claims["iss"] != testIssuer {
+		t.Errorf("status %d, principal %+v, claims %v", w.Code, got, claims)
+	}
 }
