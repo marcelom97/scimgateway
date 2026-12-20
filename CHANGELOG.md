@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v1.4.0] - 2026-12-20
 
+### Highlights
+* **Backend failures can answer 500 instead of 404.** With the new `StrictPluginErrors` setting, a plugin error that is not a `*scim.SCIMError` is 500 everywhere. Without it, such an error on one resource is still 404, which Okta and Entra ID read as "the user was deleted", and the gateway now logs how to fix it.
+* **Plugins can see who is calling.** Authenticators can name the caller through `auth.PrincipalAuthenticator`; plugins read it with `auth.FromContext(ctx)`.
+* **`scimtest`, a test kit for plugin authors.** `scimtest.TestPlugin` checks a plugin against the gateway's contract and replays 39 request sequences that Microsoft Entra ID, Okta and OneLogin document.
+* **Registration and lifecycle:** `RegisterPluginWithAuth`, `Shutdown`, and the `Gateway` as an `http.Handler`.
+
+### Upgrade notes
+* **Errors**
+  * New, off by default: `config.GatewayConfig.StrictPluginErrors`, or `scim.Server.SetStrictPluginErrors`. With it, a plugin error that is not a `*scim.SCIMError` is 500 on every endpoint and in bulk. Without it, nothing changes, except that each 404 fallback logs a warning. v2 will make strict the only behaviour.
+  * `scim.IsNotFound` and `scim.IsUniqueness` recognise SCIM errors, also wrapped. `(*SCIMError).Is` matches by status, and by scimType when the target has one, so `errors.Is(err, scim.ErrNotFound("", ""))` matches any 404, as `IsNotFound` does. `errors.Is` between two different `*SCIMError` values with the same status and scimType, such as two 400 `invalidValue` errors, is now true.
+  * Only RFC 7644 `scimType` values are sent: a 500 has none, where it had `"internalError"`, and a 405 from `/.search` or `/Bulk` none, where it had `"invalidMethod"`.
+  * A validation error keeps its `scimType`: `remove` without a path is 400 `noTarget` (RFC 7644 section 3.5.2.2), where it was `invalidValue`.
+  * A path no route matches, or a method an endpoint does not take, is answered with a SCIM JSON error (404 or 405, with `Allow`) instead of the router's plain text.
+* **Caller identity:** `auth.Principal`, the optional `auth.PrincipalAuthenticator`, `auth.FromContext` and `auth.WithPrincipal`. For a `PrincipalAuthenticator` the authentication middleware calls `AuthenticatePrincipal` instead of `Authenticate`, once per request, and stores the principal in the request context. The built-in authenticators name the caller without that method: `BasicAuthenticator` the user, `BearerAuthenticator` only the scheme, and `MultiAuthenticator` whatever the authenticator that accepted the request gives. Authenticators that implement only `Authenticate` work as before, including types that embed a built-in authenticator and override `Authenticate`: their own `Authenticate` decides, and they give no principal unless they implement `AuthenticatePrincipal`. The JWT example uses it instead of overwriting the request.
+* **Registration**
+  * `Gateway.RegisterPluginWithAuth(plugin, authenticator)` registers a plugin with its authenticator; such a plugin needs no configuration entry. It returns an error for a nil plugin or authenticator, a missing or repeated name, and a plugin whose configuration also sets authentication. `&auth.NoAuth{}` serves a plugin openly on purpose. `RegisterPlugin` with the name of such a plugin, for example to replace it with a new instance after `Initialize`, keeps the plugin's current authenticator; a later `Initialize` then fails, because the name is registered twice. Registration and `Initialize` are safe for concurrent calls.
+  * **`Initialize` fails when a plugin name is registered more than once**; the later registration replaced the earlier one silently.
+  * `Initialize` warns about a plugin served without authentication unless that is explicit (`Type: "none"` or `auth.NoAuth`), and about plugin names with an underscore, which Okta does not accept in a SCIM base URL.
+* **Lifecycle:** `Gateway.ServeHTTP` makes the gateway an `http.Handler`; it answers 503 until `Initialize` has finished, also while it runs. `Gateway.Shutdown(ctx)` stops the server `Start` runs, waiting for requests in progress; `Start` then returns nil. After `Shutdown`, `Start` returns nil at once without serving, and a second `Start` while one runs returns an error.
+* **Nil plugin results** are logged as warnings: a resource that is `nil` without an error, and nil entries in a list.
+* **`scimtest`** (new package)
+  * `TestPlugin(t, newPlugin)` checks that missing resources are `scim.ErrNotFound`; that `userName` is unique without case on create and rename; that a PATCH cannot remove `userName`; that returned resources are copies; and that a failed PATCH changes nothing. It then replays the client fixtures.
+  * `RunClientFixtures` replays the fixtures against any SCIM endpoint, and checks after a DELETE that the resource is gone; 37 of the 39 pass. `KnownClientFailures()` lists the two the gateway does not pass yet, which are logged rather than failed: a custom schema extension (v2), and OneLogin's SCIM 1.1 dialect.
+  * `MemoryPlugin` is the in-memory reference plugin.
+  * `scimtest/clients/INDEX.md` lists each fixture's source. Okta's and OneLogin's documentation carries no license, so their fixtures keep only request shapes, statuses and assertions, and Okta's Runscope test files are not transcribed.
+* **Examples:** the memory, SQLite and PostgreSQL plugins pass `scimtest.TestPlugin`. Their `ModifyUser` rejects a PATCH that removes `userName` or leaves it blank, as `CreateUser` does.
+* **Deprecated**, still working until v2, each with what to use instead:
+  * `scim`: `ApplyPagination`, `FilterByFilter`, `SanitizeInput`, `ValidateQueryParams`, `Resource`, `Path`, `PathSegment`, `(*Handler).ExtractPluginAndID`, `ErrInvalidVersion`;
+  * `auth.AuthType` and its constants;
+  * `config.PluginConfig.Config`, `config.DefaultConfig`, `NewWithDefaults`.
+* **Documentation**
+  * Package documentation and runnable examples.
+  * `COMPATIBILITY.md` says what a release may change.
+  * `COMPLIANCE.md` correctly states which case comparisons RFC 7644 requires: comparing `userName` without case is correct; comparing `id` and `externalId` without case is the deviation.
+* **CI:** every example's `go.mod` must be tidy.
+* **API:** additions only.
+
 
 ## Changelog
 ### Features
