@@ -32,6 +32,41 @@ jobs:
             (cd "$dir" && go build -o /dev/null ./... && go test -race ./...)
           done
 
+  # golangci-lint (.golangci.yml) and govulncheck, on the library and on each
+  # example, which is its own module
+  lint:
+
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - .
+          - examples/custom-plugin
+          - examples/jwt-auth
+          - examples/memory
+          - examples/postgres
+          - examples/sqlite
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+          working-directory: ${{ matrix.module }}
+
+      - name: govulncheck
+        working-directory: ${{ matrix.module }}
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
   # The PostgreSQL example's end-to-end tests need a database; they are
   # skipped in the job above
   postgres:
