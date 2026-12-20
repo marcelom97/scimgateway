@@ -24,6 +24,10 @@ What clients see (statuses, response bodies, headers) changes in a minor or patc
 
 A change that clients could notice but that is not a fix is opt-in in v1, such as `StrictPluginErrors`, and may become the default in v2.
 
+## Runtime behaviour
+
+A minor release may make the gateway refuse, at startup, a setup that silently misbehaved, such as two plugins registered under one name. It says so under **Upgrade notes**. Warnings in the log are not a compatibility promise and may change in any release.
+
 ## Security fixes
 
 Security fixes are released as patch releases, with a GitHub security advisory (see [SECURITY.md](SECURITY.md)). They are kept apart from behaviour changes where possible, so that a fix can be taken on its own.
