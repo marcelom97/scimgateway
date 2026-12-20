@@ -43,3 +43,23 @@ func TestFixturesCatchIgnoredGroupPatches(t *testing.T) {
 		}
 	}
 }
+
+// keepingPlugin answers DELETE with success and deletes nothing
+type keepingPlugin struct{ *MemoryPlugin }
+
+func (keepingPlugin) DeleteUser(ctx context.Context, id string) error  { return nil }
+func (keepingPlugin) DeleteGroup(ctx context.Context, id string) error { return nil }
+
+// A delete fixture must fail against a plugin that deletes nothing
+func TestFixturesCatchIgnoredDeletes(t *testing.T) {
+	for _, name := range []string{
+		"microsoft-entra/user-delete.json",
+		"microsoft-entra/group-delete.json",
+		"okta/group-delete.json",
+	} {
+		r := &fixtureRunner{t: t, h: gatewayFor(t, keepingPlugin{NewMemoryPlugin("c")}), prefix: "/c"}
+		if len(r.run(name, map[string]string{})) == 0 {
+			t.Errorf("%s passes against a plugin that deletes nothing", name)
+		}
+	}
+}

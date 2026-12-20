@@ -307,6 +307,12 @@ func (r *fixtureRunner) step(label string, step fixtureStep, vars map[string]str
 			fail("%s", msg)
 		}
 	}
+	// A deleted resource is gone (RFC 7644 section 3.6): its GET is 404
+	if strings.EqualFold(req.Method, "DELETE") && rec.Code >= 200 && rec.Code < 300 {
+		if get := r.do("GET", substitute(req.Path, vars), "", nil, nil); get.Code != http.StatusNotFound {
+			fail("GET after DELETE %s: status %d, want 404", req.Path, get.Code)
+		}
+	}
 	if len(step.Expect.AssertionsAfterGet) > 0 {
 		get := r.do("GET", substitute(req.Path, vars), "", nil, nil)
 		var after any
