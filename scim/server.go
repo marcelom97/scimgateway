@@ -388,7 +388,11 @@ func (s *Server) getUsers(w http.ResponseWriter, r *http.Request, plugin PluginG
 		return
 	}
 
-	response, err := plugin.GetUsers(r.Context(), params)
+	// The plugin returns whole users: meta.version is computed on the whole
+	// resource, and the attributes are selected below
+	listQuery := params
+	listQuery.Attributes, listQuery.ExcludedAttr = nil, nil
+	response, err := plugin.GetUsers(r.Context(), listQuery)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
 		return
@@ -691,7 +695,9 @@ func (s *Server) getGroups(w http.ResponseWriter, r *http.Request, plugin Plugin
 		return
 	}
 
-	response, err := plugin.GetGroups(r.Context(), params)
+	listQuery := params
+	listQuery.Attributes, listQuery.ExcludedAttr = nil, nil
+	response, err := plugin.GetGroups(r.Context(), listQuery)
 	if err != nil {
 		s.handlePluginError(w, r, err, http.StatusInternalServerError, "internalError")
 		return
