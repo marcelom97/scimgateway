@@ -819,10 +819,6 @@ var readOnlyAttributes = []string{"id", "meta"}
 // PatchProcessor; checkPatchOperations enforces this for clients.
 var clientReadOnlyUserAttributes = []string{"id", "meta", "groups"}
 
-func isReadOnlyAttribute(name string) bool {
-	return isOneOf(name, readOnlyAttributes)
-}
-
 func isOneOf(name string, attrs []string) bool {
 	for _, attr := range attrs {
 		if asciiEqualFold(name, attr) {
