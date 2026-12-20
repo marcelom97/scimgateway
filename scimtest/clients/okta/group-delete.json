@@ -11,12 +11,6 @@
       "from_fixture": "okta/group-create.json"
     }
   ],
-  "notes": [
-    "Sent when an admin unlinks a pushed group and chooses 'Delete the group in the target app'.",
-    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
-    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
-    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
-  ],
   "steps": [
     {
       "name": "delete",
@@ -35,5 +29,8 @@
         "status": 204
       }
     }
+  ],
+  "notes": [
+    "Annotations are left out of this copy: the source carries no license. See source_url."
   ]
 }

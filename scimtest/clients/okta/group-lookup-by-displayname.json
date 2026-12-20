@@ -11,14 +11,6 @@
       "from_fixture": "okta/group-create.json"
     }
   ],
-  "notes": [
-    "The display name holds a space, encoded as %20 inside the quoted value.",
-    "'Okta uses the GET /Groups request with a group name filter when you want to update a group, but the external group ID isn't known.'",
-    "The match example on the page returns a group named 'Test SCIMv1' with meta.version 'v1.0' and a trailing comma; it is not reproduced here.",
-    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
-    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
-    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
-  ],
   "steps": [
     {
       "name": "filter by displayName",
@@ -69,5 +61,8 @@
         }
       }
     }
+  ],
+  "notes": [
+    "Annotations are left out of this copy: the source carries no license. See source_url."
   ]
 }

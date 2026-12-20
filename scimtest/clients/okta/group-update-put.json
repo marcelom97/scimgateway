@@ -16,12 +16,6 @@
       "from_fixture": "okta/user-lookup-then-create.json"
     }
   ],
-  "notes": [
-    "The PUT body has no id.",
-    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
-    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
-    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
-  ],
   "steps": [
     {
       "name": "replace the group with its new member list",
@@ -66,5 +60,8 @@
         ]
       }
     }
+  ],
+  "notes": [
+    "Annotations are left out of this copy: the source carries no license. See source_url."
   ]
 }

@@ -12,14 +12,6 @@
       "from_fixture": "okta/group-create.json"
     }
   ],
-  "notes": [
-    "The value map contains id, a read-only attribute, set to the group's own id. Inference, not on the page: a server that answers 400 mutability for any id inside a PATCH value would fail this request, so an id equal to the current id has to be accepted or ignored.",
-    "'The group name update operation is triggered each time there's a group membership update operation.'",
-    "The documented response returns the group with \"members\": null and a displayName that differs from the request ('Test SCIMv20'); neither is asserted.",
-    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
-    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
-    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
-  ],
   "steps": [
     {
       "name": "path-less replace whose value holds id and displayName",
@@ -68,5 +60,8 @@
         ]
       }
     }
+  ],
+  "notes": [
+    "Annotations are left out of this copy: the source carries no license. See source_url."
   ]
 }

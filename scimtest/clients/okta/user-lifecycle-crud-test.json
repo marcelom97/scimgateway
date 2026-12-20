@@ -5,11 +5,6 @@
   "source_url": "https://developer.okta.com/standards/SCIM/SCIMFiles/Okta-SCIM-20-CRUD-Test.json",
   "source_kind": "vendor-test-suite",
   "retrieved": "2026-12-20",
-  "notes": [
-    "Only the requests the test file sends to the SCIM server are recorded. Between them the file calls the Okta API (create user, assign app, update profile, deactivate, activate, remove assignment), and Okta then sends its own create, PUT or PATCH requests, which the file does not contain.",
-    "The file shows the state Okta expects after each change: a deactivated or unassigned user is still returned by GET /Users/{id} with active false, and the same id is active again after reactivation.",
-    "Guide: https://developer.okta.com/docs/guides/scim-provisioning-integration-test/main/"
-  ],
   "steps": [
     {
       "name": "after assigning a new user to the app: the user exists",
@@ -131,5 +126,8 @@
         ]
       }
     }
+  ],
+  "notes": [
+    "Annotations are left out of this copy: the source carries no license. See source_url."
   ]
 }

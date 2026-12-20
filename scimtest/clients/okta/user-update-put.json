@@ -11,14 +11,6 @@
       "from_fixture": "okta/user-lookup-then-create.json"
     }
   ],
-  "notes": [
-    "The PUT body is what the GET returned plus the change: it carries id, meta, an empty groups array, emails[].display and no password and no externalId.",
-    "'For any custom app integrations created using the App Integration Wizard (AIW), all updates to a user object are handled using a PUT method request.' OIN integrations use PUT for profile updates and PATCH for activation, deactivation and password sync.",
-    "The GET before the PUT returns name.middleName as an empty string in the example.",
-    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
-    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
-    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
-  ],
   "steps": [
     {
       "name": "retrieve the user",
@@ -79,8 +71,7 @@
           "meta": {
             "resourceType": "User"
           }
-        },
-        "body_note": "id in the body is the literal of the page; replace it with {{userId}} when replaying"
+        }
       },
       "expect": {
         "status": 200,
@@ -128,5 +119,8 @@
         ]
       }
     }
+  ],
+  "notes": [
+    "Annotations are left out of this copy: the source carries no license. See source_url."
   ]
 }

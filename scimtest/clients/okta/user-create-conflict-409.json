@@ -7,15 +7,8 @@
   "retrieved": "2026-12-20",
   "preconditions": [
     {
-      "note": "a user with userName test.user@okta.local exists (okta/user-lookup-then-create.json)"
+      "note": "see the source"
     }
-  ],
-  "notes": [
-    "The page: 'the Service Provider needs to respond with an error schema to stop the provisioning job'.",
-    "The documented body has a numeric status; a compliant server sends the string \"409\".",
-    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
-    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
-    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
   ],
   "steps": [
     {
@@ -70,5 +63,8 @@
         ]
       }
     }
+  ],
+  "notes": [
+    "Annotations are left out of this copy: the source carries no license. See source_url."
   ]
 }

@@ -7,19 +7,11 @@
   "retrieved": "2026-12-20",
   "preconditions": [
     {
-      "note": "at least one user exists before the run ('Create at least one user in your SCIM server before running the Okta SCIM API test suite')"
+      "note": "see the source"
     },
     {
-      "note": "variables are set by the suite's initial script: randomGivenName 'Runscope' + 3 digits, randomFamilyName one capital + 8 lower-case letters + 3 digits, randomEmail = randomUsername = givenName + familyName + '@atko.com', randomUsernameCaps the same in upper case, InvalidUserEmail 'abcdefgh@atko.com', UserIdThatDoesNotExist '010101001010101011001010101011' (https://developer.okta.com/standards/SCIM/SCIMFiles/Initial_Script_Spec.txt)"
+      "note": "see the source"
     }
-  ],
-  "notes": [
-    "Every request carries an Authorization header taken from the suite's variables; it is left out here. The 401 step runs with the same header names, so how the suite invalidates the credentials is not visible in the file.",
-    "The two POST requests use Content-Type: application/json, not application/scim+json. The GET requests send a Content-Type header although they have no body.",
-    "Filters in this file are written unencoded in the URL: /Users?filter=userName eq \"value\".",
-    "The status assertions in the error steps compare with the Runscope 'equal' comparison, so a string \"404\" in the body passes.",
-    "The second POST sets the e-mail value to the user name; the duplicate is the userName.",
-    "Guide: https://developer.okta.com/docs/guides/scim-provisioning-integration-prepare/main/#test-your-scim-api"
   ],
   "steps": [
     {
@@ -387,8 +379,7 @@
       },
       "expect": {
         "status": 200
-      },
-      "source_note": "The file asserts only the status. randomUsernameCaps is the user name in upper case."
+      }
     },
     {
       "name": "Optional Test: Verify Groups endpoint",
@@ -486,5 +477,8 @@
         ]
       }
     }
+  ],
+  "notes": [
+    "Annotations are left out of this copy: the source carries no license. See source_url."
   ]
 }

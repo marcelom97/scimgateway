@@ -26,6 +26,10 @@ Assertion operators: `equals`, `nonEmpty`, `absent`, `absentOrEmpty` (missing, n
 
 Transcription rules: request bodies are copied from the source. Trailing commas in documented JSON were removed and are mentioned in `notes`. Where a source shows a body but no path or no response, the missing part is filled in from the same vendor's matching example and the fixture's `notes` say so.
 
+## Licensing
+
+Each fixture names its source in `source_url`. The Microsoft Entra ID fixtures come from Microsoft's documentation (CC BY 4.0, code samples MIT) and its MIT-licensed SCIM reference code, and keep their annotations. Okta's and OneLogin's documentation carries no license, so their fixtures keep only the requests, the documented statuses and assertions, and the source; their annotations are left out.
+
 ## Microsoft Entra ID (24)
 
 | File | Sequence | Requests | Source |

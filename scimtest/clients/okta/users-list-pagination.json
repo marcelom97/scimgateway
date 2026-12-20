@@ -5,14 +5,6 @@
   "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
   "source_kind": "official-docs",
   "retrieved": "2026-12-20",
-  "notes": [
-    "'The itemsPerPage, startIndex, and totalResults values need to be exchanged as integers, not as strings.'",
-    "'The SCIM server must consistently return the same ordering of results for the requests, regardless of which values are provided for the count and startIndex pagination references.'",
-    "The same paging is used for GET /Groups.",
-    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
-    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
-    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
-  ],
   "steps": [
     {
       "name": "first page",
@@ -66,8 +58,10 @@
       },
       "expect": {
         "status": 200
-      },
-      "source_note": "The page describes this request in prose only: 'the startIndex becomes startIndex+100 and is passed as a query parameter along with count in a new request'."
+      }
     }
+  ],
+  "notes": [
+    "Annotations are left out of this copy: the source carries no license. See source_url."
   ]
 }

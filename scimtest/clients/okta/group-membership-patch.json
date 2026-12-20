@@ -13,20 +13,12 @@
     },
     {
       "as": "addedUserId",
-      "note": "an existing user"
+      "note": "see the source"
     },
     {
       "as": "removedUserId",
-      "note": "a user id; in the page's example nothing says it is a current member"
+      "note": "see the source"
     }
-  ],
-  "notes": [
-    "Both operations are in one request. The remove has no value; the member is selected by the filter in the path.",
-    "The added member carries display, the user's Okta user name.",
-    "'Okta doesn't require the list of users to be returned, but it does require the other details about the Group.' A 204 is also accepted.",
-    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
-    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
-    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
   ],
   "steps": [
     {
@@ -84,5 +76,8 @@
         ]
       }
     }
+  ],
+  "notes": [
+    "Annotations are left out of this copy: the source carries no license. See source_url."
   ]
 }

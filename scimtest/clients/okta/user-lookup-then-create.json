@@ -5,16 +5,6 @@
   "source_url": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
   "source_kind": "official-docs",
   "retrieved": "2026-12-20",
-  "notes": [
-    "The POST carries password and an empty groups array. The page says: 'Okta sends the password parameter in a create user request, even if password sync isn't enabled. This parameter acts as a placeholder for legacy provisioning platforms'.",
-    "groups is read-only for a SCIM server (RFC 7643 section 4.1.2); the request still holds \"groups\": [], and the documented response echoes it.",
-    "The 'password absent' assertion is not on the Okta page; it follows RFC 7643 (password is never returned).",
-    "An empty response body makes Okta fail the task with 'Create new user returned empty user.'",
-    "The documented 404 alternative for a filter without a match has a numeric status (404) in the body; RFC 7644 section 3.12 defines status as a string.",
-    "Paths on the Okta page start with /scim/v2, Okta's suggested base URL; the base URL is left out of path here.",
-    "Bodies were transcribed from the page source in the okta/okta-developer-docs repository and checked against the live page at source_url.",
-    "The documented responses carry Content-Type: text/json;charset=UTF-8. Okta's examples show no Content-Type request header."
-  ],
   "steps": [
     {
       "name": "look the user up by userName",
@@ -155,5 +145,8 @@
         "userId": "id"
       }
     }
+  ],
+  "notes": [
+    "Annotations are left out of this copy: the source carries no license. See source_url."
   ]
 }
