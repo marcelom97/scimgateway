@@ -216,7 +216,7 @@ func GetUserSchema() *SchemaDefinition {
 			},
 			multiValuedAttribute("phoneNumbers", "string", "work", "home", "mobile", "fax", "pager", "other"),
 			multiValuedAttribute("ims", "string", "aim", "gtalk", "icq", "xmpp", "msn", "skype", "qq", "yahoo"),
-			multiValuedAttribute("photos", "reference", "photo", "thumbnail"),
+			withPhotoReferences(multiValuedAttribute("photos", "reference", "photo", "thumbnail")),
 			{
 				Name:        "addresses",
 				Type:        "complex",
@@ -314,6 +314,12 @@ func multiValuedAttribute(name, valueType string, canonicalTypes ...string) Attr
 			simpleAttribute("primary", "boolean"),
 		},
 	}
+}
+
+// withPhotoReferences marks the value of photos as a reference to an external resource
+func withPhotoReferences(attr AttributeDefinition) AttributeDefinition {
+	attr.SubAttributes[0].ReferenceTypes = []string{"external"}
+	return attr
 }
 
 func withCanonicalValues(attr AttributeDefinition, values ...string) AttributeDefinition {

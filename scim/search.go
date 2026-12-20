@@ -3,6 +3,7 @@ package scim
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 )
@@ -32,6 +33,9 @@ type searchScope struct {
 // an attribute can page: the page is cut from the first startIndex-1+count
 // values of each type, merged
 func (s *Server) sortedSearchWindow() int {
+	if s.limits.MaxResults > math.MaxInt/10 {
+		return math.MaxInt
+	}
 	return 10 * s.limits.MaxResults
 }
 

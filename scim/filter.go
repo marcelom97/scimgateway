@@ -625,6 +625,12 @@ func step(values []any, name string) []any {
 		if !rv.IsValid() {
 			continue
 		}
+		if generic, ok := marshalledForm(rv); ok {
+			rv = generic
+			if !rv.IsValid() {
+				continue
+			}
+		}
 
 		var field reflect.Value
 		switch rv.Kind() {
@@ -647,39 +653,98 @@ func step(values []any, name string) []any {
 	return out
 }
 
-// structField returns the field of a struct whose JSON name (or Go name) is name
+// structField returns the field of a struct whose JSON name (or Go name) is
+// name. As in encoding/json, the fields of an embedded struct without a JSON
+// name are promoted, and the struct's own fields take precedence over them.
 func structField(v reflect.Value, name string) reflect.Value {
 	t := v.Type()
+	var embedded []int
 	for i := 0; i < t.NumField(); i++ {
 		field := t.Field(i)
 		if !field.IsExported() {
 			continue
 		}
-		jsonName := field.Name
+		jsonName := ""
 		if tag := field.Tag.Get("json"); tag != "" {
 			if tag == "-" {
 				continue
 			}
-			if n := strings.Split(tag, ",")[0]; n != "" {
-				jsonName = n
-			}
+			jsonName = strings.Split(tag, ",")[0]
+		}
+		if field.Anonymous && jsonName == "" {
+			embedded = append(embedded, i)
+			continue
+		}
+		if jsonName == "" {
+			jsonName = field.Name
 		}
 		if asciiEqualFold(jsonName, name) {
 			return v.Field(i)
 		}
 	}
+
+	for _, i := range embedded {
+		fv := v.Field(i)
+		if fv.Kind() == reflect.Ptr {
+			if fv.IsNil() {
+				continue
+			}
+			fv = fv.Elem()
+		}
+		if fv.Kind() == reflect.Struct {
+			if found := structField(fv, name); found.IsValid() {
+				return found
+			}
+		}
+	}
 	return reflect.Value{}
 }
 
-// appendFlattened appends a value, or each element of a list
+// marshalledForm returns the JSON form of a value whose type has its own
+// MarshalJSON, decoded into maps and lists, because its fields need not be
+// its attributes. time.Time is a value, not a container, and is left as is.
+func marshalledForm(rv reflect.Value) (reflect.Value, bool) {
+	if !rv.CanInterface() {
+		return rv, false
+	}
+	if _, isTime := rv.Interface().(time.Time); isTime {
+		return rv, false
+	}
+	marshaler, ok := rv.Interface().(json.Marshaler)
+	if !ok && rv.CanAddr() {
+		marshaler, ok = rv.Addr().Interface().(json.Marshaler)
+	}
+	if !ok {
+		return rv, false
+	}
+	data, err := marshaler.MarshalJSON()
+	if err != nil {
+		return reflect.Value{}, true
+	}
+	var generic any
+	if err := json.Unmarshal(data, &generic); err != nil {
+		return reflect.Value{}, true
+	}
+	return reflect.ValueOf(generic), true
+}
+
+// appendFlattened appends a value, or each element of a list. A pointer to a
+// value that is not a list is kept, so that pr sees a value that is set but
+// zero, such as an explicit active: false.
 func appendFlattened(out []any, v reflect.Value) []any {
 	for v.IsValid() && (v.Kind() == reflect.Ptr || v.Kind() == reflect.Interface) {
 		if v.IsNil() {
 			return out
 		}
+		if v.Kind() == reflect.Ptr && v.Elem().Kind() != reflect.Slice && v.Elem().Kind() != reflect.Array {
+			if !v.CanInterface() {
+				return out
+			}
+			return append(out, v.Interface())
+		}
 		v = v.Elem()
 	}
-	if !v.IsValid() {
+	if !v.IsValid() || !v.CanInterface() {
 		return out
 	}
 	if v.Kind() == reflect.Slice || v.Kind() == reflect.Array {
@@ -743,15 +808,11 @@ func simpleValue(v any) any {
 	return rv.Interface()
 }
 
-// isPresent reports whether a value counts for the pr operator
+// isPresent reports whether a value counts for the pr operator: a value set
+// through a pointer counts even when it is zero (active: false), and a plain
+// zero value, which the JSON form omits, does not
 func isPresent(v any) bool {
 	rv := reflect.ValueOf(v)
-	for rv.IsValid() && (rv.Kind() == reflect.Ptr || rv.Kind() == reflect.Interface) {
-		if rv.IsNil() {
-			return false
-		}
-		rv = rv.Elem()
-	}
 	return rv.IsValid() && !rv.IsZero()
 }
 
@@ -821,9 +882,14 @@ func compareEqual(a, b any) bool {
 	return reflect.DeepEqual(a, b)
 }
 
-// compareStrings applies a case-insensitive string test
+// compareStrings applies a case-insensitive string test. A DateTime is tested
+// in its RFC 3339 text form, as it appears in JSON.
 func compareStrings(a, b any, test func(s, substr string) bool) bool {
-	aStr, ok := simpleValue(a).(string)
+	value := simpleValue(a)
+	if t, isTime := value.(time.Time); isTime {
+		value = t.Format(time.RFC3339Nano)
+	}
+	aStr, ok := value.(string)
 	if !ok {
 		return false
 	}

@@ -112,10 +112,9 @@ func ProcessListQuery[T any](allResources []T, params QueryParams) (*ListRespons
 
 	totalResults := len(filtered)
 
-	sorted := SortResources(filtered, params.SortBy, params.SortOrder)
-	if params.SortBy == "" {
-		sorted = defaultOrder(filtered)
-	}
+	// The default order first, so that resources with equal sort keys keep a
+	// stable order between calls, also when the plugin's order changes
+	sorted := SortResources(defaultOrder(filtered), params.SortBy, params.SortOrder)
 
 	// Apply pagination
 	paged, startIndex, itemsPerPage := ApplyResourcePagination(sorted, params.StartIndex, params.Count)

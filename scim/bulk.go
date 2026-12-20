@@ -150,7 +150,7 @@ func (s *Server) userKind(bc *bulkContext) bulkKind[User] {
 		remove:   bc.plugin.DeleteUser,
 		validate: v.ValidateUser,
 		prepare:  func(user *User) any { return s.prepareUser(user, bc.pluginName) },
-		assign:   func(user *User) { user.ID, user.Meta = "", nil },
+		assign:   func(user *User) { user.ID, user.Meta, user.Groups = "", nil, nil },
 		idOf:     func(user *User) string { return user.ID },
 	}
 }

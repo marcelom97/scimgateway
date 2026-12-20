@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // Validator validates SCIM resources
@@ -25,6 +26,9 @@ func (v *Validator) ValidateUser(user *User) error {
 	// Entra ID guest UPNs ("#EXT#") are all valid.
 	if strings.TrimSpace(user.UserName) == "" {
 		return ErrInvalidValue("userName is required")
+	}
+	if strings.IndexFunc(user.UserName, unicode.IsControl) >= 0 {
+		return ErrInvalidValue("userName cannot contain control characters")
 	}
 
 	// Validate schemas

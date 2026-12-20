@@ -183,7 +183,7 @@ var passwordToken = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_$-])password($|[^A-Za
 func filterReferencesAttribute(filter Filter, name string) bool {
 	switch f := filter.(type) {
 	case *AttributeExpression:
-		return pathReferencesAttribute(f.AttributePath, name)
+		return pathMentionsPassword(f.AttributePath)
 	case *LogicalExpression:
 		return filterReferencesAttribute(f.Left, name) ||
 			(f.Right != nil && filterReferencesAttribute(f.Right, name))
@@ -191,13 +191,6 @@ func filterReferencesAttribute(filter Filter, name string) bool {
 		return filterReferencesAttribute(f.Filter, name)
 	}
 	return false
-}
-
-// pathReferencesAttribute reports whether an attribute path names the core
-// attribute name, as in "name", "name.sub", "name[filter]", in any case and
-// also qualified with the core User or Group schema URN
-func pathReferencesAttribute(path, name string) bool {
-	return asciiEqualFold(coreAttributeName(path), name)
 }
 
 // requestsCountOnly reports whether a list request asks for no resources, only
@@ -221,8 +214,9 @@ func searchRequestsCountOnly(body []byte) bool {
 	}
 	for key, raw := range fields {
 		if asciiEqualFold(key, "count") {
-			var count float64
-			return json.Unmarshal(raw, &count) == nil && count <= 0
+			// null means unassigned (RFC 7643 section 2.5), not 0
+			var count *float64
+			return json.Unmarshal(raw, &count) == nil && count != nil && *count <= 0
 		}
 	}
 	return false
@@ -237,4 +231,15 @@ func countOnlyList[T any](total, startIndex int) *ListResponse[T] {
 		ItemsPerPage: 0,
 		Resources:    []T{},
 	}
+}
+
+// quotedStringPattern matches a JSON string inside an attribute path
+var quotedStringPattern = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+// pathMentionsPassword reports whether any attribute name in a path is
+// "password": its first segment, a sub-attribute, an attribute inside a value
+// filter, or one behind a schema URN. Plugins whose resources embed User
+// resolve such paths to the password too. Quoted values do not count.
+func pathMentionsPassword(path string) bool {
+	return passwordToken.MatchString(quotedStringPattern.ReplaceAllString(path, `""`))
 }

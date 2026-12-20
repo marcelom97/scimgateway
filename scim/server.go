@@ -534,8 +534,10 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, plugin Plugi
 
 	// The service provider assigns id and meta (RFC 7643 section 3.1). A plugin
 	// that keeps a given id would otherwise let a client overwrite a resource.
+	// groups is read-only too (section 4.1.2): membership is set on groups.
 	user.ID = ""
 	user.Meta = nil
+	user.Groups = nil
 
 	created, err := plugin.CreateUser(r.Context(), &user)
 	if err != nil {
