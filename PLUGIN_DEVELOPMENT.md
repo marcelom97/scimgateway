@@ -625,8 +625,12 @@ package myplugin
 
 import (
     "context"
+    "errors"
+    "net/http/httptest"
     "testing"
 
+    "github.com/marcelom97/scimgateway"
+    "github.com/marcelom97/scimgateway/config"
     "github.com/marcelom97/scimgateway/scim"
 )
 
@@ -642,7 +646,7 @@ func TestCreateUser(t *testing.T) {
         },
     }
 
-    created, err := plugin.CreateUser(ctx, "", user)
+    created, err := plugin.CreateUser(ctx, user)
     if err != nil {
         t.Fatalf("CreateUser failed: %v", err)
     }
@@ -664,15 +668,15 @@ func TestGetUser_NotFound(t *testing.T) {
     plugin := New("test")
     ctx := context.Background()
 
-    _, err := plugin.GetUser(ctx, "", "nonexistent", nil)
+    _, err := plugin.GetUser(ctx, "nonexistent", nil)
     if err == nil {
         t.Error("Expected error for nonexistent user")
     }
 
-    // Check it's a SCIM error with correct status
-    scimErr, ok := err.(*scim.SCIMError)
-    if !ok {
-        t.Errorf("Expected SCIMError, got %T", err)
+    // Check it's a SCIM error with the right status, also when wrapped
+    var scimErr *scim.SCIMError
+    if !errors.As(err, &scimErr) {
+        t.Fatalf("Expected a *scim.SCIMError, got %T", err)
     }
     if scimErr.Status != 404 {
         t.Errorf("Expected status 404, got %d", scimErr.Status)
@@ -694,7 +698,7 @@ func TestPluginWithGateway(t *testing.T) {
         },
     }
 
-    gw := gateway.New(cfg)
+    gw := scimgateway.New(cfg)
     gw.RegisterPlugin(New("test"))
 
     if err := gw.Initialize(); err != nil {
@@ -872,9 +876,8 @@ multi := auth.NewMultiAuthenticator(
 
 ### Documentation
 
-- **[API_STABILITY.md](API_STABILITY.md)** - API stability guarantees and versioning policy
 - **[SECURITY.md](SECURITY.md)** - Security guidelines for plugin developers
-- **[PERFORMANCE.md](PERFORMANCE.md)** - Performance characteristics and optimization guidance
+- **[CHANGELOG.md](CHANGELOG.md)** - What changed in each release, with upgrade notes
 - **[COMPLIANCE.md](COMPLIANCE.md)** - SCIM 2.0 RFC compliance status
 
 ### Source Reference

@@ -118,7 +118,7 @@ Complex filter expressions can consume CPU resources. The filter parser handles 
 - Complex filters on large datasets increase processing time
 - Consider implementing filter support in your plugin for database-level optimization
 
-**Mitigation**: The adapter handles filtering efficiently (see PERFORMANCE.md), but for very large datasets, implement `QueryParams` filtering in your plugin.
+**Mitigation**: The gateway filters, sorts and pages in memory, so a plugin that returns every resource from `GetUsers` is read in full on each list. For large datasets, implement the optional `scim.UserQuerier` and `scim.GroupQuerier` interfaces and filter and page in the backend, as the PostgreSQL example does.
 
 ### Bulk Operations
 
@@ -199,21 +199,9 @@ logger.Info("user authenticated", "user_id", user.ID)
 logger.Info("login attempt", "password", password)
 ```
 
-### Handle Authentication Context
+### Authentication Context
 
-Access authentication data securely from context:
-
-```go
-func (p *Plugin) CreateUser(ctx context.Context, user *scim.User) (*scim.User, error) {
-    // Get authenticated user info (set by auth middleware)
-    authInfo := ctx.Value("auth_info")
-    
-    // Use for audit logging, not for trust decisions
-    logger.Info("user created", "created_by", authInfo, "user_id", user.ID)
-    
-    return user, nil
-}
-```
+The built-in authenticators do not pass the caller's identity to plugins, and nothing sets an `auth_info` context value. A custom `auth.Authenticator` can attach its own data to the request context, as the JWT example does with its claims (`examples/jwt-auth`), and a plugin can read it from the `ctx` it receives. Use such data for audit logging, not for trust decisions the gateway has already made.
 
 ## Dependencies
 

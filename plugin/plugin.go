@@ -68,45 +68,39 @@ type Plugin interface {
 	// CreateUser creates a new user in the backend.
 	//
 	// Implementation Requirements:
-	//   - Generate user.ID if not provided (e.g., using uuid.New())
-	//   - Set user.Schemas if not provided (default: []string{scim.SchemaUser})
-	//   - Set user.Meta with Created, LastModified, Version, ResourceType
-	//   - Return scim.ErrUniqueness() if userName already exists
+	//   - Assign user.ID: the gateway always clears the ID a client sends
+	//   - Set user.Meta.Created and LastModified
+	//   - Return scim.ErrUniqueness() if userName already exists, compared
+	//     without case (RFC 7643 section 4.1.1)
+	//   - Store a copy: the gateway reads what you return after the call
 	//
-	// The created user is returned with all metadata populated.
+	// The gateway fills in schemas, meta.resourceType and meta.location when
+	// they are missing, and sets meta.version to its own hash of the
+	// resource, which is also the ETag.
 	CreateUser(ctx context.Context, user *scim.User) (*scim.User, error)
 
 	// GetUser retrieves a specific user by ID.
 	//
-	// The attributes parameter is an OPTIMIZATION HINT. Plugins can use it to
-	// fetch partial resources, reducing I/O:
-	//
-	//   Example SQL optimization:
-	//     if len(attributes) > 0 {
-	//         cols := mapAttributesToColumns(attributes)  // ["id", "username", "emails"]
-	//         query = "SELECT " + strings.Join(cols, ",") + " FROM users WHERE id = ?"
-	//     }
-	//
-	// Important Notes:
-	//   - Return the full resource if optimization is not feasible
-	//   - The server handles 'excludedAttributes' query parameter via post-processing
-	//   - Only 'attributes' (positive selection) is passed to plugins because:
-	//       * Easier to optimize without knowing the complete schema
-	//       * Avoids tight coupling between plugin and SCIM schema evolution
-	//       * Server-layer filtering is fast enough for typical payloads
+	// The gateway always passes nil for attributes and needs the whole
+	// resource: the ETag is a hash of all of it, and the gateway applies the
+	// client's attributes and excludedAttributes itself. (Before v1.3.1 it
+	// passed the client's attributes, and a plugin that returned only those
+	// gave the resource a second ETag.)
 	//
 	// Returns:
-	//   - The requested user with all or selected attributes
-	//   - scim.ErrNotFound() if user doesn't exist
+	//   - The whole user, as a copy the gateway may read after the call
+	//   - scim.ErrNotFound() if the user doesn't exist; nil without an error
+	//     is also treated as not found
 	GetUser(ctx context.Context, id string, attributes []string) (*scim.User, error)
 
 	// ModifyUser applies PATCH operations to update a user's attributes.
 	//
 	// Implementation:
 	//   1. Retrieve the current user (return ErrNotFound if missing)
-	//   2. Apply patch operations using scim.NewPatchProcessor().ApplyPatch()
-	//   3. Update user.Meta.LastModified and user.Meta.Version
-	//   4. Save the modified user to backend
+	//   2. Apply the operations to a copy with scim.NewPatchProcessor().ApplyPatch()
+	//   3. Enforce the same rules as CreateUser, such as a unique userName:
+	//      a PATCH, or a PUT the gateway applies through ModifyUser, can rename
+	//   4. Update user.Meta.LastModified and save the copy
 	//
 	// The patch parameter contains Operations (add, remove, replace) with paths and values.
 	// The PatchProcessor handles all RFC 7644 PATCH semantics automatically.

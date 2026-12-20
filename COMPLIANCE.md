@@ -4,7 +4,7 @@ This document details the SCIM 2.0 compliance of the scimgateway library, includ
 
 ## Overview
 
-This library implements the complete SCIM 2.0 specification as defined in:
+This library implements the SCIM 2.0 specification as defined below, with the deviations and limitations this document lists:
 
 - **[RFC 7642](https://datatracker.ietf.org/doc/html/rfc7642)**: SCIM: Definitions, Overview, Concepts, and Requirements
 - **[RFC 7643](https://datatracker.ietf.org/doc/html/rfc7643)**: SCIM: Core Schema
@@ -197,11 +197,8 @@ All errors return proper SCIM error responses:
 The library includes comprehensive tests covering all SCIM operations:
 
 ### Unit Tests
-- **Overall Coverage**: 76.8%
-- **Auth Package**: 90.4% (authentication)
-- **Plugin Package**: 88.4% (plugin interface)
-- **Config Package**: 74.4% (configuration validation)
-- **SCIM Package**: 71.0% (protocol implementation)
+- Every package has unit tests; run `go test -cover ./...` for current coverage
+- Fuzz targets for the filter parser and PATCH paths (`scim/fuzz_test.go`)
 
 ### Integration Tests
 - Complete SCIM compliance test suite

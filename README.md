@@ -45,17 +45,17 @@ A production-ready SCIM 2.0 (System for Cross-domain Identity Management) gatewa
 
 - **Production Ready**
   - Thread-safe operations
-  - Comprehensive error handling with no panics
-  - Excellent test coverage (76.8%)
+  - Comprehensive error handling; a panic in a request is a bug, and the fuzz tests look for them
+  - Tested with unit, integration and race tests, fuzz targets, and a PostgreSQL job in CI
   - TLS support
   - Can run as standalone server or embedded HTTP handler
   - Fail-fast validation with clear error messages
 
 ## Why Choose This Library?
 
-- **🚀 Production Ready**: Comprehensive error handling, no panics, excellent test coverage (76.8%)
+- **🚀 Production Ready**: Comprehensive error handling, request limits, and tests run with the race detector
 - **🔌 Plugin Architecture**: Connect to any backend (LDAP, SQL, NoSQL, APIs) with a simple interface
-- **✅ Full SCIM 2.0 Compliance**: Implements RFC 7643 & 7644 specifications completely
+- **✅ SCIM 2.0**: Implements RFC 7643 and 7644, with the exceptions listed in [Known Limitations](#known-limitations) and [COMPLIANCE.md](COMPLIANCE.md)
 - **📊 Observable**: Built-in structured logging with `log/slog`, HTTP request tracking
 - **🛡️ Secure by Default**: Constant-time auth comparison, automatic config validation, TLS support
 - **⚡ High Performance**: Efficient filtering, thread-safe operations, optimized for Go
@@ -635,26 +635,35 @@ make all  # tidy, fmt, test, build
 │   ├── sqlite/        # SQLite backend
 │   ├── jwt-auth/      # Custom JWT authentication
 │   └── custom-plugin/ # Plugin template
-├── plugin/         # Plugin interface and manager
+├── internal/       # Test utilities (an in-memory plugin)
+├── plugin/         # Plugin interface, registry and per-plugin authentication
 ├── scim/           # SCIM protocol implementation
-│   ├── attributes.go  # Attribute selection
-│   ├── bulk.go        # Bulk operations
-│   ├── discovery.go   # Schema endpoints
-│   ├── etag.go        # ETag generation
-│   ├── filter.go      # Filter parser
-│   ├── handler.go     # HTTP handlers
-│   ├── patch.go       # PATCH operations
-│   ├── query_utils.go # Query processing
-│   ├── search.go      # Search endpoint
-│   ├── server.go      # HTTP routing
-│   ├── types.go       # SCIM resource types
-│   └── validation.go  # Input validation
-└── gateway.go      # Main gateway implementation
+│   ├── attributes.go     # Attribute selection and sorting
+│   ├── bulk.go           # Bulk operations
+│   ├── discovery.go      # Schemas, resource types, service provider config
+│   ├── errors.go         # SCIM errors
+│   ├── etag.go           # ETags and versions
+│   ├── filter.go         # Filter parser and evaluator
+│   ├── handler.go        # Response writing and query parameters
+│   ├── limits.go         # Request limits and password rules
+│   ├── patch.go          # PATCH operations
+│   ├── plugin_results.go # Reading results from plugins
+│   ├── query.go          # Optional QueryUsers/QueryGroups interfaces
+│   ├── query_utils.go    # In-memory filtering, sorting and paging
+│   ├── replace.go        # PUT, and the optional ReplaceUser/ReplaceGroup
+│   ├── response.go       # Preparing resources for responses
+│   ├── search.go         # POST /.search
+│   ├── server.go         # HTTP routes and handlers
+│   ├── types.go          # SCIM resource types
+│   └── validation.go     # Input validation
+├── test/           # HTTP-level integration and compliance tests
+├── gateway.go      # Gateway: configuration, plugins, server
+└── middleware.go   # Request logging
 ```
 
 ## SCIM 2.0 Compliance
 
-This library is fully compliant with SCIM 2.0 specifications:
+This library implements the SCIM 2.0 specifications, with the exceptions in [Known Limitations](#known-limitations):
 
 - **[RFC 7642](https://datatracker.ietf.org/doc/html/rfc7642)**: SCIM Definitions, Overview, Concepts, and Requirements
 - **[RFC 7643](https://datatracker.ietf.org/doc/html/rfc7643)**: SCIM Core Schema - Defines User, Group, and other resource schemas
