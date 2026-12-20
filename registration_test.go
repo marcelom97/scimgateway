@@ -157,3 +157,43 @@ func TestServeHTTPBeforeInitialize(t *testing.T) {
 		t.Errorf("%d %s", w.Code, w.Body.String())
 	}
 }
+
+// Registering a new instance of a plugin that was registered with its
+// authenticator kept no authentication: the plugin became open
+func TestReRegistrationKeepsTheAuthenticator(t *testing.T) {
+	gw := New(baseConfig())
+	if err := gw.RegisterPluginWithAuth(testutil.NewMemoryPlugin("p"), auth.NewBearerAuthenticator("secret")); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	gw.RegisterPlugin(testutil.NewMemoryPlugin("p")) // a new instance, after Initialize
+	w := httptest.NewRecorder()
+	gw.ServeHTTP(w, httptest.NewRequest("GET", "/p/Users", nil))
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("without credentials after re-registration: %d, want 401", w.Code)
+	}
+}
+
+// ServeHTTP may be called while Initialize runs; it answers 503 until the
+// gateway is ready. Run with -race.
+func TestServeHTTPDuringInitialize(t *testing.T) {
+	gw := New(baseConfig(config.PluginConfig{Name: "p", Auth: &config.AuthConfig{Type: "none"}}))
+	gw.RegisterPlugin(testutil.NewMemoryPlugin("p"))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 50 {
+			w := httptest.NewRecorder()
+			gw.ServeHTTP(w, httptest.NewRequest("GET", "/p/Users", nil))
+			if w.Code != http.StatusOK && w.Code != http.StatusServiceUnavailable {
+				t.Errorf("status %d", w.Code)
+			}
+		}
+	}()
+	if err := gw.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+}

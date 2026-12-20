@@ -148,7 +148,7 @@ func TestInitialize(t *testing.T) {
 		t.Error("Server not initialized")
 	}
 
-	if gw.handler == nil {
+	if gw.handler.Load() == nil {
 		t.Error("Handler not initialized")
 	}
 }
@@ -803,7 +803,7 @@ func TestInitializeValidatesConfigBeforeStarting(t *testing.T) {
 	}
 
 	// Handler should not be set
-	if gw.handler != nil {
+	if gw.handler.Load() != nil {
 		t.Error("Handler should not be set when config is invalid")
 	}
 }

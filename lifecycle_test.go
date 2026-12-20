@@ -76,3 +76,43 @@ func TestShutdownWithoutStart(t *testing.T) {
 func itoa(n int) string {
 	return strconv.Itoa(n)
 }
+
+// A second Start while the first runs took over the server Shutdown stops,
+// so Shutdown left the first one running
+func TestSecondStartFails(t *testing.T) {
+	port := freePort(t)
+	gw := New(&config.Config{
+		Gateway: config.GatewayConfig{BaseURL: "http://127.0.0.1", Port: port},
+		Plugins: []config.PluginConfig{{Name: "p", Auth: &config.AuthConfig{Type: "none"}}},
+	})
+	gw.RegisterPlugin(testutil.NewMemoryPlugin("p"))
+	done := make(chan error, 1)
+	go func() { done <- gw.Start() }()
+	url := "http://127.0.0.1:" + itoa(port) + "/p/Users"
+	for range 50 {
+		if resp, err := http.Get(url); err == nil {
+			resp.Body.Close()
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := gw.Start(); err == nil {
+		t.Error("a second Start succeeded")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := gw.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("first Start: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Shutdown did not stop the first server")
+	}
+	if _, err := http.Get(url); err == nil {
+		t.Error("the server still answers after Shutdown")
+	}
+}
