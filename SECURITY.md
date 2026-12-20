@@ -128,7 +128,7 @@ Bulk operations can process up to 1,000 operations in a single request:
 - Circular `bulkId` references are detected and rejected
 - Failed operations don't roll back successful ones (per SCIM spec)
 
-**Mitigation**: The 1,000 operation and 1 MiB limits are enforced with 413 responses. For stricter limits, validate in your plugin or middleware.
+**Mitigation**: The operation and payload limits, 1,000 operations and 1 MiB by default, are enforced with 413 responses. Set stricter ones with `config.GatewayConfig.Limits`.
 
 ### Resource Size
 

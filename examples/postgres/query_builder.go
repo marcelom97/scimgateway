@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -167,6 +168,13 @@ func (qb *QueryBuilder) attributeClause(expr *scim.AttributeExpression) string {
 		return ""
 	}
 
+	// null is compared with what a resource lacks as well as with JSON null,
+	// which SQL cannot tell apart
+	if expr.Value == nil && expr.Operator != "pr" {
+		qb.untranslated = true
+		return ""
+	}
+
 	// Ordering comparisons and comparisons with numbers need a numeric cast,
 	// which fails for every row whose value is not a number. They are left to
 	// the in-memory filter.
@@ -229,7 +237,9 @@ func (qb *QueryBuilder) logicalExpressionToSQL(expr *scim.LogicalExpression) str
 		if inner == "" {
 			return ""
 		}
-		return fmt.Sprintf("NOT (%s)", inner)
+		// A comparison with a missing value is NULL in SQL, but false for
+		// the gateway's filter, so its negation matches
+		return fmt.Sprintf("NOT COALESCE(%s, false)", inner)
 	}
 	return ""
 }
@@ -247,7 +257,10 @@ func (qb *QueryBuilder) getSQLPath(attrPath string) string {
 	// Handle nested paths (e.g., "name.givenName" -> data->'name'->>'givenName').
 	// Each part comes from the client (sortBy, filter), so it is quoted as a SQL
 	// string literal; writing it between quotes as is allowed SQL injection.
-	parts := strings.Split(attrPath, ".")
+	parts, ok := canonicalPath(strings.Split(attrPath, "."))
+	if !ok {
+		return ""
+	}
 	var path strings.Builder
 	path.WriteString(qb.dataColumn)
 	for i, part := range parts {
@@ -264,10 +277,12 @@ func (qb *QueryBuilder) getSQLPath(attrPath string) string {
 
 // buildEqualityClause builds an equality (eq) or inequality (ne) clause
 func (qb *QueryBuilder) buildEqualityClause(sqlPath string, value any, equal bool) string {
-	op := "="
 	if !equal {
-		op = "<>"
+		// ne matches when the attribute has no value equal to it, which
+		// includes a missing attribute; <> with NULL matches nothing
+		return fmt.Sprintf("NOT COALESCE(%s, false)", qb.buildEqualityClause(sqlPath, value, true))
 	}
+	op := "="
 
 	switch v := value.(type) {
 	case string:
@@ -340,7 +355,7 @@ func (qb *QueryBuilder) buildComparisonClause(sqlPath string, value any, op stri
 func (qb *QueryBuilder) buildOrderClause(sortBy string, sortOrder string) string {
 	if sortBy == "" {
 		// Default ordering by created_at for consistent results
-		return "ORDER BY created_at ASC"
+		return "ORDER BY created_at ASC, id ASC"
 	}
 
 	sqlPath := qb.getSQLPath(sortBy)
@@ -349,7 +364,8 @@ func (qb *QueryBuilder) buildOrderClause(sortBy string, sortOrder string) string
 		direction = "DESC"
 	}
 
-	return fmt.Sprintf("ORDER BY %s %s NULLS LAST", sqlPath, direction)
+	// Rows with equal keys are ordered too, so pages do not overlap
+	return fmt.Sprintf("ORDER BY %s %s NULLS LAST, created_at ASC, id ASC", sqlPath, direction)
 }
 
 // buildPaginationClause constructs the LIMIT and OFFSET clause
@@ -390,4 +406,60 @@ var GroupAttributeMapping = map[string]string{
 	"id":          "id",
 	"displayname": "display_name",
 	"displayName": "display_name", // Handle case variations
+}
+
+// attributeType is a SCIM attribute of the stored JSON: its JSON name and its
+// Go type
+type attributeType struct {
+	name string
+	typ  reflect.Type
+}
+
+// resourceTypes are the types whose JSON the data column holds
+var resourceTypes = []reflect.Type{reflect.TypeOf(scim.User{}), reflect.TypeOf(scim.Group{})}
+
+// canonicalPath spells each part of an attribute path as the JSON key of the
+// stored resource: attribute names are case-insensitive in SCIM but JSON keys
+// are not in PostgreSQL. It reports false for a multi-valued attribute,
+// stored as a JSON array, which the gateway's filter compares value by value.
+// Parts it does not know are kept as written.
+func canonicalPath(parts []string) ([]string, bool) {
+	out := make([]string, len(parts))
+	var types []reflect.Type
+	types = append(types, resourceTypes...)
+	for i, part := range parts {
+		attr, found := findAttribute(types, part)
+		if !found {
+			copy(out[i:], parts[i:])
+			return out, true
+		}
+		if attr.typ.Kind() == reflect.Slice || attr.typ.Kind() == reflect.Array {
+			return nil, false
+		}
+		out[i] = attr.name
+		types = nil
+		if attr.typ.Kind() == reflect.Struct {
+			types = []reflect.Type{attr.typ}
+		}
+	}
+	return out, true
+}
+
+// findAttribute looks a name up among the JSON fields of struct types
+func findAttribute(types []reflect.Type, name string) (attributeType, bool) {
+	for _, t := range types {
+		for i := 0; i < t.NumField(); i++ {
+			field := t.Field(i)
+			tag := strings.Split(field.Tag.Get("json"), ",")[0]
+			if tag == "" || tag == "-" || !strings.EqualFold(tag, name) {
+				continue
+			}
+			typ := field.Type
+			for typ.Kind() == reflect.Ptr {
+				typ = typ.Elem()
+			}
+			return attributeType{name: tag, typ: typ}, true
+		}
+	}
+	return attributeType{}, false
 }

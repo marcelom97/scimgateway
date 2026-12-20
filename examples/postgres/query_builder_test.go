@@ -22,7 +22,7 @@ func TestQueryBuilder_Build(t *testing.T) {
 			dataColumn: "data",
 			mapping:    UserAttributeMapping,
 			params:     scim.QueryParams{},
-			wantSQL:    "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC",
+			wantSQL:    "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC",
 			wantArgs:   []any{},
 		},
 		{
@@ -31,7 +31,7 @@ func TestQueryBuilder_Build(t *testing.T) {
 			dataColumn: "data",
 			mapping:    GroupAttributeMapping,
 			params:     scim.QueryParams{},
-			wantSQL:    "SELECT id, display_name, data, created_at, updated_at FROM groups ORDER BY created_at ASC",
+			wantSQL:    "SELECT id, display_name, data, created_at, updated_at FROM groups ORDER BY created_at ASC, id ASC",
 			wantArgs:   []any{},
 		},
 		{
@@ -42,7 +42,7 @@ func TestQueryBuilder_Build(t *testing.T) {
 			params: scim.QueryParams{
 				Filter: `userName eq "john"`,
 			},
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) = ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) = ? ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"john"},
 		},
 		{
@@ -53,7 +53,7 @@ func TestQueryBuilder_Build(t *testing.T) {
 			params: scim.QueryParams{
 				Filter: `displayName eq "Admins"`,
 			},
-			wantSQL:  "SELECT id, display_name, data, created_at, updated_at FROM groups WHERE LOWER(display_name) = ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, display_name, data, created_at, updated_at FROM groups WHERE LOWER(display_name) = ? ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"admins"},
 		},
 		{
@@ -66,7 +66,7 @@ func TestQueryBuilder_Build(t *testing.T) {
 				StartIndex: 11,
 				Count:      10,
 			},
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) = ? ORDER BY created_at ASC LIMIT 10 OFFSET 10",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) = ? ORDER BY created_at ASC, id ASC LIMIT 10 OFFSET 10",
 			wantArgs: []any{"john"},
 		},
 		{
@@ -79,7 +79,7 @@ func TestQueryBuilder_Build(t *testing.T) {
 				SortBy:    "userName",
 				SortOrder: "ascending",
 			},
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE data->>'active' = ? ORDER BY username ASC NULLS LAST",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE data->>'active' = ? ORDER BY username ASC NULLS LAST, created_at ASC, id ASC",
 			wantArgs: []any{"true"},
 		},
 		{
@@ -91,7 +91,7 @@ func TestQueryBuilder_Build(t *testing.T) {
 				SortBy:    "userName",
 				SortOrder: "descending",
 			},
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY username DESC NULLS LAST",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY username DESC NULLS LAST, created_at ASC, id ASC",
 			wantArgs: []any{},
 		},
 		{
@@ -102,7 +102,7 @@ func TestQueryBuilder_Build(t *testing.T) {
 			params: scim.QueryParams{
 				Count: 25,
 			},
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC LIMIT 25",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC LIMIT 25",
 			wantArgs: []any{},
 		},
 		{
@@ -114,7 +114,7 @@ func TestQueryBuilder_Build(t *testing.T) {
 				StartIndex: 1,
 				Count:      10,
 			},
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC LIMIT 10",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC LIMIT 10",
 			wantArgs: []any{},
 		},
 		{
@@ -129,7 +129,7 @@ func TestQueryBuilder_Build(t *testing.T) {
 				StartIndex: 21,
 				Count:      20,
 			},
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY username ASC NULLS LAST LIMIT 20 OFFSET 20",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY username ASC NULLS LAST, created_at ASC, id ASC LIMIT 20 OFFSET 20",
 			wantArgs: []any{"john%"},
 		},
 	}
@@ -237,25 +237,25 @@ func TestQueryBuilder_FilterOperators(t *testing.T) {
 		{
 			name:     "eq with string value",
 			filter:   `userName eq "john.doe"`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) = ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) = ? ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"john.doe"},
 		},
 		{
 			name:     "eq with boolean true",
 			filter:   `active eq true`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE data->>'active' = ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE data->>'active' = ? ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"true"},
 		},
 		{
 			name:     "eq with boolean false",
 			filter:   `active eq false`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE data->>'active' = ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE data->>'active' = ? ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"false"},
 		},
 		{
 			name:     "ne with string value",
 			filter:   `userName ne "admin"`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) <> ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE NOT COALESCE(LOWER(username) = ?, false) ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"admin"},
 		},
 
@@ -263,19 +263,19 @@ func TestQueryBuilder_FilterOperators(t *testing.T) {
 		{
 			name:     "co contains",
 			filter:   `userName co "john"`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"%john%"},
 		},
 		{
 			name:     "sw starts with",
 			filter:   `userName sw "john"`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"john%"},
 		},
 		{
 			name:     "ew ends with",
 			filter:   `userName ew "doe"`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"%doe"},
 		},
 
@@ -283,7 +283,7 @@ func TestQueryBuilder_FilterOperators(t *testing.T) {
 		{
 			name:     "pr present",
 			filter:   `userName pr`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE (username IS NOT NULL AND username <> '') ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE (username IS NOT NULL AND username <> '') ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{},
 		},
 
@@ -293,7 +293,7 @@ func TestQueryBuilder_FilterOperators(t *testing.T) {
 			filter: `age gt 18`,
 			// Numeric comparisons are filtered in memory: the cast fails for
 			// any row whose value is not a number
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{},
 		},
 		{
@@ -301,7 +301,7 @@ func TestQueryBuilder_FilterOperators(t *testing.T) {
 			filter: `age ge 21`,
 			// Numeric comparisons are filtered in memory: the cast fails for
 			// any row whose value is not a number
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{},
 		},
 		{
@@ -309,7 +309,7 @@ func TestQueryBuilder_FilterOperators(t *testing.T) {
 			filter: `age lt 65`,
 			// Numeric comparisons are filtered in memory: the cast fails for
 			// any row whose value is not a number
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{},
 		},
 		{
@@ -317,7 +317,7 @@ func TestQueryBuilder_FilterOperators(t *testing.T) {
 			filter: `age le 30`,
 			// Numeric comparisons are filtered in memory: the cast fails for
 			// any row whose value is not a number
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{},
 		},
 	}
@@ -355,37 +355,37 @@ func TestQueryBuilder_LogicalOperators(t *testing.T) {
 		{
 			name:     "AND operator",
 			filter:   `userName eq "john" and active eq true`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE (LOWER(username) = ? AND data->>'active' = ?) ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE (LOWER(username) = ? AND data->>'active' = ?) ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"john", "true"},
 		},
 		{
 			name:     "OR operator",
 			filter:   `userName eq "john" or userName eq "jane"`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE (LOWER(username) = ? OR LOWER(username) = ?) ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE (LOWER(username) = ? OR LOWER(username) = ?) ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"john", "jane"},
 		},
 		{
 			name:     "NOT operator",
 			filter:   `not userName eq "admin"`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE NOT (LOWER(username) = ?) ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE NOT COALESCE(LOWER(username) = ?, false) ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"admin"},
 		},
 		{
 			name:     "complex AND OR combination",
 			filter:   `userName eq "john" and (active eq true or role eq "admin")`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE (LOWER(username) = ? AND ((data->>'active' = ? OR LOWER(data->>'role') = ?))) ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE (LOWER(username) = ? AND ((data->>'active' = ? OR LOWER(data->>'role') = ?))) ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"john", "true", "admin"},
 		},
 		{
 			name:     "multiple AND",
 			filter:   `userName eq "john" and active eq true and verified eq true`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE ((LOWER(username) = ? AND data->>'active' = ?) AND data->>'verified' = ?) ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE ((LOWER(username) = ? AND data->>'active' = ?) AND data->>'verified' = ?) ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"john", "true", "true"},
 		},
 		{
 			name:     "grouped expression",
 			filter:   `(userName eq "john")`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE (LOWER(username) = ?) ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE (LOWER(username) = ?) ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"john"},
 		},
 	}
@@ -423,31 +423,31 @@ func TestQueryBuilder_NestedAttributes(t *testing.T) {
 		{
 			name:     "single level nested attribute",
 			filter:   `name.givenName eq "John"`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(data->'name'->>'givenName') = ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(data->'name'->>'givenName') = ? ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"john"},
 		},
 		{
 			name:     "two level nested attribute",
 			filter:   `name.familyName eq "Doe"`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(data->'name'->>'familyName') = ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(data->'name'->>'familyName') = ? ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"doe"},
 		},
 		{
 			name:     "three level nested attribute",
 			filter:   `enterprise.manager.displayName eq "Boss"`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(data->'enterprise'->'manager'->>'displayName') = ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(data->'enterprise'->'manager'->>'displayName') = ? ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"boss"},
 		},
 		{
 			name:     "nested attribute with sw operator",
 			filter:   `name.givenName sw "Jo"`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(data->'name'->>'givenName') LIKE ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(data->'name'->>'givenName') LIKE ? ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"jo%"},
 		},
 		{
 			name:     "nested attribute presence check",
 			filter:   `name.givenName pr`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE (data->'name'->>'givenName' IS NOT NULL AND data->'name'->>'givenName' <> '') ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE (data->'name'->>'givenName' IS NOT NULL AND data->'name'->>'givenName' <> '') ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{},
 		},
 	}
@@ -486,25 +486,25 @@ func TestQueryBuilder_SortingNestedAttributes(t *testing.T) {
 			name:      "sort by direct column",
 			sortBy:    "userName",
 			sortOrder: "ascending",
-			wantSQL:   "SELECT id, username, data, created_at, updated_at FROM users ORDER BY username ASC NULLS LAST",
+			wantSQL:   "SELECT id, username, data, created_at, updated_at FROM users ORDER BY username ASC NULLS LAST, created_at ASC, id ASC",
 		},
 		{
 			name:      "sort by nested attribute ascending",
 			sortBy:    "name.familyName",
 			sortOrder: "ascending",
-			wantSQL:   "SELECT id, username, data, created_at, updated_at FROM users ORDER BY data->'name'->>'familyName' ASC NULLS LAST",
+			wantSQL:   "SELECT id, username, data, created_at, updated_at FROM users ORDER BY data->'name'->>'familyName' ASC NULLS LAST, created_at ASC, id ASC",
 		},
 		{
 			name:      "sort by nested attribute descending",
 			sortBy:    "name.givenName",
 			sortOrder: "descending",
-			wantSQL:   "SELECT id, username, data, created_at, updated_at FROM users ORDER BY data->'name'->>'givenName' DESC NULLS LAST",
+			wantSQL:   "SELECT id, username, data, created_at, updated_at FROM users ORDER BY data->'name'->>'givenName' DESC NULLS LAST, created_at ASC, id ASC",
 		},
 		{
 			name:      "sort by JSONB field",
 			sortBy:    "active",
 			sortOrder: "ascending",
-			wantSQL:   "SELECT id, username, data, created_at, updated_at FROM users ORDER BY data->>'active' ASC NULLS LAST",
+			wantSQL:   "SELECT id, username, data, created_at, updated_at FROM users ORDER BY data->>'active' ASC NULLS LAST, created_at ASC, id ASC",
 		},
 	}
 
@@ -534,31 +534,31 @@ func TestQueryBuilder_PaginationEdgeCases(t *testing.T) {
 			name:       "startIndex 0 treated as no offset",
 			startIndex: 0,
 			count:      10,
-			wantSQL:    "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC LIMIT 10",
+			wantSQL:    "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC LIMIT 10",
 		},
 		{
 			name:       "startIndex 1 no offset",
 			startIndex: 1,
 			count:      10,
-			wantSQL:    "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC LIMIT 10",
+			wantSQL:    "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC LIMIT 10",
 		},
 		{
 			name:       "startIndex 2 offset 1",
 			startIndex: 2,
 			count:      10,
-			wantSQL:    "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC LIMIT 10 OFFSET 1",
+			wantSQL:    "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC LIMIT 10 OFFSET 1",
 		},
 		{
 			name:       "large pagination",
 			startIndex: 1001,
 			count:      100,
-			wantSQL:    "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC LIMIT 100 OFFSET 1000",
+			wantSQL:    "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC LIMIT 100 OFFSET 1000",
 		},
 		{
 			name:       "only offset no limit",
 			startIndex: 50,
 			count:      0,
-			wantSQL:    "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC OFFSET 49",
+			wantSQL:    "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC OFFSET 49",
 		},
 	}
 
@@ -587,19 +587,19 @@ func TestQueryBuilder_SpecialCharacters(t *testing.T) {
 		{
 			name:     "LIKE pattern with percent",
 			filter:   `userName co "100%"`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"%100\\%%"},
 		},
 		{
 			name:     "LIKE pattern with underscore",
 			filter:   `userName co "user_name"`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"%user\\_name%"},
 		},
 		{
 			name:    "LIKE pattern with backslash",
 			filter:  `userName co "path\\file"`,
-			wantSQL: "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY created_at ASC",
+			wantSQL: "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(username) LIKE ? ORDER BY created_at ASC, id ASC",
 			// "path\\file" in the filter is JSON for path\file: one backslash,
 			// which the LIKE pattern escapes
 			wantArgs: []any{"%path\\\\file%"},
@@ -607,7 +607,7 @@ func TestQueryBuilder_SpecialCharacters(t *testing.T) {
 		{
 			name:     "string with spaces",
 			filter:   `displayName eq "John Doe"`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(data->>'displayName') = ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE LOWER(data->>'displayName') = ? ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"john doe"},
 		},
 	}
@@ -644,17 +644,17 @@ func TestQueryBuilder_InvalidFilter(t *testing.T) {
 		{
 			name:    "invalid filter syntax",
 			filter:  "userName eq",
-			wantSQL: "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC",
+			wantSQL: "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC",
 		},
 		{
 			name:    "unclosed quote",
 			filter:  `userName eq "john`,
-			wantSQL: "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC",
+			wantSQL: "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC",
 		},
 		{
 			name:    "unknown operator",
 			filter:  "userName xyz value",
-			wantSQL: "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC",
+			wantSQL: "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC",
 		},
 	}
 
@@ -680,13 +680,13 @@ func TestQueryBuilder_NullHandling(t *testing.T) {
 		{
 			name:     "eq null",
 			filter:   `middleName eq null`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE data->>'middleName' IS NULL ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{},
 		},
 		{
 			name:     "ne null",
 			filter:   `middleName ne null`,
-			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users WHERE data->>'middleName' IS NOT NULL ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, username, data, created_at, updated_at FROM users ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{},
 		},
 	}
@@ -819,20 +819,21 @@ func TestQueryBuilder_GroupsTable(t *testing.T) {
 		{
 			name:     "filter by displayName",
 			filter:   `displayName eq "Administrators"`,
-			wantSQL:  "SELECT id, display_name, data, created_at, updated_at FROM groups WHERE LOWER(display_name) = ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, display_name, data, created_at, updated_at FROM groups WHERE LOWER(display_name) = ? ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"administrators"},
 		},
 		{
 			name:     "filter by displayName contains",
 			filter:   `displayName co "admin"`,
-			wantSQL:  "SELECT id, display_name, data, created_at, updated_at FROM groups WHERE LOWER(display_name) LIKE ? ORDER BY created_at ASC",
+			wantSQL:  "SELECT id, display_name, data, created_at, updated_at FROM groups WHERE LOWER(display_name) LIKE ? ORDER BY created_at ASC, id ASC",
 			wantArgs: []any{"%admin%"},
 		},
 		{
-			name:     "filter by nested members",
-			filter:   `members.value eq "user123"`,
-			wantSQL:  "SELECT id, display_name, data, created_at, updated_at FROM groups WHERE LOWER(data->'members'->>'value') = ? ORDER BY created_at ASC",
-			wantArgs: []any{"user123"},
+			name:   "filter by nested members",
+			filter: `members.value eq "user123"`,
+			// members is a list, left to the in-memory filter
+			wantSQL:  "SELECT id, display_name, data, created_at, updated_at FROM groups ORDER BY created_at ASC, id ASC",
+			wantArgs: []any{},
 		},
 	}
 

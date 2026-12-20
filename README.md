@@ -498,7 +498,9 @@ The gateway provides standard SCIM 2.0 endpoints:
 ### Discovery
 - `GET /{plugin}/ServiceProviderConfig` - Server capabilities and the plugin's authentication schemes
 - `GET /{plugin}/Schemas` - Supported schemas
+- `GET /{plugin}/Schemas/{id}` - One schema, by its URN
 - `GET /{plugin}/ResourceTypes` - Resource type definitions
+- `GET /{plugin}/ResourceTypes/{id}` - One resource type (`User` or `Group`)
 
 Discovery endpoints are always public, even when the plugin has authentication configured, so clients can find out how to authenticate.
 

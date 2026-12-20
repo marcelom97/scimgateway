@@ -84,3 +84,57 @@ func TestQueryBuilderReportsUntranslatableFilters(t *testing.T) {
 		}
 	}
 }
+
+// JSON keys are case-sensitive in PostgreSQL, but SCIM attribute names are
+// not, so ExternalId found nothing. Multi-valued attributes are arrays, which
+// SQL compared as text, so emails.value eq matched nothing.
+func TestQueryBuilderCanonicalAndMultiValuedAttributes(t *testing.T) {
+	qb := NewQueryBuilder("users", "data", UserAttributeMapping)
+	query, _ := qb.Build(scim.QueryParams{Filter: `ExternalId eq "x" and Name.FamilyName eq "y"`})
+	if !qb.Translated() || !strings.Contains(query, `'externalId'`) || !strings.Contains(query, `'name'->>'familyName'`) {
+		t.Errorf("attributes not in their JSON case: %s", query)
+	}
+
+	for _, filter := range []string{
+		`emails.value eq "a@example.com"`,
+		`emails co "example.com"`,
+		`addresses.locality eq "Berlin"`,
+		`schemas eq "urn:ietf:params:scim:schemas:core:2.0:User"`,
+	} {
+		qb := NewQueryBuilder("users", "data", UserAttributeMapping)
+		if qb.Build(scim.QueryParams{Filter: filter}); qb.Translated() {
+			t.Errorf("%s: translated to SQL, want the in-memory filter", filter)
+		}
+	}
+
+	groups := NewQueryBuilder("groups", "data", GroupAttributeMapping)
+	if groups.Build(scim.QueryParams{Filter: `members.value eq "u1"`}); groups.Translated() {
+		t.Error("members.value translated to SQL")
+	}
+}
+
+// The in-memory filter treats a missing attribute as "no value": ne and not
+// match it. SQL compared NULL and matched nothing.
+func TestQueryBuilderMissingValuesMatchNeAndNot(t *testing.T) {
+	qb := NewQueryBuilder("users", "data", UserAttributeMapping)
+	query, _ := qb.Build(scim.QueryParams{Filter: `title ne "x" or not (nickName eq "y")`})
+	if !strings.Contains(query, "NOT COALESCE(") || strings.Contains(query, "<>") {
+		t.Errorf("ne/not do not match missing values: %s", query)
+	}
+
+	for _, filter := range []string{`title eq null`, `title ne null`} {
+		qb := NewQueryBuilder("users", "data", UserAttributeMapping)
+		if qb.Build(scim.QueryParams{Filter: filter}); qb.Translated() {
+			t.Errorf("%s: translated to SQL", filter)
+		}
+	}
+}
+
+// Equal sort keys need a tie-breaker, or pages overlap
+func TestQueryBuilderSortHasATieBreaker(t *testing.T) {
+	qb := NewQueryBuilder("users", "data", UserAttributeMapping)
+	query, _ := qb.Build(scim.QueryParams{SortBy: "title"})
+	if !strings.HasSuffix(strings.TrimSpace(query), "NULLS LAST, created_at ASC, id ASC") {
+		t.Errorf("no tie-breaker: %s", query)
+	}
+}

@@ -126,16 +126,20 @@ All PATCH operations are fully implemented:
 - ✅ Filter, sort, pagination, bulk support indicators
 
 #### Resource Types (Section 4.2)
-- ✅ `/ResourceTypes`
+- ✅ `/ResourceTypes`, a ListResponse
+- ✅ `/ResourceTypes/{id}` (`User`, `Group`)
 - ✅ User and Group resource type definitions
 - ✅ Schema references
 - ✅ Endpoint information
 
 #### Schemas (Section 4.3)
-- ✅ `/Schemas`
+- ✅ `/Schemas`, a ListResponse
+- ✅ `/Schemas/{id}`, by schema URN
 - ✅ User schema (core + enterprise extension)
 - ✅ Group schema
 - ✅ Complete attribute definitions with types
+
+Discovery endpoints answer GET and HEAD without authentication, so clients can find out how to authenticate.
 
 ### Search Endpoint (RFC 7644 Section 3.4.3)
 
@@ -179,7 +183,7 @@ All errors return proper SCIM error responses:
 
 **SCIM Error Types (`scimType`):**
 - ✅ `invalidFilter` - Malformed filter expression
-- ✅ `tooMany` - A search over users and groups sorted by an attribute beyond its first 10,000 results
+- ✅ `tooMany` - A search over users and groups sorted by an attribute beyond its first 10 times `MaxResults` results (10,000 by default)
 - ✅ `uniqueness` - Duplicate userName
 - ✅ `mutability` - Attempt to modify read-only attribute
 - ✅ `invalidSyntax` - Malformed JSON
@@ -286,7 +290,7 @@ These enhancements ensure the gateway passes Microsoft's SCIM validator tests wh
 **Rationale**: While this deviates from the RFC, it ensures compatibility with the largest SCIM ecosystem (Microsoft Azure AD) and matches real-world expectations. Attribute names remain case-insensitive per spec.
 
 ### Schema Discovery
-Custom schema extensions can be stored and retrieved, but cannot be added to the `/Schemas` endpoint without code modifications. This is a design choice to keep the implementation simple.
+The enterprise User extension is listed and stored. Attributes of other schema extensions are dropped when a resource is created or replaced, and custom schemas cannot be added to `/Schemas` without code changes.
 
 ### Internationalization
 String comparisons use Go's default string equality and case-folding (`strings.EqualFold`), which may not handle all Unicode normalization forms identically. For full i18n support, consider normalizing strings at the plugin level.
