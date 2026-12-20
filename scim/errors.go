@@ -31,12 +31,14 @@ func (e *SCIMError) Error() string {
 	return e.Detail
 }
 
-// Is reports whether target is a *SCIMError with the same status and
-// scimType, so that errors.Is(err, scim.ErrNotFound("", "")) matches any
-// not-found error, also when wrapped
+// Is reports whether target is a *SCIMError with the same status and, when
+// the target has one, the same scimType. errors.Is(err, scim.ErrNotFound("",
+// "")) therefore matches any not-found error, also when wrapped, and
+// errors.Is(err, scim.ErrUniqueness("")) any 409 uniqueness error.
 func (e *SCIMError) Is(target error) bool {
 	t, ok := target.(*SCIMError)
-	return ok && e != nil && t != nil && e.Status == t.Status && e.ScimType == t.ScimType
+	return ok && e != nil && t != nil && e.Status == t.Status &&
+		(t.ScimType == "" || e.ScimType == t.ScimType)
 }
 
 // IsNotFound reports whether err, or an error it wraps, is a SCIM error with

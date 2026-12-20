@@ -145,3 +145,18 @@ func TestErrorPredicates(t *testing.T) {
 		t.Error("errors.Is matches different errors")
 	}
 }
+
+// A target without a scimType matches any error with its status, as
+// IsNotFound does; one with a scimType matches only that scimType
+func TestErrorsIsMatchesLikeThePredicates(t *testing.T) {
+	notFoundWithType := NewSCIMError(http.StatusNotFound, "gone", ScimTypeNoTarget)
+	if !errors.Is(notFoundWithType, ErrNotFound("", "")) || !IsNotFound(notFoundWithType) {
+		t.Error("a 404 with a scimType does not match ErrNotFound")
+	}
+	if errors.Is(ErrInvalidValue("x"), ErrInvalidSyntax("y")) {
+		t.Error("two 400 errors with different scimTypes match")
+	}
+	if !errors.Is(ErrInvalidValue("x"), NewSCIMError(http.StatusBadRequest, "", "")) {
+		t.Error("a 400 does not match a 400 target without scimType")
+	}
+}
