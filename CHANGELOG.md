@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.2.0] - 2026-12-20
+
+
+## Changelog
+### Features
+* feat(scim): let plugins page lists themselves and fix search paging (@marcelom97)
+* feat(scim): replace resources in place on PUT instead of deleting them (@marcelom97)
+### Bug Fixes
+* fix(examples): filter numeric comparisons in memory and ignore name case (@marcelom97)
+* fix(examples): keep names unique when the SQL plugins modify a resource (@marcelom97)
+* fix(examples): page PostgreSQL lists once and report correct totals (@marcelom97)
+* fix(scim): accept bracketed filter values and null replace values again (@marcelom97)
+* fix(scim): apply PATCH as RFC 7644 specifies, atomically (@marcelom97)
+* fix(scim): do not pass client groups to ReplaceUser; update the docs (@marcelom97)
+* fix(scim): keep id and meta read-only in every PATCH spelling (@marcelom97)
+* fix(scim): keep plugin.Adapter's attribute selection (@marcelom97)
+* fix(scim): make meta.version the ETag and locate failed bulk operations (@marcelom97)
+* fix(scim): process bulk operations like the HTTP endpoints (@marcelom97)
+* fix(scim): scope search by route and page without huge requests (@marcelom97)
+* fix(scim): treat replace with null as unassigning its target (@marcelom97)
+### Others
+* ci: run the PostgreSQL example's end-to-end tests against PostgreSQL (@marcelom97)
+
+**Full Changelog**: https://github.com/marcelom97/scimgateway/compare/v1.1.1...v1.2.0
+
+[v1.2.0]: https://github.com/marcelom97/scimgateway/compare/v1.1.1...v1.2.0
+
+
 ## [v1.1.1] - 2026-12-19
 
 ### Security
