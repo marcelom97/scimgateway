@@ -537,7 +537,8 @@ func parsePatchPath(pathStr string) (*patchPath, error) {
 	return path, nil
 }
 
-// readOnly reports whether the path targets id or meta of the resource itself.
+// readOnly reports whether the path targets a read-only attribute of the
+// resource itself (see readOnlyAttributes).
 // It is decided on the parsed path, so every spelling the parser accepts is
 // covered, not only the ones a string comparison anticipates.
 func (p *patchPath) readOnly() bool {
@@ -802,9 +803,10 @@ func keepUnserializedFields(patched, original reflect.Value) {
 	}
 }
 
-// readOnlyAttributes are the attributes a client must not change (RFC 7643
-// section 3.1). The service provider assigns them.
-var readOnlyAttributes = []string{"id", "meta"}
+// readOnlyAttributes are the attributes a client must not change: id and
+// meta, which the service provider assigns (RFC 7643 section 3.1), and a
+// user's groups, which follow group membership (section 4.1.2)
+var readOnlyAttributes = []string{"id", "meta", "groups"}
 
 func isReadOnlyAttribute(name string) bool {
 	for _, attr := range readOnlyAttributes {
@@ -855,7 +857,7 @@ func coreAttributeName(name string) string {
 }
 
 // targetsReadOnlyAttribute reports whether a PATCH path or attribute key refers
-// to id or meta, in any spelling
+// to a read-only attribute, in any spelling
 func targetsReadOnlyAttribute(name string) bool {
 	return isReadOnlyAttribute(coreAttributeName(name))
 }
@@ -884,11 +886,12 @@ func parseWritablePath(pathStr string) (*patchPath, error) {
 
 // checkPatchOperations applies the gateway's rules to a PATCH request before a
 // plugin sees it, because a plugin may apply the operations without
-// PatchProcessor: paths must be valid and must not target id or meta, and id
-// and meta are removed from the value of an operation without a path.
+// PatchProcessor: paths must be valid and must not target a read-only
+// attribute (id, meta, groups), and those are removed from the value of an
+// operation without a path.
 //
 // It recognises the spellings the gateway's own parsers understand. A plugin
-// that parses paths itself must still refuse id and meta in its own grammar.
+// that parses paths itself must still refuse them in its own grammar.
 func checkPatchOperations(patch *PatchOp) *SCIMError {
 	for i, op := range patch.Operations {
 		if op.Path != "" {
@@ -918,7 +921,7 @@ func checkPatchOperations(patch *PatchOp) *SCIMError {
 	return nil
 }
 
-// withoutReadOnly returns a copy of a PATCH value without id and meta, in any
+// withoutReadOnly returns a copy of a PATCH value without read-only attributes, in any
 // spelling, also inside a value keyed by the core schema URN. The client's map
 // is not modified.
 //
