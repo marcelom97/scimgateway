@@ -415,7 +415,7 @@ func (a *MyJWTAuthenticator) Schemes() []auth.Scheme {
 
 Without it, `401` responses carry a `Basic` challenge and `authenticationSchemes` is empty.
 
-Implement `auth.PrincipalAuthenticator` as well to tell plugins who the caller is. The gateway stores the `auth.Principal` it returns in the request context, which every plugin call receives:
+Implement `auth.PrincipalAuthenticator` as well to tell plugins who the caller is. The gateway then calls `AuthenticatePrincipal` instead of `Authenticate`, once per request, and stores the `auth.Principal` it returns in the request context, which every plugin call receives:
 
 ```go
 func (a *MyJWTAuthenticator) AuthenticatePrincipal(r *http.Request) (auth.Principal, error) {
@@ -427,10 +427,12 @@ func (a *MyJWTAuthenticator) AuthenticatePrincipal(r *http.Request) (auth.Princi
 }
 
 // In a plugin
-caller, _ := auth.FromContext(ctx)
+if caller, ok := auth.FromContext(ctx); ok {
+    log.Printf("created by %s", caller.Subject)
+}
 ```
 
-The built-in Basic and Bearer authenticators implement it too.
+The built-in Basic, Bearer and Multi authenticators name the caller too. A type that embeds one of them and overrides `Authenticate` decides with its own `Authenticate`, as before, and gives no principal unless it implements `AuthenticatePrincipal` itself.
 
 **Example:** `examples/jwt-auth/` - JWT with RSA signatures (~100 lines)
 
