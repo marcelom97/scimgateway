@@ -7,6 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v1.2.0] - 2026-12-20
 
+### Highlights
+* **PATCH no longer loses data and is atomic** (RFC 7644 section 3.5.2). Replacing a multi-valued attribute replaces it, a value filter selects every matching value, `add` without a path appends, and a failed operation leaves the resource unchanged.
+* **PUT never deletes the resource.** It used to delete and re-create it, so a rejected PUT lost the user and every PUT reset `meta.created`.
+* **Lists and `/.search` page correctly.** Plugins that page in their backend can say so with the new optional `scim.UserQuerier` and `scim.GroupQuerier`.
+* **Bulk operations behave like the HTTP endpoints**, with real status codes and SCIM error responses.
+
+### New optional interfaces
+* `scim.UserReplacer` / `scim.GroupReplacer`: replace a resource in one call on PUT. Without them, the gateway applies PUT through `ModifyUser` / `ModifyGroup` as one atomic PATCH.
+* `scim.UserQuerier` / `scim.GroupQuerier`: filter, sort and page in your backend and report `totalResults`. `examples/postgres` implements both.
+
+### Upgrade notes
+* **PATCH**
+  * `replace` on a multi-valued attribute without a filter replaces all values; it appended.
+  * A value filter applies to every matching value, and a sub-attribute after a filter is set on every match.
+  * `add` without a path appends to multi-valued attributes; it overwrote them. Adding a value that is already present makes no change.
+  * `remove` with a value on a multi-valued path removes only those values, as Microsoft Entra ID sends it; it cleared the attribute.
+  * Path filters may use `and`, `or` and `not` again.
+  * `"True"`/`"False"` strings are accepted for booleans, and path-less keys such as `"name.givenName"` or `"<extension URN>:department"` are applied instead of ignored.
+  * Attribute names are case-insensitive, and extension attributes can have a sub-attribute.
+  * `add` and `replace` on a complex attribute such as `name` merge the given sub-attributes (RFC 7644 section 3.5.2.3); they replaced the whole object.
+  * A sub-attribute path without a filter on a multi-valued attribute, such as `emails.type`, applies to every value.
+  * A value filter that matches nothing on `add` or `replace` creates a value with the filter's `eq` attributes.
+  * Group members are de-duplicated by `value`; other values only when equal.
+  * `add` requires a `value` (400), also from the exported `Validator.ValidatePatchOp`. A `replace` with a path and a `null` value unassigns whatever the path targets (RFC 7643 section 2.5): an attribute, all values of a multi-valued attribute, the values a filter selects, a sub-attribute or an extension. v1.1.1 left multi-valued attributes unchanged. A `replace` with null on an unknown attribute or sub-attribute changes nothing and returns 200, as `remove` does; v1.1.1 returned 400 `noTarget`.
+  * Paths must use RFC 7644 attribute names and schema URNs without spaces (400 `invalidPath`). A filter followed by more input, such as `emails[type eq "work"][primary eq true]`, gets 400.
+  * Path-shaped keys of a path-less value that do not parse, or that name an unknown schema, attribute or sub-attribute, are ignored, as plain unknown keys are.
+  * Plugins that apply PATCH themselves can now receive `and`/`or`/`not` path filters.
+  * PATCH cost grows with the size of the resource, because the operations are applied to its JSON representation: on a group with 20,000 members, one operation takes 30 to 60 ms.
+* **`PatchProcessor.ApplyPatch`** works on the resource's JSON representation: the resource must be a non-nil pointer to a struct. `Meta` and other pointers become new objects, exported fields tagged `json:"-"` are kept, unexported fields are reset, and numbers in extension maps become `float64`. `scim.Path` and `scim.PathSegment` are deprecated.
+* **PUT**
+  * PUT keeps `id`, `meta.created` and `groups`. A PUT without a password keeps the stored one.
+  * PUT no longer calls `DeleteUser` and `CreateUser`, so their side effects no longer run. Without `ReplaceUser`, PUT reaches `ModifyUser` as `remove` operations plus one path-less `replace`, so `ModifyUser` must be implemented and must enforce the same rules as `CreateUser`, such as a unique `userName`.
+  * `ReplaceUser` gets the stored `groups`, and the password `GetUser` returned when the client sent none.
+  * Bulk PUT now replaces the resource; it merged the data.
+* **Lists**
+  * `GetUsers` and `GetGroups` must return every resource. A plugin that paged inside them was paged a second time; implement `UserQuerier` / `GroupQuerier` instead.
+  * `/Users/.search` and `/Groups/.search` return only their resource type and pass paging through. `/.search` without `sortBy` pages through users and then groups; with `sortBy` it merges both types within the first 10,000 results (400 `tooMany` beyond). `/.search` answers plugin errors with an error response instead of 200 with no results.
+  * Lists and search ask the plugin for whole resources: `Attributes` and `ExcludedAttr` are empty on list calls, and the gateway applies them itself.
+* **`meta.version`** is the ETag, `W/"<hash>"`, in every response, including lists, so it works in `If-Match`. `UpdateResourceVersion` stores the ETag as it is.
+* **Bulk**
+  * A failed operation keeps the status of its `*scim.SCIMError` (for example 409) and its `response` is a SCIM error. Other plugin errors are 500, or 404 for PUT, PATCH and DELETE (they were 400).
+  * Unknown resource types or methods, and paths with a missing or extra id, get 400.
+  * Created users and groups are validated like POST, and users default to active.
+  * `bulkId` references must match exactly. A reference no earlier operation resolved fails with 409.
+  * `version` is checked like `If-Match` (412).
+  * Results carry `location`, except for a failed POST.
+  * Circular `bulkId` references get 409 instead of 400.
+* **Examples:** the SQL examples enforce a unique `userName` and group `displayName`, ignoring case, also when a resource is modified. The PostgreSQL example implements the querier interfaces and filters in memory when a filter cannot be expressed in SQL, including comparisons with numbers, which answered 500.
 
 ## Changelog
 ### Features
