@@ -430,11 +430,14 @@ func elementMatcher(filter Filter, attrType reflect.Type) func(any) bool {
 	}
 	elemType := attrType.Elem()
 	// The value and $ref of member and group references are identifiers,
-	// which compare with case. References have no sub-attribute whose zero
-	// value the JSON leaves out, so they are matched as they are, without
-	// decoding each one: a group can have tens of thousands of members.
-	if elemType == reflect.TypeFor[MemberRef]() || elemType == reflect.TypeFor[GroupRef]() {
-		return func(elem any) bool { return matchesReference(filter, elem) }
+	// which compare with case. A reference is read into its type by hand,
+	// rather than through JSON, because a group can have tens of thousands
+	// of members; as through JSON, a missing sub-attribute is then empty.
+	switch elemType {
+	case reflect.TypeFor[MemberRef]():
+		return func(elem any) bool { return matchesReference(filter, asMemberRef(elem)) }
+	case reflect.TypeFor[GroupRef]():
+		return func(elem any) bool { return matchesReference(filter, asGroupRef(elem)) }
 	}
 	match := filter.Matches
 	return func(elem any) bool {
@@ -1047,4 +1050,34 @@ func splitPath(pathStr string) ([]string, error) {
 		return nil, ErrInvalidPath(fmt.Sprintf("unterminated filter in path %q", pathStr))
 	}
 	return append(parts, pathStr[start:]), nil
+}
+
+// asMemberRef reads a member from a PATCH document's JSON form
+func asMemberRef(elem any) any {
+	m, ok := elem.(map[string]any)
+	if !ok {
+		return elem
+	}
+	return MemberRef{Value: jsonString(m, "value"), Ref: jsonString(m, "$ref"), Type: jsonString(m, "type"), Display: jsonString(m, "display")}
+}
+
+// asGroupRef reads a group reference from a PATCH document's JSON form
+func asGroupRef(elem any) any {
+	m, ok := elem.(map[string]any)
+	if !ok {
+		return elem
+	}
+	return GroupRef{Value: jsonString(m, "value"), Ref: jsonString(m, "$ref"), Type: jsonString(m, "type"), Display: jsonString(m, "display")}
+}
+
+// jsonString returns a string member of a JSON object, by a key without
+// case, or "" when it is missing or not a string
+func jsonString(m map[string]any, key string) string {
+	for k, v := range m {
+		if asciiEqualFold(k, key) {
+			s, _ := v.(string)
+			return s
+		}
+	}
+	return ""
 }

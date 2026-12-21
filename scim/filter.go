@@ -535,19 +535,33 @@ func (ae *AttributeExpression) matches(resource any, exact bool) bool {
 	return slices.ContainsFunc(values, func(v any) bool { return compare(ae.Operator, simpleValue(v), ae.Value) })
 }
 
-// isIdentifierPath reports whether a filter path names an identifier, which
-// is case-exact (RFC 7643 section 3.1): id, and the value or $ref of a
-// member or group reference. Other strings compare without case.
+// isIdentifierPath reports whether a filter path names an identifier: id,
+// which is case-exact (RFC 7643 section 3.1), and the value or $ref of a
+// member or group reference. RFC 7643 section 8.7.1 marks the latter
+// caseExact false, but they hold ids, so they compare with case too. Other
+// strings compare without case.
 func isIdentifierPath(path string) bool {
-	p := strings.ToLower(strings.TrimSpace(path))
-	for _, urn := range []string{SchemaUser, SchemaGroup} {
-		p = strings.TrimPrefix(p, strings.ToLower(urn)+":")
+	fp, ok := splitFilterPath(strings.TrimSpace(path))
+	if !ok || fp.schema != "" || len(fp.attrs) == 0 || len(fp.attrs) > 2 {
+		return false
 	}
-	switch p {
-	case "id", "members.value", "members.$ref", "groups.value", "groups.$ref":
+	first := strings.ToLower(fp.attrs[0])
+	if len(fp.attrs) == 1 && fp.filter == "" && first == "id" {
 		return true
 	}
-	return false
+	if !referenceAttributes[first] {
+		return false
+	}
+	// members, members.value, members[...] and members[...].value: a
+	// reference compared without a sub-attribute is compared by its value
+	sub := strings.ToLower(fp.sub)
+	if len(fp.attrs) == 2 {
+		if fp.filter != "" {
+			return false
+		}
+		sub = strings.ToLower(fp.attrs[1])
+	}
+	return sub == "" || sub == "value" || sub == "$ref"
 }
 
 // referenceAttributes hold member and group references, whose value and $ref

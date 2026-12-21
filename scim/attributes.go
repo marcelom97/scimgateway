@@ -350,8 +350,12 @@ func SortResources[T any](resources []T, sortBy, sortOrder string) []T {
 
 	// Stable, so resources with equal keys keep their order and pages do
 	// not overlap
+	compare := compareForSort
+	if isIdentifierPath(sortBy) {
+		compare = compareForSortCaseExact
+	}
 	sort.SliceStable(pairs, func(i, j int) bool {
-		cmp := compareForSort(pairs[i].value, pairs[j].value)
+		cmp := compare(pairs[i].value, pairs[j].value)
 		if ascending {
 			return cmp < 0
 		}
@@ -410,6 +414,17 @@ func presentOrNil(v any) any {
 		return nil
 	}
 	return v
+}
+
+// compareForSortCaseExact is compareForSort with strings compared with case,
+// for identifiers, so that a sort by id agrees with id gt
+func compareForSortCaseExact(a, b any) int {
+	aStr, aIsStr := a.(string)
+	bStr, bIsStr := b.(string)
+	if aIsStr && bIsStr {
+		return strings.Compare(aStr, bStr)
+	}
+	return compareForSort(a, b)
 }
 
 // compareForSort compares two values for sorting.
