@@ -3,6 +3,7 @@ package scim
 import (
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 )
 
@@ -52,6 +53,15 @@ func (s *Server) prepareMeta(meta *Meta, pluginName, endpoint, resourceType, id 
 	prepared := Meta{}
 	if meta != nil {
 		prepared = *meta
+	}
+	// The times are the plugin's pointers; the response gets its own
+	if prepared.Created != nil {
+		created := *prepared.Created
+		prepared.Created = &created
+	}
+	if prepared.LastModified != nil {
+		modified := *prepared.LastModified
+		prepared.LastModified = &modified
 	}
 	if prepared.ResourceType == "" {
 		prepared.ResourceType = resourceType
@@ -193,22 +203,73 @@ func ownUserData(u *User) {
 	}
 }
 
-// deepCopyJSON copies a value of the JSON model: maps and lists are copied
-// all the way down
+// maxCopyDepth bounds deepCopy: deeper than any decoded JSON (encoding/json
+// stops at 10,000) is a map or list that contains itself, a plugin bug. It is
+// left as it is, and encoding the response then fails with 500.
+const maxCopyDepth = 10000
+
+// deepCopyJSON copies a value held in a resource's extension data: maps and
+// lists of any type are copied all the way down
 func deepCopyJSON(v any) any {
+	return deepCopy(v, 0)
+}
+
+func deepCopy(v any, depth int) any {
+	if depth > maxCopyDepth {
+		return v
+	}
 	switch x := v.(type) {
 	case map[string]any:
 		copied := make(map[string]any, len(x))
 		for k, e := range x {
-			copied[k] = deepCopyJSON(e)
+			copied[k] = deepCopy(e, depth+1)
 		}
 		return copied
 	case []any:
 		copied := make([]any, len(x))
 		for i, e := range x {
-			copied[i] = deepCopyJSON(e)
+			copied[i] = deepCopy(e, depth+1)
 		}
 		return copied
 	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Map:
+		if rv.IsNil() {
+			return v
+		}
+		copied := reflect.MakeMapWithSize(rv.Type(), rv.Len())
+		iter := rv.MapRange()
+		for iter.Next() {
+			copied.SetMapIndex(iter.Key(), copyValue(iter.Value(), rv.Type().Elem(), depth+1))
+		}
+		return copied.Interface()
+	case reflect.Slice:
+		if rv.IsNil() {
+			return v
+		}
+		copied := reflect.MakeSlice(rv.Type(), rv.Len(), rv.Len())
+		for i := 0; i < rv.Len(); i++ {
+			copied.Index(i).Set(copyValue(rv.Index(i), rv.Type().Elem(), depth+1))
+		}
+		return copied.Interface()
+	}
 	return v
+}
+
+// copyValue deep-copies an element of a map or list into its element type
+func copyValue(v reflect.Value, elemType reflect.Type, depth int) reflect.Value {
+	if !v.IsValid() || !v.CanInterface() {
+		return v
+	}
+	copied := reflect.ValueOf(deepCopy(v.Interface(), depth))
+	if !copied.IsValid() {
+		return reflect.Zero(elemType)
+	}
+	if copied.Type() != elemType {
+		converted := reflect.New(elemType).Elem()
+		converted.Set(copied)
+		return converted
+	}
+	return copied
 }
