@@ -753,7 +753,7 @@ This library implements the SCIM 2.0 specifications, with the exceptions in [Kno
 - ✅ All comparison operators: `eq`, `ne`, `co`, `sw`, `ew`, `pr`, `gt`, `ge`, `lt`, `le`
 - ✅ Logical operators: `and`, `or`, `not` with proper precedence
 - ✅ Complex attribute paths: `emails[type eq "work"].value`
-- ✅ Case-insensitive value comparisons, as RFC 7644 requires for attributes that are not case-exact (see COMPLIANCE.md for `id` and `externalId`)
+- ✅ Case-insensitive value comparisons, as RFC 7644 requires for attributes that are not case-exact; identifiers (`id`, and member and group references) compare with case (see COMPLIANCE.md)
 
 **Query Parameters:**
 - ✅ `attributes` and `excludedAttributes` with mutual exclusivity enforcement
@@ -846,11 +846,11 @@ err := gw.Initialize()
 
 ## Known Limitations
 
-- **Case Sensitivity**: Attribute names are case-insensitive, as the spec requires. String values in filters compare case-insensitively, which RFC 7644 requires for attributes that are not case-exact; the case-exact `id` and `externalId` are also compared without case (see COMPLIANCE.md).
+- **Case Sensitivity**: Attribute names are case-insensitive, as the spec requires. String values in filters compare case-insensitively, which RFC 7644 requires for attributes that are not case-exact. Identifiers, `id` and the values of member and group references, compare with case; the case-exact `externalId` is compared without case (see COMPLIANCE.md).
 
 - **Filter Limits**: Filters are limited to 64 KiB, 64 levels of parentheses and 100 comparisons.
 
-- **Request Limits**: By default, request bodies are limited to 10 MiB, bulk requests to 1 MiB and 1,000 operations, and pages to 1,000 results. Change them with `config.GatewayConfig.Limits`, or `scim.Server.SetLimits` when you use the `scim` package directly. See [SECURITY.md](SECURITY.md#operation-limits) for all limits.
+- **Request Limits**: By default, request bodies are limited to 10 MiB, bulk requests to 1 MiB and 1,000 operations, PATCH requests to 1,000 operations (the same limit), and pages to 1,000 results. Change them with `config.GatewayConfig.Limits`, or `scim.Server.SetLimits` when you use the `scim` package directly. See [SECURITY.md](SECURITY.md#operation-limits) for all limits.
 
 - **ETag and Versioning**: The ETag is a hash of the resource as the gateway returns it, without `meta.version` and the password, and `meta.version` in single-resource responses holds the same value. It changes whenever a returned attribute changes, including `meta.lastModified`. The `If-Match` check and the write are separate plugin calls, so two concurrent writes with the same ETag can both succeed. `meta.version` holds the ETag, `W/"<hash>"`, in every response, including lists and search.
 

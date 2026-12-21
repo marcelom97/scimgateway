@@ -128,7 +128,7 @@ Bulk operations can process up to 1,000 operations in a single request:
 - Circular `bulkId` references are detected and rejected
 - Failed operations don't roll back successful ones (per SCIM spec)
 
-**Mitigation**: The operation and payload limits, 1,000 operations and 1 MiB by default, are enforced with 413 responses. Set stricter ones with `config.GatewayConfig.Limits`.
+**Mitigation**: The operation and payload limits, 1,000 operations and 1 MiB by default, are enforced with 413 responses. The same operation limit, `MaxBulkOperations`, bounds the operations of one PATCH request, because each can walk a whole multi-valued attribute such as a group's members. Set other limits with `config.GatewayConfig.Limits`; raising `MaxBulkOperations` also raises the `bulk.maxOperations` that ServiceProviderConfig advertises.
 
 ### Resource Size
 

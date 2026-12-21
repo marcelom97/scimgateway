@@ -242,10 +242,11 @@ The library includes comprehensive tests covering all SCIM operations:
 ### Case Sensitivity (RFC 7644 Section 3.4.2.2)
 **Attribute Names**: Case-insensitive per RFC spec (e.g., `userName` matches `username`)
 
-**Filter Values**: RFC 7644 section 3.4.2.2 ties the case sensitivity of a string comparison to the attribute's `caseExact` characteristic (RFC 7643 section 2.2). Most attributes, including `userName`, `displayName` and `emails.value`, are not case-exact, so comparing them without case is what the RFC requires. This implementation compares every string without case:
+**Filter Values**: RFC 7644 section 3.4.2.2 ties the case sensitivity of a string comparison to the attribute's `caseExact` characteristic (RFC 7643 section 2.2). Most attributes, including `userName`, `displayName` and `emails.value`, are not case-exact, so comparing them without case is what the RFC requires. This implementation compares strings without case, except identifiers:
 - `userName eq "john.doe"` matches "John.Doe", "JOHN.DOE", etc.
 - `userName co "JOHN"` matches "john", "John", "JOHN"
 - All string operators (eq, ne, co, sw, ew, gt, ge, lt, le) are case-insensitive, and so is sorting
+- **Identifiers compare with case**, with every operator and in sorting: `id` (case-exact, RFC 7643 section 3.1), and the `value` and `$ref` of `members` and `groups`, in every spelling: `members[value eq "x"]`, `members.value eq "x"`, `members eq "x"`, `members[type eq "User"].value eq "x"`, in filters and in PATCH paths. RFC 7643 section 8.7.1 marks the reference values `caseExact: false`; they hold ids, so comparing them without case could remove the wrong member, and this is a deliberate deviation
 
 **Boolean-String Comparison**: Filters can compare Boolean fields with string values:
 - `primary eq "True"` matches `Boolean(true)` (case-insensitive: "true", "True", "TRUE")
@@ -274,7 +275,7 @@ Read-only attributes cannot be changed: a path into `id`, `meta` or a user's `gr
 ### Microsoft SCIM Validator Compatibility
 This implementation includes several enhancements for Microsoft SCIM validator compatibility:
 
-1. **Case-Insensitive Filtering**: All string comparisons are case-insensitive
+1. **Case-Insensitive Filtering**: String comparisons are case-insensitive, except identifiers (see above)
 2. **Always Include Pagination Fields**: `startIndex` and `itemsPerPage` are always included in ListResponse, even when 0
 3. **Boolean-String Comparison**: Supports comparing Boolean fields with string representations ("True"/"False")
 
@@ -282,8 +283,12 @@ These enhancements ensure the gateway passes Microsoft's SCIM validator tests wh
 
 ## Known Deviations
 
-### Case-Exact Attributes Compared Without Case
-RFC 7644 section 3.4.2.2 compares a string by its attribute's `caseExact` characteristic. For most attributes, such as `userName`, comparing without case is correct. The deviation is the case-exact attributes, `id`, `externalId` and the `meta` sub-attributes (RFC 7643 sections 3.1 and 8.7.1), which the gateway also compares without case: `externalId eq "abc"` matches `ABC`. The gateway has no schema model that records `caseExact` per attribute; one is planned for v2.
+### Case Sensitivity Against `caseExact`
+RFC 7644 section 3.4.2.2 compares a string by its attribute's `caseExact` characteristic. For most attributes, such as `userName`, comparing without case is correct, and `id` compares with case. Two deviations remain:
+- The case-exact `externalId` and `meta` sub-attributes (RFC 7643 sections 3.1 and 8.7.1) are compared without case: `externalId eq "abc"` matches `ABC`.
+- The `value` and `$ref` of `members` and `groups`, which RFC 7643 section 8.7.1 marks not case-exact, are compared with case, because they hold ids.
+
+The gateway has no schema model that records `caseExact` per attribute; one is planned for v2.
 
 ### Schema Discovery
 The enterprise User extension is listed and stored. Attributes of other schema extensions are dropped when a resource is created or replaced, and custom schemas cannot be added to `/Schemas` without code changes.
