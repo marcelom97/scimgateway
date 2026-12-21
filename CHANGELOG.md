@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.4.1] - 2026-12-21
+
+
+## Changelog
+### Bug Fixes
+* fix(scim): bound the response copy, and copy every kind of extension value (@marcelom97)
+* fix(scim): bound the work of one PATCH request (@marcelom97)
+* fix(scim): every spelling of a reference compares with case (@marcelom97)
+* fix(scim): find cycles in the response copy; keep nil values nil (@marcelom97)
+* fix(scim): responses share no data with the plugin's objects (@marcelom97)
+* fix: compare identifiers with case in filters (@marcelom97)
+
+**Full Changelog**: https://github.com/marcelom97/scimgateway/compare/v1.4.0...v1.4.1
+
+[v1.4.1]: https://github.com/marcelom97/scimgateway/compare/v1.4.0...v1.4.1
+
+
 ## [v1.4.0] - 2026-12-20
 
 ### Highlights
