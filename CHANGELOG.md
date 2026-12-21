@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v1.4.1] - 2026-12-21
 
+### Highlights
+Three fixes, and nothing else:
+* **A member removal could remove the wrong member.** Identifiers now compare with case.
+* **One PATCH request could keep a core busy for minutes.** Its operations are now bounded, and on large groups much cheaper when removed by value filter.
+* **A plugin that changed the objects it returned could crash the process.** Responses now get their own copy of the plugin's data, taken right after the plugin call.
+
+### Upgrade notes
+* **Identifiers compare with case.** Filters compared every string without case, including identifiers. A PATCH that removed a member by value filter, such as `members[value eq "0015000000Abcde"]`, also removed a member whose id differed only in case, as two Salesforce ids can.
+  * `id`, which RFC 7643 section 3.1 makes case-exact, now compares with case, and so do the `value` and `$ref` of member and group references.
+  * RFC 7643 section 8.7.1 marks those reference values `caseExact: false`. Comparing them with case is a deliberate deviation, because they hold ids. The value-list form of a removal already compared them exactly.
+  * This holds for every operator (`eq`, `ne`, `co`, `sw`, `ew`, `gt`, `ge`, `lt`, `le`), in sorting, and in every spelling: `id eq "x"`, `members[value eq "x"]`, `members.value eq "x"`, `members eq "x"` and `members[type eq "User"].value eq "x"`, in list filters and in PATCH paths.
+  * Other strings, such as `userName`, `displayName` and `externalId`, still compare without case.
+  * A removal whose id differs in case from the stored member now succeeds and removes nothing.
+  * The PostgreSQL example compares `id` with case too. Its `id pr`, `id co` and `id sw` filters are now evaluated in memory.
+* **The work of one PATCH is bounded.**
+  * The operations of one PATCH request count against `MaxBulkOperations` (default 1,000), as a bulk request's operations do. This applies over HTTP and in bulk. A request over the limit is answered 413, as for bulk.
+  * Okta removes group members with one operation per member. A removal of more than 1,000 members in one request is therefore now 413; raise `Limits.MaxBulkOperations` if a client sends more. That also raises the `bulk.maxOperations` that ServiceProviderConfig advertises.
+  * A removal by value filter on a group of 20,000 members no longer encodes each member as JSON. Each further operation costs about 5 ms instead of about 36 ms. Removals with a value list, and adds, cost what they did.
+* **Responses get their own copy of the plugin's data.**
+  * A response used to be a shallow copy of the plugin's user or group. Its lists and its enterprise extension map were the plugin's own, and were encoded after the plugin call returned. A plugin that changed a returned object meanwhile, for example during a concurrent request, could make Go stop the process with "concurrent map read and map write".
+  * Responses now copy the lists, the name, the active flag, meta's times, and the extension data with any maps and lists inside it, right after the plugin call. That shortens the window but cannot close it: a plugin must still not change an object it has returned, as the plugin guide says. PUT still reads the plugin's current object directly.
+* **API:** unchanged.
+
 
 ## Changelog
 ### Bug Fixes
