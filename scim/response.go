@@ -203,66 +203,111 @@ func ownUserData(u *User) {
 	}
 }
 
-// maxCopyDepth bounds deepCopy: deeper than any decoded JSON (encoding/json
-// stops at 10,000) is a map or list that contains itself, a plugin bug. It is
-// left as it is, and encoding the response then fails with 500.
+// maxCopyDepth bounds the copy: deeper than any decoded JSON (encoding/json
+// stops at 10,000). A backstop; cycles are found by copier.onPath.
 const maxCopyDepth = 10000
 
 // deepCopyJSON copies a value held in a resource's extension data: maps and
-// lists of any type are copied all the way down
+// lists of any type are copied all the way down. A nil map or list stays
+// nil. A map or list that contains itself, a plugin bug, is left as it is,
+// and encoding the response then fails with 500.
 func deepCopyJSON(v any) any {
-	return deepCopy(v, 0)
+	return (&copier{}).copy(v, 0)
 }
 
-func deepCopy(v any, depth int) any {
+// copier deep-copies extension data. onPath holds the maps and lists being
+// copied above the current value: one that comes up again contains itself.
+type copier struct {
+	onPath map[uintptr]bool
+}
+
+// enter marks a map or list as being copied and reports whether it already
+// is, which means that it contains itself
+func (c *copier) enter(rv reflect.Value) (leave func(), cyclic bool) {
+	if rv.Kind() == reflect.Slice && rv.Len() == 0 {
+		return func() {}, false
+	}
+	p := rv.Pointer()
+	if c.onPath[p] {
+		return nil, true
+	}
+	if c.onPath == nil {
+		c.onPath = map[uintptr]bool{}
+	}
+	c.onPath[p] = true
+	return func() { delete(c.onPath, p) }, false
+}
+
+func (c *copier) copy(v any, depth int) any {
 	if depth > maxCopyDepth {
+		return v
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Map, reflect.Slice:
+		if rv.IsNil() {
+			return v
+		}
+		leave, cyclic := c.enter(rv)
+		if cyclic {
+			return v // left as it is; encoding the response then fails
+		}
+		defer leave()
+	default:
 		return v
 	}
 	switch x := v.(type) {
 	case map[string]any:
 		copied := make(map[string]any, len(x))
 		for k, e := range x {
-			copied[k] = deepCopy(e, depth+1)
+			copied[k] = c.copy(e, depth+1)
 		}
 		return copied
 	case []any:
 		copied := make([]any, len(x))
 		for i, e := range x {
-			copied[i] = deepCopy(e, depth+1)
+			copied[i] = c.copy(e, depth+1)
 		}
 		return copied
 	}
-	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Map:
-		if rv.IsNil() {
-			return v
-		}
+	if rv.Kind() == reflect.Map {
 		copied := reflect.MakeMapWithSize(rv.Type(), rv.Len())
 		iter := rv.MapRange()
 		for iter.Next() {
-			copied.SetMapIndex(iter.Key(), copyValue(iter.Value(), rv.Type().Elem(), depth+1))
-		}
-		return copied.Interface()
-	case reflect.Slice:
-		if rv.IsNil() {
-			return v
-		}
-		copied := reflect.MakeSlice(rv.Type(), rv.Len(), rv.Len())
-		for i := 0; i < rv.Len(); i++ {
-			copied.Index(i).Set(copyValue(rv.Index(i), rv.Type().Elem(), depth+1))
+			copied.SetMapIndex(iter.Key(), c.copyValue(iter.Value(), rv.Type().Elem(), depth+1))
 		}
 		return copied.Interface()
 	}
-	return v
+	copied := reflect.MakeSlice(rv.Type(), rv.Len(), rv.Len())
+	if holdsNoReferences(rv.Type().Elem()) {
+		reflect.Copy(copied, rv) // such as []byte or []string: copied whole
+		return copied.Interface()
+	}
+	for i := 0; i < rv.Len(); i++ {
+		copied.Index(i).Set(c.copyValue(rv.Index(i), rv.Type().Elem(), depth+1))
+	}
+	return copied.Interface()
+}
+
+// holdsNoReferences reports whether values of a type share nothing when
+// copied: booleans, numbers and strings
+func holdsNoReferences(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128:
+		return true
+	}
+	return false
 }
 
 // copyValue deep-copies an element of a map or list into its element type
-func copyValue(v reflect.Value, elemType reflect.Type, depth int) reflect.Value {
+func (c *copier) copyValue(v reflect.Value, elemType reflect.Type, depth int) reflect.Value {
 	if !v.IsValid() || !v.CanInterface() {
 		return v
 	}
-	copied := reflect.ValueOf(deepCopy(v.Interface(), depth))
+	copied := reflect.ValueOf(c.copy(v.Interface(), depth))
 	if !copied.IsValid() {
 		return reflect.Zero(elemType)
 	}

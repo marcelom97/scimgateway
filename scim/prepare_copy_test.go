@@ -81,3 +81,54 @@ func TestSelfContainingExtensionIsAnErrorNotACrash(t *testing.T) {
 		t.Errorf("status %d, want 500", w.Code)
 	}
 }
+
+// A cycle with branches, two children pointing back at their parent, made
+// the copy double at every turn: no answer, and memory without bound
+func TestBranchingCycleInExtensionIsAnError(t *testing.T) {
+	mock := newMockPlugin()
+	parent := map[string]any{}
+	parent["children"] = []any{map[string]any{"parent": parent}, map[string]any{"parent": parent}}
+	mock.users["1"] = &User{ID: "1", UserName: "a", EnterpriseUser: parent}
+	srv := NewServer("http://localhost", &mockPluginManager{plugin: mock})
+	done := make(chan int, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest("GET", "/test/Users/1", nil))
+		done <- w.Code
+	}()
+	select {
+	case code := <-done:
+		if code != http.StatusInternalServerError {
+			t.Errorf("status %d, want 500", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no answer within 5 s")
+	}
+}
+
+// A nil map or list inside the extension stays null; it became {} or [],
+// which changed the body and the ETag
+func TestNilExtensionValuesStayNull(t *testing.T) {
+	srv := NewServer("http://localhost", &mockPluginManager{plugin: newMockPlugin()})
+	var noManager map[string]any
+	var noTags []any
+	prepared := srv.prepareUser(&User{ID: "1", UserName: "a", EnterpriseUser: map[string]any{"manager": noManager, "tags": noTags}}, "test")
+	if m, ok := prepared.EnterpriseUser["manager"].(map[string]any); !ok || m != nil {
+		t.Errorf("manager = %#v, want a nil map", prepared.EnterpriseUser["manager"])
+	}
+	if l, ok := prepared.EnterpriseUser["tags"].([]any); !ok || l != nil {
+		t.Errorf("tags = %#v, want a nil list", prepared.EnterpriseUser["tags"])
+	}
+}
+
+// Lists of plain values, such as bytes, are copied whole, not element by
+// element
+func TestPlainListsInExtensionAreCopied(t *testing.T) {
+	srv := NewServer("http://localhost", &mockPluginManager{plugin: newMockPlugin()})
+	data := []byte("photo")
+	prepared := srv.prepareUser(&User{ID: "1", UserName: "a", EnterpriseUser: map[string]any{"data": data}}, "test")
+	data[0] = 'X'
+	if got := prepared.EnterpriseUser["data"].([]byte); string(got) != "photo" {
+		t.Errorf("data = %q", got)
+	}
+}
