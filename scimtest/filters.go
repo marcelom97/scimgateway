@@ -30,21 +30,29 @@ func checkFilters[T inmem.Resource](c *config, s subject[T]) []Finding {
 	check := s.name + "/every filter is answered exactly or refused"
 	first, second := s.linked(ctx, s.whole(1), 11), s.linked(ctx, s.whole(2), 12)
 	bare := func(n int) doc.Doc { d, _ := s.codec.From(s.make(n)); return d }
-	states := []doc.Doc{twoValues(s.typ, first, s.whole(4)), otherCase(s.typ, second), bare(3)}
-	needed := len(states) // a store may have a rule against the others
-	states = append(states, emptyLists(s.typ, bare(5)), emptyExtensions(s.typ, bare(6)))
+	accented := bare(7)
 	if s.unique == "userName" {
-		accented := bare(7)
 		accented["userName"] = "KIT.JOSÉ7@EXAMPLE.COM"
-		states = append(states, accented)
 	}
-	for i, d := range states {
-		r, err := s.codec.To(d)
-		if err == nil {
-			_, err = s.store.Create(ctx, r)
-		}
-		if i >= needed && errors.Is(err, scim.ErrInvalidValue) {
-			continue
+	// A store may have rules of its own, and refuse what stands before the
+	// last in a row
+	for _, choices := range [][]doc.Doc{
+		{twoValues(s.typ, first, s.whole(4))},
+		{withoutTypes(s.typ, otherCase(s.typ, second)), otherCase(s.typ, second), withoutTypes(s.typ, second), second},
+		{bare(3)},
+		{emptyLists(s.typ, bare(5)), bare(5)},
+		{emptyExtensions(s.typ, bare(6)), bare(6)},
+		{accented, bare(7)},
+	} {
+		var err error
+		for _, d := range choices {
+			var r *T
+			if r, err = s.codec.To(d); err == nil {
+				_, err = s.store.Create(ctx, r)
+			}
+			if !errors.Is(err, scim.ErrInvalidValue) {
+				break
+			}
 		}
 		if err != nil {
 			return []Finding{{check, "the kit could not create what it wants to look for: " + err.Error()}}
@@ -126,7 +134,7 @@ func twoValues(t *scim.ResourceType, d, more doc.Doc) doc.Doc {
 }
 
 // otherCase turns the case of the texts that compare without it around,
-// where any text will do, and takes the type from the values of lists
+// where any text will do
 func otherCase(t *scim.ResourceType, d doc.Doc) doc.Doc {
 	out := d.Clone()
 	var turn func(prefix string, rows []*scim.Attribute, in map[string]any)
@@ -145,9 +153,6 @@ func otherCase(t *scim.ResourceType, d doc.Doc) doc.Doc {
 					}
 				case map[string]any:
 					turn(path+".", a.SubAttributes, x)
-					if kind := a.Sub("type"); many && kind != nil && !kind.Required {
-						delete(x, "type")
-					}
 				}
 			}
 			if !many && list[0] != nil {
@@ -159,6 +164,29 @@ func otherCase(t *scim.ResourceType, d doc.Doc) doc.Doc {
 	for _, e := range t.Extensions {
 		if inside, ok := out[e.Schema.ID].(map[string]any); ok {
 			turn("", e.Schema.Attributes, inside)
+		}
+	}
+	return out
+}
+
+// withoutTypes takes the type from the values of lists, where it may be
+// missing
+func withoutTypes(t *scim.ResourceType, d doc.Doc) doc.Doc {
+	out := d.Clone()
+	remove := func(rows []*scim.Attribute, in map[string]any) {
+		for _, a := range rows {
+			list, _ := in[a.Name].([]any)
+			for _, v := range list {
+				if one, ok := v.(map[string]any); ok && a.Sub("type") != nil && !a.Sub("type").Required {
+					delete(one, "type")
+				}
+			}
+		}
+	}
+	remove(t.Schema.Attributes, out)
+	for _, e := range t.Extensions {
+		if inside, ok := out[e.Schema.ID].(map[string]any); ok {
+			remove(e.Schema.Attributes, inside)
 		}
 	}
 	return out

@@ -14,8 +14,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/marcelom97/scimgateway/v2/examples/sqlish"
 	"github.com/marcelom97/scimgateway/v2/internal/memstore"
@@ -1470,6 +1472,40 @@ func TestTheKitTakesAnyOrder(t *testing.T) {
 		}, scimtest.WithoutPasswordCheck())
 		if len(findings) > 0 {
 			t.Errorf("MaxCount %d: %v", most, findings)
+		}
+	}
+}
+
+// A store may have rules of its own, and then the kit asks with other data
+func TestTheKitTakesAStoresOwnRules(t *testing.T) {
+	ascii := func(texts ...string) bool {
+		return !slices.ContainsFunc(texts, func(s string) bool {
+			return strings.ContainsFunc(s, func(r rune) bool { return r > unicode.MaxASCII })
+		})
+	}
+	for name, allows := range map[string]func(u *scim.User) bool{
+		"an e-mail address has a type": func(u *scim.User) bool {
+			return !slices.ContainsFunc(u.Emails, func(e scim.Email) bool { return e.Type == "" })
+		},
+		"a name is ASCII": func(u *scim.User) bool { return u.Name == nil || ascii(u.Name.GivenName, u.Name.FamilyName) },
+	} {
+		var turned atomic.Bool
+		findings := scimtest.Check(func() scim.Backend {
+			return scim.Backend{Users: hooked{users: scimtest.NewMemoryBackend().Users, write: func(_ string, u *scim.User) error {
+				if !allows(u) {
+					return scim.Errorf(scim.ErrInvalidValue, "%s", name)
+				}
+				if !ascii(u.Title) {
+					turned.Store(true)
+				}
+				return nil
+			}}}
+		}, scimtest.WithoutPasswordCheck())
+		if len(findings) > 0 {
+			t.Errorf("%s: %v", name, findings)
+		}
+		if name == "an e-mail address has a type" && !turned.Load() {
+			t.Errorf("%s: the kit stored no letter that is not ASCII", name)
 		}
 	}
 }
