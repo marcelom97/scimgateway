@@ -209,7 +209,9 @@ type ParseOptions struct {
 	// Type binds every path to the schema of this resource type
 	Type *ResourceType
 	// Strict makes an attribute that the schema does not describe an error.
-	// Without it such a path is kept unbound and matches nothing.
+	// Without it such a path is kept unbound and matches nothing. This is
+	// for callers of ParseFilter and ParsePath: a mounted gateway always
+	// runs without it, and Options has no switch for it.
 	Strict bool
 	// Target says that a path is the target of a write, as the path of a
 	// PATCH operation is. Only then may it name a write-only attribute such

@@ -90,7 +90,8 @@ type User struct {
 }
 
 // Enterprise returns the enterprise extension of the user, or nil when it
-// has none.
+// has none. It is a copy, decoded from Extensions on each call: a change to
+// it reaches the user only through [User.SetEnterprise].
 func (u *User) Enterprise() (*EnterpriseUser, error) {
 	e, ok, err := Extension[EnterpriseUser](u.Extensions, SchemaEnterpriseUser)
 	if !ok || err != nil {
@@ -188,6 +189,8 @@ type Manager struct {
 	Value       string `json:"value,omitempty"`
 	Ref         string `json:"$ref,omitempty"`
 	DisplayName string `json:"displayName,omitempty"`
+	// Extra keeps members of the manager that this struct does not declare
+	Extra map[string]json.RawMessage `json:",embed"`
 }
 
 // text reads a JSON scalar as text: a string as it is, a number or a
@@ -253,19 +256,21 @@ func (e *EnterpriseUser) UnmarshalJSON(data []byte) error {
 			return err
 		}
 		e.Manager = &Manager{}
+		managerFields := map[string]*string{"value": &e.Manager.Value, "$ref": &e.Manager.Ref, "displayname": &e.Manager.DisplayName}
 		for k, v := range m {
+			field, ok := managerFields[strings.ToLower(k)]
+			if !ok {
+				if e.Manager.Extra == nil {
+					e.Manager.Extra = map[string]json.RawMessage{}
+				}
+				e.Manager.Extra[k] = v
+				continue
+			}
 			s, err := text(v)
 			if err != nil {
 				return fmt.Errorf("scim: enterprise manager.%s: %w", k, err)
 			}
-			switch strings.ToLower(k) {
-			case "value":
-				e.Manager.Value = s
-			case "$ref":
-				e.Manager.Ref = s
-			case "displayname":
-				e.Manager.DisplayName = s
-			}
+			*field = s
 		}
 	}
 	return nil

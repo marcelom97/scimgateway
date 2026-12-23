@@ -419,3 +419,30 @@ func TestQueryNeeds(t *testing.T) {
 		t.Error("nothing needs members here")
 	}
 }
+
+// Reading the enterprise extension, changing it and storing it again loses
+// nothing: not a member of the manager the struct does not declare either.
+func TestEnterpriseRoundTripKeepsUnknownManagerMembers(t *testing.T) {
+	var u scim.User
+	const stored = `{"badge":7,"employeeNumber":"701984","manager":{"value":"m1","displayName":"Boss","type":"direct","since":{"year":2019}}}`
+	if err := scim.SetExtension(&u.Extensions, scim.SchemaEnterpriseUser, json.RawMessage(stored)); err != nil {
+		t.Fatal(err)
+	}
+	e, err := u.Enterprise()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Department = "Sales"
+	if again, _ := u.Enterprise(); again.Department != "" {
+		t.Error("Enterprise returned something other than a copy")
+	}
+	if err := u.SetEnterprise(e); err != nil {
+		t.Fatal(err)
+	}
+	var got, want any
+	_ = json.Unmarshal(u.Extensions[scim.SchemaEnterpriseUser], &got)
+	_ = json.Unmarshal([]byte(strings.Replace(stored, `"badge":7`, `"badge":7,"department":"Sales"`, 1)), &want)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("after a round trip %v, want %v", got, want)
+	}
+}
