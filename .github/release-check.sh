@@ -41,6 +41,7 @@ fi
 
 # Who imports the filter module gets the core it names, not the one beside it
 if [[ $module == contrib/sqlfilter ]]; then
+	! grep -q '^replace' "$module/go.mod" || fail "$module/go.mod replaces the core by the one beside it. docs/releasing.md says how to drop the line"
 	core=$(cd "$module" && GOWORK=off go list -m -f '{{.Version}}' github.com/marcelom97/scimgateway/v2)
 	git rev-parse -q --verify "refs/tags/$core" >/dev/null || fail "$module needs the core at $core, which is not released. Set it to a released version"
 fi

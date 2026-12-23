@@ -381,7 +381,7 @@ On top of section 4:
 | **Add a version column** | `ALTER TABLE users ADD COLUMN version BIGINT NOT NULL DEFAULT 1` (and `groups`). Return it as `Meta.Version`, as text. v1's examples wrote a `meta.version` that nothing read. |
 | **Compare it in the `UPDATE`** | `UPDATE users SET ..., version = version + 1 WHERE id = $1 AND ($2 = '' OR version::text = $2)`, and the same in the `DELETE`; zero rows means `scim.ErrVersionMismatch` if the row exists, `scim.ErrNotFound` if it does not. Compare as text: a client can write anything into `If-Match`, and `$2::bigint` would make that a 500. |
 | **Give the filter to `contrib/sqlfilter`** | It translates what SQL can answer exactly, for PostgreSQL and SQLite, and returns the rest. With a rest, read what SQL narrowed down, without `LIMIT`, and hand it to `inmem.List(rows, q)`. Never return a superset. |
-| **Write JSON documents of v1 anew, once** | Before `sqlfilter.JSON` reads them. Its SQL looks for the names and forms that v2 writes, and a row of v1 may have others: `"Title"`, or in the enterprise extension `"Department"`, a number for a text, a `manager` that is a string. Decode each row into a `scim.User`; if `e, err := user.Enterprise()` gives one, call `user.SetEnterprise(e)`, because decoding alone keeps an extension as it is; and store the user again. |
+| **Write JSON documents of v1 anew, once** | Before `sqlfilter.JSON` reads them. Its SQL looks for the names and forms that v2 writes, and a row of v1 may have others: `"Title"`, or in the enterprise extension `"Department"`, a number for a text, a `manager` that is a string. Decode each row into a `scim.User`; if `e, err := user.Enterprise()` gives one, call `user.SetEnterprise(e)`, because decoding alone keeps an extension as it is; and store the user again. Log a row for which `Enterprise` returns an error, such as an object for `department`: it stays as it is and needs a decision. |
 | **Or translate it yourself** | `Query.Filter` is a tree with bound paths: switch over `scim.And`, `scim.Or`, `scim.Not`, `scim.Compare`, `scim.Present` and `scim.ValuePath`, and refuse what you cannot answer with `scim.ErrInvalidFilter`. Read `Path.Leaf().CaseExact`: `userName` compares without case, `id` and `externalId` with it. |
 | **Keep the folded name in a column** | `scim.Fold(user.UserName)`, with a unique index. `lower()` in the database is not the same: in SQLite it knows ASCII only, in PostgreSQL it follows the locale. |
 | **Load what the query needs** | `q.Needs("members")`, not `q.Attributes.Wants("members")`: a filter can name an attribute that the response leaves out. |
@@ -461,7 +461,7 @@ err = gw.MountPerCaller("scim", scimgateway.PerCaller{
 
 ## 7. Stored data
 
-- **A document stored by v1 decodes in v2 as it is, and stays usable.** This is tested against what the real v1.4.1 stores, including enterprise extensions with a number for `employeeNumber`, a string for `manager` and other types v1 never checked. Such a user is returned as stored, is found by a filter on the value's text, and takes a PATCH; the first write to its enterprise extension stores the value in the schema's form (`"701984"`, `{"value": "<id>"}`). No data migration is needed for stored JSON.
+- **A document stored by v1 decodes in v2 as it is, and stays usable.** This is tested against what the real v1.4.1 stores, including enterprise extensions with a number for `employeeNumber`, a string for `manager` and other types v1 never checked. Such a user is returned as stored, is found by a filter on the value's text, and takes a PATCH; the first write to its enterprise extension stores the value in the schema's form (`"701984"`, `{"value": "<id>"}`). No data migration is needed for stored JSON, unless SQL reads inside it: see `sqlfilter.JSON` in section 5.
 - **New requests are checked.** A number for a string attribute of an extension, `"employeeNumber": 701984`, is stored as its text. Any other wrong type is 400 `invalidValue`.
 - **The enterprise extension is in `User.Extensions`,** under its URN, like every other extension. `user.Enterprise()` gives a typed view that reads odd types leniently (a number as its text, a string manager as the manager's id); `user.SetEnterprise(e)` writes it back. v1's `user.EnterpriseUser["department"]` becomes:
 
@@ -641,7 +641,7 @@ func TestBackend(t *testing.T) {
 5. **Check what `Replace` does with an empty `Password`, and that no read returns one** (section 1).
 6. Split the plugin into a store per resource type. Delete `ModifyUser`, `ModifyGroup`, `GetUsers`, `GetGroups`, `Name`, and the PATCH and validation code.
 7. Add a version, set it on every returned resource, and compare `ExpectedVersion` in one step with the write in `Replace` and `Delete`.
-8. `List`: answer exactly or return `scim.ErrInvalidFilter`; compare as the bound path says; handle `Count` 0.
+8. `List`: answer exactly or return `scim.ErrInvalidFilter`; compare as the bound path says; handle `Count` 0. If SQL reads inside JSON documents of v1, write them anew once (section 5).
 9. Write `Capabilities()`.
 10. Large groups: `Backend.Members`.
 11. Tenants: `MountPerCaller` and a resolver; delete the forwarding layer.
