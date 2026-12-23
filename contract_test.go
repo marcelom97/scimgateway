@@ -1,0 +1,293 @@
+package scimgateway_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+
+	scimgateway "github.com/marcelom97/scimgateway/v2"
+	"github.com/marcelom97/scimgateway/v2/examples/sqlish"
+	"github.com/marcelom97/scimgateway/v2/scim"
+	"github.com/marcelom97/scimgateway/v2/scimtest"
+)
+
+const secretsURN = "urn:acme:params:scim:schemas:extension:secrets:2.0:User"
+
+// secretsType is a user type with an extension that holds values which are
+// never returned
+func secretsType() *scim.ResourceType {
+	never := func(name string) *scim.Attribute {
+		return &scim.Attribute{Name: name, Type: scim.String, Mutability: scim.WriteOnly, Returned: scim.ReturnedNever}
+	}
+	pin := never("pin")
+	pin.Mutability = scim.ReadWrite
+	t := scim.UserType()
+	t.Extensions = append(t.Extensions, scim.SchemaExtension{Schema: &scim.Schema{ID: secretsURN, Name: "Secrets", Attributes: []*scim.Attribute{
+		never("apiKey"), pin,
+		{Name: "hint", Type: scim.String},
+		{Name: "door", Type: scim.Complex, SubAttributes: []*scim.Attribute{{Name: "floor", Type: scim.String}, never("code")}},
+		{Name: "safes", Type: scim.Complex, MultiValued: true, SubAttributes: []*scim.Attribute{{Name: "value", Type: scim.String}, {Name: "size", Type: scim.String}, never("code")}},
+	}}})
+	return t
+}
+
+// seesReplace records what Replace is given
+type seesReplace struct {
+	scim.Store[scim.User]
+	mu   sync.Mutex
+	last json.RawMessage
+}
+
+func (s *seesReplace) Replace(ctx context.Context, id string, u *scim.User, o scim.ReplaceOptions) (*scim.User, error) {
+	s.mu.Lock()
+	for urn, raw := range u.Extensions {
+		if strings.EqualFold(urn, secretsURN) {
+			s.last = raw
+		}
+	}
+	s.mu.Unlock()
+	return s.Store.Replace(ctx, id, u, o)
+}
+
+// A value that is never returned cannot be written back by the gateway,
+// which never sees it. A store keeps it when a Replace does not have it, as
+// it does with the password, and scim.KeepNeverReturned does it for a store
+// that holds an extension as one document.
+func TestNeverReturnedValuesSurviveOtherWrites(t *testing.T) {
+	memory := scimtest.NewMemoryBackend()
+	memory.UserType = secretsType()
+	backend := memory.Backend()
+	store := &seesReplace{Store: backend.Users}
+	backend.Users = store
+	gw := openGateway(t, backend, scimgateway.Limits{})
+
+	created := call(gw, "POST", "/hr/Users", `{"userName":"u","`+secretsURN+`":{"apiKey":"s3cr3t","pin":"1234","hint":"blue",
+		"door":{"floor":"2","code":"d00r"},"safes":[{"value":"a","code":"c0de-a"},{"value":"b","code":"c0de-b"}]}}`)
+	id, _ := created.body["id"].(string)
+	stored := func() string {
+		u, err := memory.Users.Get(context.Background(), id, scim.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ext, _, _ := scim.Extension[map[string]any](u.Extensions, secretsURN)
+		data, _ := json.Marshal(ext)
+		return string(data)
+	}
+	secrets := []string{`"apiKey":"s3cr3t"`, `"pin":"1234"`, `"code":"d00r"`, `"code":"c0de-a"`, `"code":"c0de-b"`}
+	check := func(what string, code int, body string, wantSecrets []string) {
+		t.Helper()
+		if code != 200 && code != 201 {
+			t.Errorf("%s: %d %s", what, code, body)
+		}
+		for _, secret := range secrets {
+			if strings.Contains(body, secret) {
+				t.Errorf("%s returned %s", what, secret)
+			}
+		}
+		now := stored()
+		for _, secret := range wantSecrets {
+			if !strings.Contains(now, secret) {
+				t.Errorf("%s: %s is no longer stored: %s", what, secret, now)
+			}
+		}
+	}
+	check("POST", created.Code, created.Body.String(), secrets)
+	patch := func(op string) string {
+		return `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[` + op + `]}`
+	}
+	for _, r := range []struct{ method, body string }{
+		{"PATCH", patch(`{"op":"replace","path":"title","value":"t"}`)},
+		{"PATCH", patch(`{"op":"replace","path":"` + secretsURN + `:hint","value":"red"}`)},
+		{"PATCH", patch(`{"op":"replace","path":"` + secretsURN + `:door.floor","value":"3"}`)},
+		{"PATCH", patch(`{"op":"add","path":"` + secretsURN + `:safes","value":[{"value":"c"}]}`)},
+		{"PUT", `{"userName":"u","` + secretsURN + `":{"hint":"green","door":{"floor":"4"},"safes":[{"value":"b"},{"value":"a"}]}}`},
+	} {
+		got := call(gw, r.method, "/hr/Users/"+id, r.body)
+		check(r.method+" "+r.body, got.Code, got.Body.String(), secrets)
+		if strings.Contains(string(store.last), "s3cr3t") {
+			t.Errorf("Replace was given the stored secret back: %s", store.last)
+		}
+	}
+	// a client that does not know the extension
+	got := call(gw, "PUT", "/hr/Users/"+id, `{"userName":"u"}`)
+	check("PUT without the extension", got.Code, got.Body.String(), secrets[:3])
+
+	// what is left of the extension is not returned, so there is none
+	for _, path := range []string{"/hr/Users/" + id, "/hr/Users"} {
+		if body := call(gw, "GET", path, "").Body.String(); strings.Contains(body, secretsURN) {
+			t.Errorf("GET %s shows that the user has values that are never returned: %s", path, body)
+		}
+	}
+
+	// A new value replaces the stored one, and nothing removes one: an
+	// absent value means "keep", so a remove is refused and not ignored
+	got = call(gw, "PATCH", "/hr/Users/"+id, patch(`{"op":"replace","path":"`+secretsURN+`:apiKey","value":"n3w"}`))
+	check("PATCH apiKey", got.Code, got.Body.String(), []string{`"apiKey":"n3w"`, `"pin":"1234"`})
+	for _, name := range []string{"apiKey", "pin"} {
+		if got := call(gw, "PATCH", "/hr/Users/"+id, patch(`{"op":"remove","path":"`+secretsURN+`:`+name+`"}`)); got.Code != 400 {
+			t.Errorf("remove %s: %d, want 400", name, got.Code)
+		}
+	}
+}
+
+// However a client spells the members attribute, a backend with a member
+// store and one without end up with the same members
+func TestMemberSpellings(t *testing.T) {
+	core := scim.SchemaGroup
+	for _, op := range []string{
+		`{"op":"add","path":"members","value":%s}`, `{"op":"add","path":" Members ","value":%s}`, `{"op":"add","path":"` + core + `:members","value":%s}`,
+		`{"op":"add","value":{"members":%s}}`, `{"op":"add","value":{" MEMBERS":%s}}`, `{"op":"add","value":{"` + core + `:members":%s}}`,
+		`{"op":"add","value":{"` + core + `":{"members":%s}}}`, `{"op":"add","value":{"` + core + `":{" members ":%s}}}`,
+		`{"op":"add","value":{"` + core + `":{"` + core + `:members":%s}}}`, `{"op":"add","value":{"` + core + `":{"` + strings.ToUpper(core) + `":{"members":%s}}}}`,
+		`{"op":"add","path":"` + core + `","value":{"` + core + `":{"` + core + `":{"members":%s}}}}`,
+	} {
+		for name, backend := range map[string]scim.Backend{"memory": scimtest.NewMemoryBackend().Backend(), "member store": sqlish.Open().For("acme")} {
+			gw := openGateway(t, backend, scimgateway.Limits{})
+			id := call(gw, "POST", "/hr/Groups", `{"displayName":"g","members":[{"value":"u0"}]}`).body["id"].(string)
+			got := call(gw, "PATCH", "/hr/Groups/"+id, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[`+fmt.Sprintf(op, `[{"value":"u1"}]`)+`]}`)
+			members, _ := call(gw, "GET", "/hr/Groups/"+id, "").body["members"].([]any)
+			if got.Code >= 300 || len(members) != 2 {
+				t.Errorf("%s: %s: %d, members %v", name, op, got.Code, members)
+			}
+			// and in bulk no spelling carries a bulkId to a store
+			r := bulk(t, gw, `{"method":"PATCH","path":"/Groups/`+id+`","data":{"Operations":[`+fmt.Sprintf(op, `[{"value":"bulkId:none"}]`)+`]}}`)[0]
+			if r["status"] != "409" {
+				t.Errorf("%s: %s with an unknown bulkId: %v, want 409", name, op, r)
+			}
+		}
+	}
+	for _, data := range []string{
+		`{"displayName":"x"," members":[{"value":"bulkId:none"}]}`, `{"displayName":"x","` + core + `":{"members":[{"value":"bulkId:none"}]}}`,
+		`{"displayName":"x","` + core + `":{"` + core + `":{"members":[{"value":"bulkId:none"}]}}}`, `{"displayName":"x","` + core + `:members":[{"value":"bulkId:none"}]}`,
+	} {
+		gw := openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{})
+		r := bulk(t, gw, `{"method":"POST","path":"/Groups","data":`+data+`}`)[0]
+		if list := call(gw, "GET", "/hr/Groups", "").Body.String(); strings.Contains(list, "bulkId:") {
+			t.Errorf("POST %s: %v; the store holds a bulkId: %s", data, r["status"], list)
+		}
+	}
+}
+
+// asked records the filters a store is asked
+type asked struct {
+	scim.Store[scim.User]
+	filters []string
+}
+
+func (s *asked) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
+	if q.Filter != nil {
+		s.filters = append(s.filters, fmt.Sprint(q.Filter))
+	}
+	return s.Store.List(ctx, q)
+}
+
+// What the gateway owns, and what no schema describes, is answered by the
+// gateway: a store is not asked about it, wherever it stands in a filter
+func TestFiltersOnWhatNoStoreKeeps(t *testing.T) {
+	store := &asked{Store: scimtest.NewMemoryBackend().Users}
+	gw := openGateway(t, scim.Backend{Users: store}, scimgateway.Limits{})
+	for _, user := range []string{
+		`{"userName":"plain"}`,
+		`{"userName":"mail","emails":[{"value":"m@x","type":"work"}]}`,
+		`{"userName":"ent","` + scim.SchemaEnterpriseUser + `":{"department":"d"}}`,
+		`{"userName":"own","urn:acme:hr:1.0":{"badge":"1"},"urn:acme:hr:2.0:User":{"badge":"1"}}`,
+	} {
+		if got := call(gw, "POST", "/hr/Users", user); got.Code != 201 {
+			t.Fatal(got.Code, got.Body)
+		}
+	}
+	for _, c := range []struct {
+		filter, want string
+		names        string // what the store must not be asked about
+	}{
+		{`emails[secret eq "x"]`, "", "secret"},
+		{`emails[secret ne "x"]`, "mail", "secret"},
+		{`emails[secret eq null]`, "mail", "secret"},
+		{`emails[not (secret pr)]`, "mail", "secret"},
+		{`not (emails[secret ne "x"])`, "ent own plain", "secret"},
+		{`emails[type eq "work" and secret eq null]`, "mail", "secret"},
+		{`emails[type eq "home" and secret eq null]`, "", "secret"},
+		{`emails[type eq "home" or secret eq null]`, "mail", "secret"},
+		{`emails[type eq "work" or secret pr]`, "mail", "secret"},
+		{`emails[type eq "work"].secret pr`, "", "secret"},
+		{`emails[type eq "work"].secret ne "x"`, "mail", "secret"},
+		{`schemas co "enterprise"`, "ent", "schemas "},
+		{`schemas ew "enterprise:2.0:USER"`, "ent", "schemas "},
+		{`not (schemas co "enterprise")`, "mail own plain", "schemas "},
+		{`schemas co "core"`, "ent mail own plain", "schemas "},
+		{`schemas sw "urn:nothing"`, "", "schemas "},
+		{`schemas eq "` + scim.SchemaEnterpriseUser + `"`, "ent", "schemas "},
+		{`schemas ne "` + scim.SchemaEnterpriseUser + `"`, "mail own plain", "schemas "},
+		{`schemas ne "` + scim.SchemaUser + `"`, "", "schemas "},
+		{`schemas eq "urn:acme:hr:2.0:User"`, "own", "schemas "},
+		{`schemas ne "urn:acme:hr:2.0:User"`, "ent mail plain", "schemas "},
+		{`schemas eq "urn:acme:hr:1.0"`, "own", "schemas "},
+		{`schemas eq "x"`, "", "schemas "}, {`schemas ne "x"`, "ent mail own plain", "schemas "}, {`schemas eq null`, "", "schemas "}, {`schemas ne null`, "ent mail own plain", "schemas "},
+		{`urn:acme:hr:1.0 pr`, "own", ""}, {`not (urn:acme:hr:1.0 pr)`, "ent mail plain", ""}, {`URN:ACME:hr:1.0 pr and userName eq "own"`, "own", ""}, {`urn:acme:hr:2.0:User pr`, "own", ""},
+	} {
+		store.filters = nil
+		got := call(gw, "GET", "/hr/Users?sortBy=userName&filter="+url.QueryEscape(c.filter), "")
+		var names []string
+		for _, u := range got.body["Resources"].([]any) {
+			names = append(names, u.(map[string]any)["userName"].(string))
+		}
+		if have := strings.Join(names, " "); got.Code != 200 || have != c.want {
+			t.Errorf("%s: %d %q, want %q", c.filter, got.Code, have, c.want)
+		}
+		if filters := strings.Join(store.filters, "; "); c.names != "" && strings.Contains(filters, c.names) {
+			t.Errorf("%s: the store was asked %s", c.filter, filters)
+		}
+	}
+	if got := call(gw, "GET", "/hr/Users?filter="+url.QueryEscape(`urn:acme:hr:1.0 eq "x"`), ""); got.Code != 400 {
+		t.Errorf("a schema compared with a value: %d, want 400", got.Code)
+	}
+}
+
+// The core schema's URN is no extension. What a store returns under it, in
+// any spelling, is nothing the gateway wrote, and could hold a password.
+func TestNothingIsReturnedUnderTheCoreURN(t *testing.T) {
+	store := &smuggles{scimtest.NewMemoryBackend().Users}
+	gw := openGateway(t, scim.Backend{Users: store}, scimgateway.Limits{})
+	created := call(gw, "POST", "/hr/Users", `{"userName":"u"}`)
+	id, _ := created.body["id"].(string)
+	patched := call(gw, "PATCH", "/hr/Users/"+id, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"add","path":"title","value":"t"}]}`)
+	for what, got := range map[string]reply{
+		"POST": created, "PATCH": patched, "GET": call(gw, "GET", "/hr/Users/"+id, ""), "list": call(gw, "GET", "/hr/Users", ""),
+	} {
+		if got.Code >= 300 || strings.Contains(got.Body.String(), "h4sh") {
+			t.Errorf("%s: %d %s", what, got.Code, got.Body)
+		}
+	}
+}
+
+type smuggles struct{ scim.Store[scim.User] }
+
+func (s smuggles) add(u *scim.User) *scim.User {
+	if u != nil {
+		u.Extensions = map[string]json.RawMessage{scim.SchemaUser: json.RawMessage(`{"password":"h4sh"}`), strings.ToLower(scim.SchemaUser): json.RawMessage(`{"password":"h4sh"}`)}
+	}
+	return u
+}
+func (s smuggles) Get(ctx context.Context, id string, o scim.GetOptions) (*scim.User, error) {
+	u, err := s.Store.Get(ctx, id, o)
+	return s.add(u), err
+}
+func (s smuggles) Create(ctx context.Context, u *scim.User) (*scim.User, error) {
+	u, err := s.Store.Create(ctx, u)
+	return s.add(u), err
+}
+func (s smuggles) Replace(ctx context.Context, id string, u *scim.User, o scim.ReplaceOptions) (*scim.User, error) {
+	u, err := s.Store.Replace(ctx, id, u, o)
+	return s.add(u), err
+}
+func (s smuggles) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
+	page, err := s.Store.List(ctx, q)
+	for _, u := range page.Resources {
+		s.add(u)
+	}
+	return page, err
+}

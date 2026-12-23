@@ -27,11 +27,14 @@ func undescribed(p scim.AttrPath) bool {
 //
 //   - meta.resourceType is the same for every resource of the kind: the
 //     condition is a constant.
-//   - schemas eq <the core URN> is true; schemas eq <an extension URN>
-//     means "has data for that extension", which the store can answer.
+//   - schemas holds the core URN and the URN of each extension the resource
+//     has data for. A condition the core URN meets is true; one that
+//     extension URNs meet means "has data for one of these", which the store
+//     can answer. An extension nobody registered is only found by eq.
 //   - meta.location eq <url> names one id.
 //   - An attribute no schema describes has no value: the condition is what
-//     it is for a resource without the attribute, a constant.
+//     it is for a resource without the attribute, a constant. The same holds
+//     inside a value filter, for a sub-attribute of the element.
 //
 // It returns the filter that is left for the store, or that the filter is
 // true for every resource of the kind, or for none.
@@ -90,6 +93,22 @@ func foldOwned(f scim.Filter, t *scim.ResourceType, location string) (rest scim.
 		if undescribed(x.Path) {
 			return constant(eval.Match(x, doc.Doc{}))
 		}
+		if strings.EqualFold(x.Path.Name, "schemas") {
+			break
+		}
+		where, always, never := foldOwned(x.Where, t, location)
+		then, thenAlways, thenNever := foldOwned(x.Then, t, location) // always, when there is none
+		switch {
+		case never || thenNever:
+			return constant(false)
+		case always && thenAlways: // any element will do
+			return scim.Present{Path: x.Path}, false, false
+		case always:
+			where, then = then, nil
+		case thenAlways:
+			then = nil
+		}
+		return scim.ValuePath{Path: x.Path, Where: where, Then: then}, false, false
 	case scim.Present:
 		if owned(x.Path) != "" {
 			return constant(true)
@@ -106,12 +125,31 @@ func foldOwned(f scim.Filter, t *scim.ResourceType, location string) (rest scim.
 		case "resourceType":
 			return constant(isString && text(x.Op, t.Name, value))
 		case "schemas":
-			if isString && x.Op == scim.OpEq {
-				if s := t.SchemaFor(value); s != nil && s != t.Schema {
-					return scim.Present{Path: scim.AttrPath{Schema: s.ID}}, false, false
+			if x.Op == scim.OpNe { // none is equal
+				eq, a, n := foldOwned(scim.Compare{Path: x.Path, Op: scim.OpEq, Value: x.Value}, t, location)
+				if a || n {
+					return constant(n)
+				}
+				return scim.Not{Term: eq}, false, false
+			}
+			if !isString || text(x.Op, t.Schema.ID, value) {
+				return constant(isString)
+			}
+			var has scim.Filter
+			for _, e := range t.Extensions {
+				if !text(x.Op, e.Schema.ID, value) {
+					continue
+				}
+				if one := (scim.Present{Path: scim.AttrPath{Schema: e.Schema.ID}}); has == nil {
+					has = one
+				} else {
+					has = scim.Or{Left: has, Right: one}
 				}
 			}
-			return constant(isString && text(x.Op, t.Schema.ID, value))
+			if has == nil && x.Op == scim.OpEq && !t.DropUnregistered && pathURN(value) {
+				has = scim.Present{Path: scim.AttrPath{Schema: value}}
+			}
+			return has, false, has == nil
 		case "location":
 			id, err := url.PathUnescape(strings.TrimPrefix(value, location))
 			if !isString || x.Op != scim.OpEq || !strings.HasPrefix(value, location) || err != nil || id == "" {
@@ -122,6 +160,19 @@ func foldOwned(f scim.Filter, t *scim.ResourceType, location string) (rest scim.
 		}
 	}
 	return f, false, false
+}
+
+// pathURN reports whether text can be the URN of an extension. It becomes
+// part of a path a store is given, so it holds only what a path from the
+// parser holds: a store may rely on that when it builds its query.
+func pathURN(text string) bool {
+	const core = "urn:ietf:params:scim:schemas:core:" // of another resource type: no extension
+	if len(text) >= len(core) && strings.EqualFold(text[:len(core)], core) {
+		return false
+	}
+	return len(text) > 4 && strings.EqualFold(text[:4], "urn:") && !strings.ContainsFunc(text, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("-_.:", r)
+	})
 }
 
 // text compares two strings without case with a filter operator

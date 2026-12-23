@@ -1,6 +1,8 @@
 package patch
 
 import (
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/marcelom97/scimgateway/v2/internal/doc"
@@ -38,32 +40,26 @@ func SplitMembers(ops []Op) (MemberOps, error) {
 		switch {
 		case op.Path == nil:
 			values, _ := op.Value.(map[string]any)
-			key, members, has := "", any(nil), false
-			for k, v := range values {
-				if strings.EqualFold(k, "members") {
-					key, members, has = k, v, true
+			rest := make(map[string]any, len(values))
+			for _, k := range slices.Sorted(maps.Keys(values)) {
+				if !strings.EqualFold(k, "members") {
+					rest[k] = values[k]
+					continue
+				}
+				refs, err := refsOf(values[k])
+				if err != nil {
+					return out, err
+				}
+				if out.Touched = true; op.Kind == Replace {
+					f.replaceAll(refs)
+				} else {
+					f.adds(refs)
 				}
 			}
-			if !has {
+			switch {
+			case len(rest) == len(values):
 				out.Rest = append(out.Rest, op)
-				continue
-			}
-			refs, err := refsOf(members)
-			if err != nil {
-				return out, err
-			}
-			if out.Touched = true; op.Kind == Replace {
-				f.replaceAll(refs)
-			} else {
-				f.adds(refs)
-			}
-			if len(values) > 1 {
-				rest := make(map[string]any, len(values)-1)
-				for k, v := range values {
-					if k != key {
-						rest[k] = v
-					}
-				}
+			case len(rest) > 0:
 				out.Rest = append(out.Rest, Op{Kind: op.Kind, Value: rest})
 			}
 

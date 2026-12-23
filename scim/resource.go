@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -336,6 +337,108 @@ func SetExtension(extensions *map[string]json.RawMessage, urn string, v any) err
 	}
 	(*extensions)[urn] = raw
 	return nil
+}
+
+// KeepNeverReturned copies into next, the extensions of a resource that is
+// about to replace a stored one, the stored values that are never returned
+// (Returned is [ReturnedNever]) and that next does not have. The gateway
+// removes such values from everything a store returns, so what it gives to
+// Replace has one only when a request sets it, and an absent one means "keep
+// what is stored", as with the password.
+//
+// It is for a store that keeps an extension as one document. A store that
+// has a column for such a value leaves the column alone instead. In a list,
+// the objects are matched by their "value".
+func KeepNeverReturned(t *ResourceType, stored map[string]json.RawMessage, next *map[string]json.RawMessage) error {
+	if t == nil {
+		return nil
+	}
+	for _, e := range t.Extensions {
+		if !holdsNever(e.Schema.Attributes) {
+			continue
+		}
+		was, ok, err := Extension[map[string]json.RawMessage](stored, e.Schema.ID)
+		if !ok || err != nil {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		into, _, err := Extension[map[string]json.RawMessage](*next, e.Schema.ID)
+		if err != nil {
+			return err
+		}
+		if into == nil {
+			into = map[string]json.RawMessage{}
+		}
+		if keepNever(e.Schema.Attributes, was, into) {
+			if err := SetExtension(next, e.Schema.ID, into); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func holdsNever(rows []*Attribute) bool {
+	return slices.ContainsFunc(rows, func(a *Attribute) bool { return a.Returned == ReturnedNever || holdsNever(a.SubAttributes) })
+}
+
+// keepNever is KeepNeverReturned for one object. It reports whether it
+// changed next.
+func keepNever(rows []*Attribute, stored, next map[string]json.RawMessage) (changed bool) {
+	find := func(m map[string]json.RawMessage, name string) (string, json.RawMessage) {
+		for key, v := range m {
+			if strings.EqualFold(key, name) && string(v) != "null" && string(v) != `""` {
+				return key, v
+			}
+		}
+		return name, nil
+	}
+	for _, a := range rows {
+		_, was := find(stored, a.Name)
+		key, now := find(next, a.Name)
+		switch {
+		case was == nil:
+		case a.Returned == ReturnedNever:
+			if now == nil {
+				next[key], changed = was, true
+			}
+		case !holdsNever(a.SubAttributes):
+		case a.MultiValued:
+			var old, list []map[string]json.RawMessage
+			if now == nil || json.Unmarshal(was, &old) != nil || json.Unmarshal(now, &list) != nil {
+				continue
+			}
+			merged := false
+			for _, object := range list {
+				_, value := find(object, "value")
+				for _, o := range old {
+					if _, v := find(o, "value"); object != nil && v != nil && bytes.Equal(v, value) {
+						merged = keepNever(a.SubAttributes, o, object) || merged
+						break
+					}
+				}
+			}
+			if merged {
+				next[key], _ = json.Marshal(list)
+				changed = true
+			}
+		default:
+			var old, object map[string]json.RawMessage
+			if json.Unmarshal(was, &old) != nil || now != nil && json.Unmarshal(now, &object) != nil {
+				continue
+			}
+			if object == nil {
+				object = map[string]json.RawMessage{}
+			}
+			if keepNever(a.SubAttributes, old, object) {
+				next[key], _ = json.Marshal(object)
+				changed = true
+			}
+		}
+	}
+	return changed
 }
 
 // CheckEncoding reports whether this build's encoding/json writes extension

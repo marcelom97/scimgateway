@@ -25,6 +25,8 @@ package patch
 import (
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -155,8 +157,8 @@ func Decode(body []byte, o Options) ([]Op, error) {
 		if !writable(path.AttrPath) {
 			return nil, scim.Errorf(scimerr.ErrMutability, "operation %d: attribute %s is read-only", i+1, path.AttrPath)
 		}
-		if ops[i].Kind == Remove && path.Leaf().Known && path.Leaf().Mutability == scim.WriteOnly {
-			// "no password" cannot be stored: an empty one means "keep"
+		if leaf := path.Leaf(); ops[i].Kind == Remove && leaf.Known && (leaf.Mutability == scim.WriteOnly || leaf.Returned == scim.ReturnedNever) {
+			// "no password" cannot be stored: an absent one means "keep"
 			return nil, scim.Errorf(scim.ErrInvalidValue, "operation %d: %s cannot be removed; replace it", i+1, path.AttrPath)
 		}
 		ops[i].Path = &path
@@ -229,31 +231,33 @@ func (o Options) claimed(text string) bool {
 	return under(o.Type.Schema.ID)
 }
 
-// plain spells the keys of a value without a path as attribute names where
-// the client put the core schema's URN in front of them, or put them in an
-// object under it. SplitMembers and Apply then see one spelling.
+// plain spells the keys of a value without a path as attribute names: with
+// the spaces a path may have around it removed, and the core schema's URN,
+// in front of a key or as an object around it, however often. SplitMembers,
+// MapReferences and Apply then see one spelling.
 func (o Options) plain(value any) any {
 	values, ok := value.(map[string]any)
 	if !ok {
 		return value
 	}
 	id := o.Type.Schema.ID
+	isCore := func(key string) bool { return len(key) >= len(id) && strings.EqualFold(key[:len(id)], id) }
 	out, core := make(map[string]any, len(values)), map[string]any{}
-	for key, v := range values {
-		if len(key) < len(id) || !strings.EqualFold(key[:len(id)], id) {
-			out[key] = v
-			continue
+	for _, key := range slices.Sorted(maps.Keys(values)) { // sorted: two spellings of one name have one outcome
+		v, name, under := values[key], strings.TrimSpace(key), false
+		for isCore(name) && len(name) > len(id) && name[len(id)] == ':' {
+			name, under = strings.TrimSpace(name[len(id)+1:]), true
 		}
-		members, isObject := v.(map[string]any)
+		inner, isObject := v.(map[string]any)
 		switch {
-		case len(key) == len(id) && isObject:
-			for k, e := range members {
+		case isCore(name) && len(name) == len(id) && isObject:
+			for k, e := range o.plain(inner).(map[string]any) {
 				core[k] = e
 			}
-		case len(key) > len(id) && key[len(id)] == ':':
-			core[key[len(id)+1:]] = v
+		case under:
+			core[name] = v
 		default:
-			out[key] = v
+			out[name] = v
 		}
 	}
 	for k, v := range core {

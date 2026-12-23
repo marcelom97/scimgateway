@@ -622,15 +622,22 @@ func (p *parser) path(parent *AttrPath, allowBare bool) (AttrPath, error) {
 		return out, p.check(out, parent.Attr.Known && !out.SubAttr.Known)
 	}
 	var out AttrPath
-	rest := text
+	rest, known := text, false
 	if len(text) > 4 && strings.EqualFold(text[:4], "urn:") {
-		out.Schema, rest, _ = p.o.Type.splitURN(text)
+		out.Schema, rest, known = p.o.Type.splitURN(text)
 	}
 	if rest == "" && out.Schema != "" && allowBare {
 		return out, p.bind(&out)
 	}
 	name, sub, hasSub := strings.Cut(rest, ".")
 	if !isName(name) || hasSub && !isName(sub) {
+		if allowBare && !known && !p.o.Target && rest != text && rest != "" && rest[0] >= '0' && rest[0] <= '9' {
+			// "urn:acme:hr:1.0" ends in a version: no attribute, so the URN of
+			// an extension that is not registered. A PATCH looks at the value
+			// and the resource first; see internal/patch.
+			out.Schema = text
+			return out, p.bind(&out)
+		}
 		return AttrPath{}, p.fail("invalid attribute path %q", text)
 	}
 	out.Name, out.Sub = name, sub

@@ -33,7 +33,7 @@ type Config[T inmem.Resource] struct {
 	Unique func(*T) string
 	// Keep copies from the stored resource what a replacement must not
 	// lose, such as a password the request did not send. May be nil.
-	Keep func(stored, next *T)
+	Keep func(stored, next *T) error
 	// Hide removes what must not be returned, such as a password. May be nil.
 	Hide func(*T)
 }
@@ -155,7 +155,9 @@ func (t *Table[T]) Replace(_ context.Context, id string, r *T, o scim.ReplaceOpt
 	*nextID = id
 	*meta = &scim.Meta{Created: (*storedMeta).Created, LastModified: &now, Version: strconv.FormatUint(n+1, 10)}
 	if t.cfg.Keep != nil {
-		t.cfg.Keep(stored, next)
+		if err := t.cfg.Keep(stored, next); err != nil {
+			return nil, err
+		}
 	}
 	t.rows[id] = next
 	return t.out(next), nil

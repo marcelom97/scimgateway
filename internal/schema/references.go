@@ -18,7 +18,12 @@ func MapReferences(body map[string]any, t *scim.ResourceType, f func(string) str
 		if err != nil {
 			continue
 		}
-		if members, isObject := v.(map[string]any); isObject && path.Name == "" { // an extension
+		members, isObject := v.(map[string]any)
+		if isObject && path.Name == "" && path.Schema == "" { // the core schema's URN: more of the same
+			out[key] = MapReferences(members, t, f)
+			continue
+		}
+		if isObject && path.Name == "" { // an extension
 			inside := make(map[string]any, len(members))
 			for name, e := range members {
 				inside[name] = MapReference(t, path.Schema, name, "", e, f)

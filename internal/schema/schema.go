@@ -363,8 +363,16 @@ func textOf(v any) (string, bool) {
 // Names compare without case (RFC 7643 section 2.1), and every spelling
 // goes: for these values this is the only line, because a test cannot see
 // that a store returns what is then removed.
+//
+// The core schema's URN is no extension: the gateway never writes anything
+// under it, and what is there could hold a password too.
 func StripNever(d doc.Doc, t *scim.ResourceType) {
 	stripNever(d, t.Schema.Attributes)
+	for key := range d {
+		if strings.EqualFold(key, t.Schema.ID) {
+			delete(d, key)
+		}
+	}
 	for _, e := range t.Extensions {
 		if !hasNever(e.Schema.Attributes) {
 			continue // most extensions: stays raw, costs nothing
@@ -381,7 +389,10 @@ func StripNever(d doc.Doc, t *scim.ResourceType) {
 				delete(d, key) // not extension data, and nothing here can tell what it holds
 				continue
 			}
-			stripNever(ext, e.Schema.Attributes)
+			if stripNever(ext, e.Schema.Attributes); len(ext) == 0 {
+				delete(d, key)
+				continue
+			}
 			d[key] = ext
 		}
 	}
@@ -396,6 +407,8 @@ func hasNever(rows []*scim.Attribute) bool {
 	return false
 }
 
+// stripNever leaves nothing empty behind: an object that held only such
+// values is absent, as any empty value is, and does not show that they exist
 func stripNever(m map[string]any, rows []*scim.Attribute) {
 	for _, a := range rows {
 		never := a.Returned == scim.ReturnedNever
@@ -412,12 +425,22 @@ func stripNever(m map[string]any, rows []*scim.Attribute) {
 			}
 			switch x := v.(type) {
 			case map[string]any:
-				stripNever(x, a.SubAttributes)
+				if stripNever(x, a.SubAttributes); len(x) == 0 {
+					delete(m, key)
+				}
 			case []any:
+				left := make([]any, 0, len(x))
 				for _, e := range x {
-					if obj, ok := e.(map[string]any); ok {
+					obj, isObject := e.(map[string]any)
+					if isObject {
 						stripNever(obj, a.SubAttributes)
 					}
+					if !isObject || len(obj) > 0 {
+						left = append(left, e)
+					}
+				}
+				if m[key] = left; len(left) == 0 {
+					delete(m, key)
 				}
 			}
 		}

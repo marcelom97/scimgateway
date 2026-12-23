@@ -106,15 +106,9 @@ func TestFilterOnAnUnconventionalURN(t *testing.T) {
 		urn + `:badge eq "8"`:  false,
 		urn + "s pr":           false,
 		"not (" + urn + " pr)": false,
-		"urn:acme:hr:2.0 pr":   false,
+		"urn:acme:hr:2.0 pr":   false, // ends in a version, so it can only be a URN
 	} {
 		f, err := scim.ParseFilter(text, scim.ParseOptions{Type: scim.UserType()})
-		if text == "urn:acme:hr:2.0 pr" { // no name can end in a digit's segment: refused, not wrong
-			if err == nil {
-				t.Errorf("%s parsed", text)
-			}
-			continue
-		}
 		if err != nil || eval.Match(f, d) != want {
 			t.Errorf("%s: %v (%v), want %v", text, err == nil && eval.Match(f, d), err, want)
 		}

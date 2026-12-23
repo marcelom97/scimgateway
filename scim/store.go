@@ -34,6 +34,13 @@ import (
 // password field is discarded by the gateway at once: it reaches no
 // response, no filter, no comparison and no later Replace.
 //
+// The same holds for every other value that is never returned: an attribute
+// of an extension whose row says [ReturnedNever]. The gateway removes it
+// from what a store returns, so a Replace has it only when a request sets
+// it. Absent means "keep what is stored", also when the whole extension is
+// absent. [KeepNeverReturned] does that for a store that keeps an extension
+// as one document.
+//
 // # Versions
 //
 // Every resource a store returns carries [Meta.Version], unless the store
@@ -106,7 +113,8 @@ type Store[T any] interface {
 	// When o.ExpectedVersion is not empty, Replace fails with
 	// ErrVersionMismatch unless the stored version equals it, atomically
 	// with the write and without any effect. It keeps meta.created, and
-	// keeps the stored password when r has none.
+	// keeps the stored password, and every other value that is never
+	// returned, when r has none.
 	//
 	// When the backend has a [MemberStore], Replace on a group leaves the
 	// membership as it is, whatever r.Members holds.
@@ -160,7 +168,10 @@ type Capabilities struct {
 	// etag.supported false, and logs a warning when the backend is mounted.
 	// Its own read-modify-write is then protected only inside one process:
 	// with several replicas, or with other writers to the backend, the last
-	// writer wins and a concurrent change can be lost. A store that returns
+	// writer wins and a concurrent change can be lost. Inside the process
+	// the writes of one resource wait for each other, without a time limit
+	// for the one that is running: when a call to the store hangs, the
+	// others answer 429 after Limits.WriteTimeout. A store that returns
 	// no version without declaring this gets 500 for every PATCH and PUT.
 	NoVersions bool
 }
