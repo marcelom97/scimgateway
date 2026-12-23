@@ -250,6 +250,9 @@ func (s *Service) List(ctx context.Context, k *Kind, r ListRequest) (ListResult,
 	if q.Sort != nil && !k.Caps.Sort {
 		return ListResult{}, scim.Errorf(scim.ErrInvalidValue, "sorting is not supported for %s", k.Type.Name)
 	}
+	if q.Sort != nil && undescribed(q.Sort.By) {
+		q.Sort = nil // every resource ties: the default order
+	}
 	out := ListResult{StartIndex: q.StartIndex}
 	folded, always, never := foldOwned(q.Filter, k.Type, r.Location)
 	switch {

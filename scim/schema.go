@@ -86,6 +86,7 @@ type Attribute struct {
 	// Default is the value a new resource gets when the request has none,
 	// such as true for a user's active. It is applied on create, for every
 	// caller, and is not published in /Schemas.
+	// Only a top-level attribute of the core schema may have one.
 	Default any
 }
 

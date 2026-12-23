@@ -27,7 +27,8 @@ type Kind struct {
 	Members scim.MemberStore // nil unless the backend set Backend.Members
 	Caps    scim.Capabilities
 	// Scope names what the resources of this kind are unique within: the
-	// mount, and for a per-caller mount the caller's tenant. Two kinds with
+	// mount, and for a per-caller mount the caller's tenant, or its subject
+	// when it has no tenant. Two kinds with
 	// one scope and one type share a queue per resource id.
 	Scope string
 }

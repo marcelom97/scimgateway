@@ -23,12 +23,15 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/marcelom97/scimgateway/v2/auth"
+	"github.com/marcelom97/scimgateway/v2/internal/quirk"
+	"github.com/marcelom97/scimgateway/v2/internal/schema"
 	"github.com/marcelom97/scimgateway/v2/internal/server"
 	"github.com/marcelom97/scimgateway/v2/internal/service"
 	"github.com/marcelom97/scimgateway/v2/scim"
@@ -279,6 +282,9 @@ func validateShape(s scim.Shape) error {
 	if s.Members && s.Groups == nil {
 		return errors.New("the backend sets Members without Groups")
 	}
+	if s.Members && s.Groups.Type != nil && s.Groups.Type.Attr("members") == nil {
+		return errors.New("the backend sets Members and its GroupType has no members attribute")
+	}
 	if s.Users != nil && s.Users.Type != nil {
 		if err := narrowing(scim.UserType(), s.Users.Type); err != nil {
 			return fmt.Errorf("UserType: %w", err)
@@ -297,8 +303,9 @@ func validateShape(s scim.Shape) error {
 // built-in attributes: one the table adds would be accepted from clients
 // and dropped on its way to the store. And the rules that protect data are
 // not a backend's to relax: read-only stays read-only, and what is never
-// returned stays so. A backend may remove a row, make it read-only or
-// immutable, make it required, and register extensions.
+// returned stays so, and what is required stays required. A backend may
+// remove a row that is not required, make one read-only or immutable, make
+// it required, and register extensions.
 func narrowing(base, t *scim.ResourceType) error {
 	if t.Schema == nil || t.Name != base.Name || t.Endpoint != base.Endpoint || !strings.EqualFold(t.Schema.ID, base.Schema.ID) {
 		return fmt.Errorf("name, endpoint and schema id are fixed; start from scim.%sType()", base.Name)
@@ -327,9 +334,16 @@ func narrowing(base, t *scim.ResourceType) error {
 				return fmt.Errorf("attribute %s%s cannot be made never returned; remove it instead", path, a.Name)
 			case a.CaseExact != b.CaseExact:
 				return fmt.Errorf("attribute %s%s: caseExact cannot be changed", path, a.Name)
+			case b.Required && !a.Required:
+				return fmt.Errorf("attribute %s%s is required", path, a.Name)
 			}
 			if err := rows(path+a.Name+".", b.SubAttributes, a.SubAttributes); err != nil {
 				return err
+			}
+		}
+		for _, b := range base {
+			if b.Required && !slices.ContainsFunc(got, func(a *scim.Attribute) bool { return strings.EqualFold(a.Name, b.Name) }) {
+				return fmt.Errorf("attribute %s%s is required and cannot be removed", path, b.Name)
 			}
 		}
 		return nil
@@ -356,6 +370,40 @@ func narrowing(base, t *scim.ResourceType) error {
 			return errors.New("an extension needs a schema with a URN of its own as its id")
 		}
 		seen[strings.ToLower(e.Schema.ID)] = true
+	}
+	return defaults(t)
+}
+
+// defaults checks the Default column: only an attribute of the core schema
+// has one, and it is a value the attribute may hold. A wrong one would
+// otherwise refuse every POST that leaves the attribute out.
+func defaults(t *scim.ResourceType) error {
+	var none func(rows []*scim.Attribute) error
+	none = func(rows []*scim.Attribute) error {
+		for _, a := range rows {
+			if a.Default != nil {
+				return fmt.Errorf("attribute %s: only an attribute of the core schema may have a default", a.Name)
+			}
+			if err := none(a.SubAttributes); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, a := range t.Schema.Attributes {
+		if a.Default != nil {
+			if _, err := (schema.Options{Type: t, Quirks: quirk.Strict}).Value(a, a.Default, a.Name); err != nil {
+				return fmt.Errorf("the default of attribute %s: %w", a.Name, err)
+			}
+		}
+		if err := none(a.SubAttributes); err != nil {
+			return err
+		}
+	}
+	for _, e := range t.Extensions {
+		if err := none(e.Schema.Attributes); err != nil {
+			return err
+		}
 	}
 	return nil
 }

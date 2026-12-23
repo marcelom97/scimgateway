@@ -240,7 +240,11 @@ func (s *Server) kindsFor(ctx context.Context, m *Mount, caller auth.Principal) 
 	if shape.Members != m.Members {
 		return nil, scimerr.Contract("mount %q: the resolved backend's member store differs from the declared shape", m.Name)
 	}
-	return service.Bind(backend, m.Types, m.Caps, m.Name+"\x00"+caller.Tenant+"\x00"+caller.Subject), nil
+	scope := m.Name + "\x00" + caller.Tenant
+	if caller.Tenant == "" { // AllowNoTenant: the subject is all that tells callers apart
+		scope += "\x00" + caller.Subject
+	}
+	return service.Bind(backend, m.Types, m.Caps, scope), nil
 }
 
 // raw reads a body within the limit. The limit is enforced before the

@@ -90,7 +90,7 @@ func (i invalid) Authenticate(*http.Request) (Principal, error) {
 func (invalid) Schemes() []Scheme { return nil }
 
 // Check reports why an authenticator of this package cannot work: it is
-// nil, or a constructor was given an empty secret. Gateway.Mount calls it.
+// nil, or a constructor was given a secret that is empty or cannot match. Gateway.Mount calls it.
 // An authenticator of another package is not looked into; it is its own
 // author's to validate.
 func Check(a Authenticator) error {
@@ -190,6 +190,9 @@ func Tokens(tokens map[string]Principal) Authenticator {
 	for t, p := range tokens {
 		if strings.TrimSpace(t) == "" {
 			return invalid{errors.New("auth: a bearer token is empty")}
+		}
+		if t != strings.TrimSpace(t) {
+			return invalid{errors.New("auth: a bearer token starts or ends with white space, such as the line end of the file it was read from, and can never match")}
 		}
 		if p.Scheme == "" {
 			p.Scheme = "bearer"
@@ -295,8 +298,12 @@ func (f forTenant) Authenticate(r *http.Request) (Principal, error) {
 }
 
 // Func makes an Authenticator from a function and the schemes it stands
-// for, for JWT validation and other checks of your own.
+// for, for JWT validation and other checks of your own. Without a function
+// it refuses everything, and Mount rejects it.
 func Func(schemes []Scheme, authenticate func(r *http.Request) (Principal, error)) Authenticator {
+	if authenticate == nil {
+		return invalid{errors.New("auth: Func needs a function")}
+	}
 	return fn{schemes, authenticate}
 }
 

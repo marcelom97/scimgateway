@@ -359,44 +359,67 @@ func textOf(v any) (string, bool) {
 // attribute of an extension, or of a resource type the gateway has no
 // struct for. After it, nothing downstream can see such a value: not a
 // response, a filter, a sort, a hash, a comparison or a later Replace.
+//
+// Names compare without case (RFC 7643 section 2.1), and every spelling
+// goes: for these values this is the only line, because a test cannot see
+// that a store returns what is then removed.
 func StripNever(d doc.Doc, t *scim.ResourceType) {
-	strip := func(rows []*scim.Attribute, m map[string]any) {
-		for _, a := range rows {
-			if a.Returned == scim.ReturnedNever {
-				delete(m, a.Name)
+	stripNever(d, t.Schema.Attributes)
+	for _, e := range t.Extensions {
+		if !hasNever(e.Schema.Attributes) {
+			continue // most extensions: stays raw, costs nothing
+		}
+		for key, v := range d {
+			if !strings.EqualFold(key, e.Schema.ID) {
 				continue
 			}
-			for _, sub := range a.SubAttributes {
-				if sub.Returned != scim.ReturnedNever {
-					continue
-				}
-				switch v := m[a.Name].(type) {
-				case map[string]any:
-					delete(v, sub.Name)
-				case []any:
-					for _, e := range v {
-						if obj, ok := e.(map[string]any); ok {
-							delete(obj, sub.Name)
-						}
+			if raw, isRaw := v.(json.RawMessage); isRaw {
+				v, _ = doc.Decode(raw)
+			}
+			ext, isObject := v.(map[string]any)
+			if !isObject {
+				delete(d, key) // not extension data, and nothing here can tell what it holds
+				continue
+			}
+			stripNever(ext, e.Schema.Attributes)
+			d[key] = ext
+		}
+	}
+}
+
+func hasNever(rows []*scim.Attribute) bool {
+	for _, a := range rows {
+		if a.Returned == scim.ReturnedNever || hasNever(a.SubAttributes) {
+			return true
+		}
+	}
+	return false
+}
+
+func stripNever(m map[string]any, rows []*scim.Attribute) {
+	for _, a := range rows {
+		never := a.Returned == scim.ReturnedNever
+		if !never && !hasNever(a.SubAttributes) {
+			continue
+		}
+		for key, v := range m {
+			if !strings.EqualFold(key, a.Name) {
+				continue
+			}
+			if never {
+				delete(m, key)
+				continue
+			}
+			switch x := v.(type) {
+			case map[string]any:
+				stripNever(x, a.SubAttributes)
+			case []any:
+				for _, e := range x {
+					if obj, ok := e.(map[string]any); ok {
+						stripNever(obj, a.SubAttributes)
 					}
 				}
 			}
-		}
-	}
-	strip(t.Schema.Attributes, d)
-	for _, e := range t.Extensions {
-		never := false
-		for _, a := range e.Schema.Attributes {
-			never = never || a.Returned == scim.ReturnedNever
-			for _, sub := range a.SubAttributes {
-				never = never || sub.Returned == scim.ReturnedNever
-			}
-		}
-		if !never {
-			continue // most extensions: stays raw, costs nothing
-		}
-		if ext, ok := doc.Extension(d, e.Schema.ID); ok {
-			strip(e.Schema.Attributes, ext)
 		}
 	}
 }

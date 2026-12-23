@@ -4,8 +4,19 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/marcelom97/scimgateway/v2/internal/doc"
+	"github.com/marcelom97/scimgateway/v2/internal/eval"
 	"github.com/marcelom97/scimgateway/v2/scim"
 )
+
+// undescribed reports whether a path names a core attribute, or a
+// sub-attribute of one, that no schema row describes. The gateway never
+// stores such data, so it has no value. A store must not be asked about it:
+// one that searches its stored JSON could find something there, such as the
+// password hash v1 kept, for a backend that removed the password row.
+func undescribed(p scim.AttrPath) bool {
+	return p.Schema == "" && p.Name != "" && !p.Untyped && (!p.Attr.Known || p.Sub != "" && !p.SubAttr.Known)
+}
 
 // foldOwned answers the parts of a filter that are about attributes the
 // gateway sets and a store does not keep: meta.resourceType, schemas and
@@ -19,6 +30,8 @@ import (
 //   - schemas eq <the core URN> is true; schemas eq <an extension URN>
 //     means "has data for that extension", which the store can answer.
 //   - meta.location eq <url> names one id.
+//   - An attribute no schema describes has no value: the condition is what
+//     it is for a resource without the attribute, a constant.
 //
 // It returns the filter that is left for the store, or that the filter is
 // true for every resource of the kind, or for none.
@@ -73,11 +86,21 @@ func foldOwned(f scim.Filter, t *scim.ResourceType, location string) (rest scim.
 			return constant(n)
 		}
 		return scim.Not{Term: inner}, false, false
+	case scim.ValuePath:
+		if undescribed(x.Path) {
+			return constant(eval.Match(x, doc.Doc{}))
+		}
 	case scim.Present:
 		if owned(x.Path) != "" {
 			return constant(true)
 		}
+		if undescribed(x.Path) {
+			return constant(eval.Match(x, doc.Doc{}))
+		}
 	case scim.Compare:
+		if undescribed(x.Path) {
+			return constant(eval.Match(x, doc.Doc{}))
+		}
 		value, isString := x.Value.(string)
 		switch owned(x.Path) {
 		case "resourceType":

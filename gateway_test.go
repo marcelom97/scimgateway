@@ -142,12 +142,35 @@ func TestMountFailsClosed(t *testing.T) {
 				t.Extensions = append(t.Extensions, scim.SchemaExtension{Schema: &scim.Schema{ID: "acme"}})
 			}), auth.None())
 		},
+		"a required attribute made optional": func() error {
+			return gw.Mount("a", withType(func(t *scim.ResourceType) { t.Attr("userName").Required = false }), auth.None())
+		},
+		"a required attribute removed": func() error {
+			return gw.Mount("a", withType(func(t *scim.ResourceType) { t.Remove("userName") }), auth.None())
+		},
+		"a default of the wrong type": func() error {
+			return gw.Mount("a", withType(func(t *scim.ResourceType) { t.Attr("active").Default = "yes" }), auth.None())
+		},
+		"a default of the wrong type in an extension": func() error {
+			return gw.Mount("a", withType(func(t *scim.ResourceType) { t.Extensions[0].Schema.Attr("department").Default = 7 }), auth.None())
+		},
+		"a member store without the members attribute": func() error {
+			b := scimtest.NewMemoryBackend().Backend()
+			b.Members, b.GroupType = fakeMembers{}, scim.GroupType()
+			b.GroupType.Remove("members")
+			return gw.Mount("a", b, auth.None())
+		},
+		// The request's token is trimmed, so these could never match
+		"Bearer with a line end":     func() error { return gw.Mount("a", good, auth.Bearer("token\n")) },
+		"Bearer with a space before": func() error { return gw.Mount("a", good, auth.Bearer(" token")) },
+		"Func without a function":    func() error { return gw.Mount("a", good, auth.Func(nil, nil)) },
 		"another endpoint": func() error {
 			return gw.Mount("a", withType(func(t *scim.ResourceType) { t.Endpoint = "/Schemas" }), auth.None())
 		},
 	} {
-		if err := mount(); err == nil {
-			t.Errorf("%s: mounted", name)
+		// "taken" would be the name of a bad mount that went through before
+		if err := mount(); err == nil || strings.Contains(err.Error(), "is taken") {
+			t.Errorf("%s: not refused (%v)", name, err)
 		}
 	}
 	// What a backend may do: remove, tighten, require, extend
