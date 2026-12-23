@@ -347,8 +347,8 @@ func SetExtension(extensions *map[string]json.RawMessage, urn string, v any) err
 // what is stored", as with the password.
 //
 // It is for a store that keeps an extension as one document. A store that
-// has a column for such a value leaves the column alone instead. In a list,
-// the objects are matched by their "value".
+// has a column for such a value leaves the column alone instead. Such a
+// value is never in a list: no backend with such a schema can be mounted.
 func KeepNeverReturned(t *ResourceType, stored map[string]json.RawMessage, next *map[string]json.RawMessage) error {
 	if t == nil {
 		return nil
@@ -404,26 +404,7 @@ func keepNever(rows []*Attribute, stored, next map[string]json.RawMessage) (chan
 			if now == nil {
 				next[key], changed = was, true
 			}
-		case !holdsNever(a.SubAttributes):
-		case a.MultiValued:
-			var old, list []map[string]json.RawMessage
-			if now == nil || json.Unmarshal(was, &old) != nil || json.Unmarshal(now, &list) != nil {
-				continue
-			}
-			merged := false
-			for _, object := range list {
-				_, value := find(object, "value")
-				for _, o := range old {
-					if _, v := find(o, "value"); object != nil && v != nil && bytes.Equal(v, value) {
-						merged = keepNever(a.SubAttributes, o, object) || merged
-						break
-					}
-				}
-			}
-			if merged {
-				next[key], _ = json.Marshal(list)
-				changed = true
-			}
+		case a.MultiValued || !holdsNever(a.SubAttributes):
 		default:
 			var old, object map[string]json.RawMessage
 			if json.Unmarshal(was, &old) != nil || now != nil && json.Unmarshal(now, &object) != nil {

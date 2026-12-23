@@ -61,12 +61,13 @@ func (s vaultStore) List(ctx context.Context, q scim.Query) (scim.Page[scim.User
 func TestNeverReturnedInAnySpelling(t *testing.T) {
 	lower := strings.ToLower(vaultURN)
 	for name, extensions := range map[string]map[string]json.RawMessage{
-		"as the schema has it":    {vaultURN: json.RawMessage(`{"apiKey":"s3cr3t","hint":"blue","login":{"pin":"s3cr3t","user":"b"},"keys":[{"pin":"s3cr3t","label":"k"}]}`)},
+		"as the schema has it":    {vaultURN: json.RawMessage(`{"apiKey":"s3cr3t","hint":"blue","login":{"pin":"s3cr3t","user":"b"}}`)},
 		"lower case":              {vaultURN: json.RawMessage(`{"apikey":"s3cr3t","hint":"blue","login":{"pin":"s3cr3t"}}`)},
 		"upper case":              {vaultURN: json.RawMessage(`{"APIKEY":"s3cr3t","hint":"blue"}`)},
 		"two spellings at once":   {vaultURN: json.RawMessage(`{"apiKey":"x","ApiKey":"s3cr3t","hint":"blue"}`)},
 		"a sub-attribute":         {vaultURN: json.RawMessage(`{"hint":"blue","Login":{"PIN":"s3cr3t","user":"b"}}`)},
-		"in a list":               {vaultURN: json.RawMessage(`{"hint":"blue","Keys":[{"Pin":"s3cr3t","label":"k"}]}`)},
+		"a list for the object":   {vaultURN: json.RawMessage(`{"hint":"blue","Login":[{"Pin":"s3cr3t","user":"b"}]}`)},
+		"a text for the object":   {vaultURN: json.RawMessage(`{"hint":"blue","login":"s3cr3t"}`)},
 		"the URN in another case": {lower: json.RawMessage(`{"apiKey":"s3cr3t","hint":"blue"}`)},
 		"the URN in two cases":    {vaultURN: json.RawMessage(`{"hint":"blue"}`), lower: json.RawMessage(`{"apiKey":"s3cr3t","hint":"blue"}`)},
 	} {
@@ -76,7 +77,6 @@ func TestNeverReturnedInAnySpelling(t *testing.T) {
 			{Name: "apiKey", Type: scim.String, Mutability: scim.WriteOnly, Returned: scim.ReturnedNever},
 			{Name: "hint", Type: scim.String},
 			{Name: "login", Type: scim.Complex, SubAttributes: []*scim.Attribute{pin, {Name: "user", Type: scim.String}}},
-			{Name: "keys", Type: scim.Complex, MultiValued: true, SubAttributes: []*scim.Attribute{pin, {Name: "label", Type: scim.String}}},
 		}}})
 		gw := newGateway(t, nil)
 		store := vaultStore{scimtest.NewMemoryBackend().Users, extensions}

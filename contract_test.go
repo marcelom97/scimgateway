@@ -30,7 +30,6 @@ func secretsType() *scim.ResourceType {
 		never("apiKey"), pin,
 		{Name: "hint", Type: scim.String},
 		{Name: "door", Type: scim.Complex, SubAttributes: []*scim.Attribute{{Name: "floor", Type: scim.String}, never("code")}},
-		{Name: "safes", Type: scim.Complex, MultiValued: true, SubAttributes: []*scim.Attribute{{Name: "value", Type: scim.String}, {Name: "size", Type: scim.String}, never("code")}},
 	}}})
 	return t
 }
@@ -66,7 +65,7 @@ func TestNeverReturnedValuesSurviveOtherWrites(t *testing.T) {
 	gw := openGateway(t, backend, scimgateway.Limits{})
 
 	created := call(gw, "POST", "/hr/Users", `{"userName":"u","`+secretsURN+`":{"apiKey":"s3cr3t","pin":"1234","hint":"blue",
-		"door":{"floor":"2","code":"d00r"},"safes":[{"value":"a","code":"c0de-a"},{"value":"b","code":"c0de-b"}]}}`)
+		"door":{"floor":"2","code":"d00r"}}}`)
 	id, _ := created.body["id"].(string)
 	stored := func() string {
 		u, err := memory.Users.Get(context.Background(), id, scim.GetOptions{})
@@ -77,7 +76,7 @@ func TestNeverReturnedValuesSurviveOtherWrites(t *testing.T) {
 		data, _ := json.Marshal(ext)
 		return string(data)
 	}
-	secrets := []string{`"apiKey":"s3cr3t"`, `"pin":"1234"`, `"code":"d00r"`, `"code":"c0de-a"`, `"code":"c0de-b"`}
+	secrets := []string{`"apiKey":"s3cr3t"`, `"pin":"1234"`, `"code":"d00r"`}
 	check := func(what string, code int, body string, wantSecrets []string) {
 		t.Helper()
 		if code != 200 && code != 201 {
@@ -103,8 +102,7 @@ func TestNeverReturnedValuesSurviveOtherWrites(t *testing.T) {
 		{"PATCH", patch(`{"op":"replace","path":"title","value":"t"}`)},
 		{"PATCH", patch(`{"op":"replace","path":"` + secretsURN + `:hint","value":"red"}`)},
 		{"PATCH", patch(`{"op":"replace","path":"` + secretsURN + `:door.floor","value":"3"}`)},
-		{"PATCH", patch(`{"op":"add","path":"` + secretsURN + `:safes","value":[{"value":"c"}]}`)},
-		{"PUT", `{"userName":"u","` + secretsURN + `":{"hint":"green","door":{"floor":"4"},"safes":[{"value":"b"},{"value":"a"}]}}`},
+		{"PUT", `{"userName":"u","` + secretsURN + `":{"hint":"green","door":{"floor":"4"}}}`},
 	} {
 		got := call(gw, r.method, "/hr/Users/"+id, r.body)
 		check(r.method+" "+r.body, got.Code, got.Body.String(), secrets)
@@ -114,7 +112,7 @@ func TestNeverReturnedValuesSurviveOtherWrites(t *testing.T) {
 	}
 	// a client that does not know the extension
 	got := call(gw, "PUT", "/hr/Users/"+id, `{"userName":"u"}`)
-	check("PUT without the extension", got.Code, got.Body.String(), secrets[:3])
+	check("PUT without the extension", got.Code, got.Body.String(), secrets)
 
 	// what is left of the extension is not returned, so there is none
 	for _, path := range []string{"/hr/Users/" + id, "/hr/Users"} {
@@ -290,4 +288,110 @@ func (s smuggles) List(ctx context.Context, q scim.Query) (scim.Page[scim.User],
 		s.add(u)
 	}
 	return page, err
+}
+
+// "Keep" is all an absent value can say, so a request that wants one gone is
+// refused, however it says so
+func TestNeverReturnedValuesCannotBeCleared(t *testing.T) {
+	memory := scimtest.NewMemoryBackend()
+	memory.UserType = secretsType()
+	gw := openGateway(t, memory.Backend(), scimgateway.Limits{})
+	created := call(gw, "POST", "/hr/Users", `{"userName":"u","password":"p4ss","`+secretsURN+`":{"apiKey":"s3cr3t","door":{"floor":"2","code":"d00r"}}}`)
+	id, _ := created.body["id"].(string)
+	for _, path := range []string{"password", secretsURN + ":apiKey", secretsURN + ":door.code"} {
+		for _, op := range []string{`"op":"remove"`, `"op":"replace","value":null`, `"op":"replace","value":""`, `"op":"add","value":""`, `"op":"replace"`} {
+			got := call(gw, "PATCH", "/hr/Users/"+id, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"path":"`+path+`",`+op+`}]}`)
+			if got.Code != 400 || got.body["scimType"] != "invalidValue" {
+				t.Errorf("%s of %s: %d %s", op, path, got.Code, got.Body)
+			}
+		}
+	}
+}
+
+// A value that is required and never returned is required of a new resource.
+// Of a stored one the gateway cannot tell, and a write that leaves it alone
+// is not at fault.
+func TestRequiredAndNeverReturned(t *testing.T) {
+	typ := secretsType()
+	typ.Attr("password").Required = true
+	secrets := &typ.Extensions[len(typ.Extensions)-1]
+	secrets.Required = true
+	for _, a := range secrets.Schema.Attributes {
+		a.Required = a.Name == "apiKey"
+	}
+	memory := scimtest.NewMemoryBackend()
+	memory.UserType = typ
+	gw := openGateway(t, memory.Backend(), scimgateway.Limits{})
+	for _, body := range []string{`{"userName":"u","password":"p"}`, `{"userName":"u","password":"p","` + secretsURN + `":{"hint":"h"}}`, `{"userName":"u","` + secretsURN + `":{"apiKey":"k"}}`} {
+		if got := call(gw, "POST", "/hr/Users", body); got.Code != 400 {
+			t.Errorf("POST %s: %d %s", body, got.Code, got.Body)
+		}
+	}
+	created := call(gw, "POST", "/hr/Users", `{"userName":"u","password":"p","`+secretsURN+`":{"apiKey":"k"}}`)
+	if created.Code != 201 {
+		t.Fatalf("%d %s", created.Code, created.Body)
+	}
+	id, _ := created.body["id"].(string)
+	for _, r := range [][2]string{
+		{"PATCH", `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"title","value":"t"}]}`},
+		{"PATCH", `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"add","path":"` + secretsURN + `:hint","value":"h"}]}`},
+		{"PUT", `{"userName":"u","` + secretsURN + `":{"hint":"i"}}`},
+	} {
+		if got := call(gw, r[0], "/hr/Users/"+id, r[1]); got.Code != 200 {
+			t.Errorf("%s %s: %d %s", r[0], r[1], got.Code, got.Body)
+		}
+	}
+	// It holds a hint now, which the gateway can see: to leave it out is to remove it
+	if got := call(gw, "PUT", "/hr/Users/"+id, `{"userName":"u"}`); got.Code != 400 {
+		t.Errorf("PUT without the required extension: %d %s", got.Code, got.Body)
+	}
+}
+
+// Names compare without case, so a body can name one attribute twice. The
+// schema's own spelling wins, and one request has one outcome.
+func TestCollidingNamesHaveOneOutcome(t *testing.T) {
+	const enterprise = scim.SchemaEnterpriseUser
+	for _, c := range []struct{ body, path, want string }{
+		{`"displayName":"a","DisplayName":"b"`, "displayName", "a"},
+		{`"DISPLAYNAME":"b","displayName":"a","displayname":"c"`, "displayName", "a"},
+		{`"displayName":"a","` + scim.SchemaUser + `":{"displayName":"b"}`, "displayName", "a"},
+		{`"name":{"givenName":"a","GivenName":"b"}`, "name.givenName", "a"},
+		{`"` + enterprise + `":{"department":"a","Department":"b"}`, enterprise + " department", "a"},
+		{`"` + enterprise + `":{"costCenter":"a","costcenter":"b"}`, enterprise + " costCenter", "a"},
+		{`"emails":[{"value":"a@x.example","VALUE":"b@x.example"}]`, "emails", "[map[value:a@x.example]]"},
+	} {
+		for range 25 {
+			gw := openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{})
+			check := func(how string, got reply) {
+				t.Helper()
+				v := any(got.body)
+				keys := strings.Split(c.path, ".")
+				if strings.HasPrefix(c.path, "urn:") {
+					keys = strings.Split(c.path, " ")
+				}
+				for _, key := range keys {
+					object, _ := v.(map[string]any)
+					v = object[key]
+				}
+				if fmt.Sprint(v) != c.want {
+					t.Fatalf("%s %s: %v, want %s (%d)", how, c.body, v, c.want, got.Code)
+				}
+			}
+			check("POST", call(gw, "POST", "/hr/Users", `{"userName":"u",`+c.body+`}`))
+			other := call(gw, "POST", "/hr/Users", `{"userName":"v"}`)
+			id, _ := other.body["id"].(string)
+			check("PATCH", call(gw, "PATCH", "/hr/Users/"+id, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","value":{`+c.body+`}}]}`))
+			check("PUT", call(gw, "PUT", "/hr/Users/"+id, `{"userName":"v",`+c.body+`}`))
+		}
+	}
+	// A path as a key, beside the attribute it is a part of, is applied after it
+	for range 25 {
+		gw := openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{})
+		created := call(gw, "POST", "/hr/Users", `{"userName":"u"}`)
+		id, _ := created.body["id"].(string)
+		got := call(gw, "PATCH", "/hr/Users/"+id, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","value":{"name.givenName":"b","name":{"givenName":"a","familyName":"f"}}}]}`)
+		if name := fmt.Sprint(got.body["name"]); name != "map[familyName:f givenName:b]" {
+			t.Fatalf("%s", name)
+		}
+	}
 }

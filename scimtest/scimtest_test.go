@@ -2,9 +2,12 @@ package scimtest_test
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -638,6 +641,19 @@ func (s unversioned[T]) List(ctx context.Context, q scim.Query) (scim.Page[T], e
 	return page, err
 }
 
+// bareMembers returns no more of a member than its id
+type bareMembers struct{ groups }
+
+func (g bareMembers) Get(ctx context.Context, id string, o scim.GetOptions) (*scim.Group, error) {
+	got, err := g.groups.Get(ctx, id, o)
+	if got != nil {
+		for i, m := range got.Members {
+			got.Members[i] = scim.MemberRef{Value: m.Value}
+		}
+	}
+	return got, err
+}
+
 type unversionedMembers struct{ scim.MemberStore }
 
 func (m unversionedMembers) ChangeMembers(ctx context.Context, id string, c scim.MemberChange) (*scim.Group, error) {
@@ -732,6 +748,57 @@ func TestTheKitPassesCorrectBackends(t *testing.T) {
 				return nil
 			}}
 		}),
+	}
+	hr := func(required bool, attributes ...*scim.Attribute) *scim.ResourceType {
+		typ := scim.UserType()
+		typ.Extensions = append(typ.Extensions, scim.SchemaExtension{Required: required, Schema: &scim.Schema{ID: secretURN, Name: "HR", Attributes: attributes}})
+		return typ
+	}
+	backends["manager is a foreign key"] = usersOf(nil, func(b users) users {
+		return hooked{users: b, write: func(_ string, u *scim.User) error {
+			e, _, _ := scim.Extension[scim.EnterpriseUser](u.Extensions, scim.SchemaEnterpriseUser)
+			if e.Manager == nil || e.Manager.Value == "" {
+				return nil
+			}
+			if _, err := b.Get(context.Background(), e.Manager.Value, scim.GetOptions{}); err != nil {
+				return scim.Errorf(scim.ErrInvalidValue, "no such manager")
+			}
+			return nil
+		}}
+	})
+	backends["certificates are parsed"] = usersOf(nil, func(b users) users {
+		return hooked{users: b, write: func(_ string, u *scim.User) error {
+			for _, c := range u.X509Certificates {
+				der, err := base64.StdEncoding.DecodeString(c.Value)
+				if err == nil {
+					_, err = x509.ParseCertificate(der)
+				}
+				if err != nil {
+					return scim.Errorf(scim.ErrInvalidValue, "not a certificate: %v", err)
+				}
+			}
+			return nil
+		}}
+	})
+	backends["times are returned in another zone"] = usersOf(hr(false, &scim.Attribute{Name: "hired", Type: scim.DateTime}, &scim.Attribute{Name: "shift", Type: scim.Complex, MultiValued: true, SubAttributes: []*scim.Attribute{{Name: "from", Type: scim.DateTime}}}), func(b users) users {
+		return hooked{users: b, out: func(u *scim.User) {
+			if raw, ok := u.Extensions[secretURN]; ok {
+				u.Extensions[secretURN] = regexp.MustCompile(`"([-0-9]+)T03:([0-9:]+)Z"`).ReplaceAll(raw, []byte(`"${1}T05:${2}+02:00"`))
+			}
+		}}
+	})
+	backends["a required extension with a value that is never returned"] = usersOf(hr(true, &scim.Attribute{Name: "hint", Type: scim.String}, &scim.Attribute{Name: "apiKey", Type: scim.String, Required: true, Returned: scim.ReturnedNever}), func(b users) users {
+		return hooked{users: b, write: func(_ string, u *scim.User) error {
+			if len(u.Extensions[secretURN]) == 0 {
+				return scim.Errorf(scim.ErrInvalidValue, "the extension is required")
+			}
+			return nil
+		}}
+	})
+	backends["member rows without a display name"] = func() scim.Backend {
+		b := sqlish.Open().For("acme")
+		b.Groups = bareMembers{b.Groups}
+		return b
 	}
 	for _, most := range []int{1, 2, 3, 5, 8} {
 		backends[fmt.Sprintf("pages of at most %d", most)] = usersOf(nil, func(b users) users {
@@ -880,4 +947,22 @@ func (m replaceReturns) Replace(ctx context.Context, id string, u *scim.User, o 
 		return nil, err
 	}
 	return m.out(stored), nil
+}
+
+// A backend the gateway would refuse has one finding, which says why. Its
+// stores are not blamed for what no request can reach.
+func TestTheKitReportsWhatCannotBeMounted(t *testing.T) {
+	typ := scim.UserType()
+	typ.Extensions = append(typ.Extensions, scim.SchemaExtension{Schema: &scim.Schema{ID: secretURN, Name: "Secret", Attributes: []*scim.Attribute{
+		{Name: "pins", Type: scim.String, MultiValued: true, Returned: scim.ReturnedNever},
+	}}})
+	for name, backend := range map[string]func() scim.Backend{
+		"a schema":   func() scim.Backend { return scim.Backend{Users: scimtest.NewMemoryBackend().Users, UserType: typ} },
+		"no backend": func() scim.Backend { return scim.Backend{} },
+	} {
+		got := scimtest.Check(backend, scimtest.WithoutPasswordCheck())
+		if len(got) != 1 || got[0].Check != "the gateway serves the backend" {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
 }

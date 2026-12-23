@@ -382,8 +382,38 @@ func narrowing(base, t *scim.ResourceType) error {
 			return errors.New("an extension needs a schema with a URN of its own as its id")
 		}
 		seen[strings.ToLower(e.Schema.ID)] = true
+		if err := hidden(e.Schema.Attributes, e.Schema.ID+":"); err != nil {
+			return err
+		}
 	}
 	return defaults(t)
+}
+
+// hidden checks where a value that is never returned stands. The gateway does
+// not see such a value, so when it writes a resource back it can only leave
+// it out, which tells the store to keep it. That is clear for one plain
+// value. In a list nothing says which object it belongs to, an add cannot
+// append to a list nobody can read, and an object with one part set looks
+// like an object with one part.
+func hidden(rows []*scim.Attribute, path string) error {
+	for _, a := range rows {
+		switch never := hasNever(a.SubAttributes); {
+		case a.Returned == scim.ReturnedNever && a.Type == scim.Complex:
+			return fmt.Errorf("attribute %s%s: an object cannot be never returned; say so of its sub-attributes", path, a.Name)
+		case a.MultiValued && (never || a.Returned == scim.ReturnedNever):
+			return fmt.Errorf("attribute %s%s: a list, or a value in a list, cannot be never returned", path, a.Name)
+		}
+		if err := hidden(a.SubAttributes, path+a.Name+"."); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func hasNever(rows []*scim.Attribute) bool {
+	return slices.ContainsFunc(rows, func(a *scim.Attribute) bool {
+		return a.Returned == scim.ReturnedNever || hasNever(a.SubAttributes)
+	})
 }
 
 // defaults checks the Default column: only an attribute of the core schema

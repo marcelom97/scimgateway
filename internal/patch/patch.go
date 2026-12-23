@@ -157,9 +157,9 @@ func Decode(body []byte, o Options) ([]Op, error) {
 		if !writable(path.AttrPath) {
 			return nil, scim.Errorf(scimerr.ErrMutability, "operation %d: attribute %s is read-only", i+1, path.AttrPath)
 		}
-		if leaf := path.Leaf(); ops[i].Kind == Remove && leaf.Known && (leaf.Mutability == scim.WriteOnly || leaf.Returned == scim.ReturnedNever) {
+		if leaf := path.Leaf(); leaf.Known && (leaf.Mutability == scim.WriteOnly || leaf.Returned == scim.ReturnedNever) && (ops[i].Kind == Remove || doc.Empty(ops[i].Value) || ops[i].Value == "") {
 			// "no password" cannot be stored: an absent one means "keep"
-			return nil, scim.Errorf(scim.ErrInvalidValue, "operation %d: %s cannot be removed; replace it", i+1, path.AttrPath)
+			return nil, scim.Errorf(scim.ErrInvalidValue, "operation %d: %s cannot be removed; replace it with a new value", i+1, path.AttrPath)
 		}
 		ops[i].Path = &path
 	}
@@ -243,6 +243,7 @@ func (o Options) plain(value any) any {
 	id := o.Type.Schema.ID
 	isCore := func(key string) bool { return len(key) >= len(id) && strings.EqualFold(key[:len(id)], id) }
 	out, core := make(map[string]any, len(values)), map[string]any{}
+	put := func(into map[string]any, name string, v any) { o.put(into, "", name, v) }
 	for _, key := range slices.Sorted(maps.Keys(values)) { // sorted: two spellings of one name have one outcome
 		v, name, under := values[key], strings.TrimSpace(key), false
 		for isCore(name) && len(name) > len(id) && name[len(id)] == ':' {
@@ -252,20 +253,36 @@ func (o Options) plain(value any) any {
 		switch {
 		case isCore(name) && len(name) == len(id) && isObject:
 			for k, e := range o.plain(inner).(map[string]any) {
-				core[k] = e
+				put(core, k, e)
 			}
 		case under:
-			core[name] = v
+			put(core, name, v)
 		default:
-			out[name] = v
+			put(out, name, v)
 		}
 	}
 	for k, v := range core {
-		if _, has := out[k]; !has {
+		if !slices.ContainsFunc(slices.Collect(maps.Keys(out)), func(have string) bool { return strings.EqualFold(have, k) }) {
 			out[k] = v
 		}
 	}
 	return out
+}
+
+// put adds a member of an object to into. Names compare without case, so an
+// object can name one attribute twice: the schema's own spelling wins, and
+// otherwise the one that was put first.
+func (o Options) put(into map[string]any, urn, name string, v any) {
+	for other := range into {
+		if strings.EqualFold(other, name) {
+			if row, _, known := o.Type.Lookup(urn, name, ""); !known || name != row.Name {
+				return
+			}
+			delete(into, other)
+			break
+		}
+	}
+	into[name] = v
 }
 
 // count is the number of values in a decoded value: the elements of a list,
@@ -438,7 +455,8 @@ func (a *applier) pathless(op Op) error {
 		return scim.Errorf(scim.ErrInvalidValue, "an operation without a path needs an object as its value")
 	}
 	tolerant := a.o.Quirks.Has(quirk.UnknownAttribute)
-	for key, v := range values {
+	for _, key := range slices.Sorted(maps.Keys(values)) { // "name" before "name.givenName"
+		v := values[key]
 		path, urn, err := a.o.locate(key, v, true)
 		if err != nil {
 			if tolerant { // a key that is no path names nothing: ignored, as v1.2.0 settled
@@ -477,7 +495,11 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 		if !ok {
 			return scim.Errorf(scim.ErrInvalidValue, "an extension needs an object as its value")
 		}
-		for k, v := range members {
+		named := make(map[string]any, len(members))
+		for _, k := range slices.Sorted(maps.Keys(members)) {
+			a.o.put(named, p.Schema, k, members[k])
+		}
+		for k, v := range named {
 			if err := a.at(kind, scim.Path{AttrPath: a.bind(p.Schema, k, "")}, v); err != nil {
 				return err
 			}

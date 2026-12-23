@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	scimgateway "github.com/marcelom97/scimgateway/v2"
 	"github.com/marcelom97/scimgateway/v2/auth"
@@ -128,6 +129,9 @@ func newConfig(opts []Option) *config {
 func Check(newBackend func() scim.Backend, opts ...Option) []Finding {
 	c := newConfig(opts)
 	b := newBackend()
+	if _, err := scimgateway.NewHandler(b, auth.None(), scimgateway.Options{BaseURL: "https://scim.example.com"}); err != nil {
+		return []Finding{{"the gateway serves the backend", err.Error()}}
+	}
 	var out []Finding
 	if b.Users != nil {
 		s := userSubject(b)
@@ -177,6 +181,19 @@ func (s subject[T]) version(r *T) string {
 		return meta.Version
 	}
 	return ""
+}
+
+// linked gives a new state a manager the store holds: it may have a foreign
+// key there
+func (s subject[T]) linked(ctx context.Context, d doc.Doc, n int) doc.Doc {
+	enterprise, _ := d[scim.SchemaEnterpriseUser].(map[string]any)
+	if manager, ok := enterprise["manager"].(map[string]any); ok {
+		created, err := s.store.Create(ctx, s.make(n))
+		if id, _ := s.head(created); err == nil && id != "" {
+			manager["value"] = id
+		}
+	}
+	return d
 }
 
 // ids are the ids of resources, in order
@@ -245,6 +262,8 @@ var samples = map[string]string{
 	"userName": "kit.full%d@example.com", "emails.value": "kit.full%d@example.com", "phoneNumbers.value": "+30 210 00000%02d",
 	"profileUrl": "https://example.com/kit/%d", "photos.value": "https://example.com/kit/%d.jpg",
 	"locale": "en-US", "preferredLanguage": "en", "timezone": "Europe/Athens", "addresses.country": "GR",
+	// A certificate for the name "kit", made for this; its key was never kept
+	"x509Certificates.value": "MIIBETCBxKADAgECAhQ83zPoaoH0XoeE1OcWEKGGxbSG9zAFBgMrZXAwDjEMMAoGA1UEAwwDa2l0MCAXDTI2MTIyMzE5NDgyNloYDzIxMjYxMTI5MTk0ODI2WjAOMQwwCgYDVQQDDANraXQwKjAFBgMrZXADIQAqWGe9EYl7bNY7KDerxtoRSekaUtFUbFnTyq1+cnARSqMyMDAwHQYDVR0OBBYEFFDd3fpEOIrXgh9nnlEYSt/ZHHqFMA8GA1UdEwEB/wQFMAMBAf8wBQYDK2VwA0EA9CLuO5fEMNshaoD/FIKlhIDNaSDidpShC7u6fEFNhPIeFSUmbMmhZbXkfiUuUrX7LTAX2FLF05Dyyx/bLu/tDA==",
 }
 
 func sample(a *scim.Attribute, path string, n int) any {
@@ -271,12 +290,12 @@ func sample(a *scim.Attribute, path string, n int) any {
 		v = json.Number(fmt.Sprintf("%d.5", n))
 	case a.Type == scim.DateTime:
 		v = fmt.Sprintf("2024-01-02T03:04:%02dZ", n)
-	case a.Type == scim.Binary:
-		v = "a2l0"
 	case samples[path] != "":
 		if v = samples[path]; strings.Contains(samples[path], "%") {
 			v = fmt.Sprintf(samples[path], n)
 		}
+	case a.Type == scim.Binary:
+		v = "a2l0"
 	case len(a.CanonicalValues) > 0:
 		v = a.CanonicalValues[0]
 	case a.Type == scim.Reference:
@@ -709,7 +728,7 @@ func missing(want, have doc.Doc) (out []string) {
 			if !slices.Equal(memberIDs(v), memberIDs(have[key])) {
 				out = append(out, "attribute "+key)
 			}
-		case doc.Equal(v, have[key]):
+		case same(v, have[key]):
 		case strings.HasPrefix(key, "urn:"):
 			out = append(out, "extension "+key)
 		default:
@@ -718,6 +737,41 @@ func missing(want, have doc.Doc) (out []string) {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// same is doc.Equal, but for the text of a time: a store may keep the
+// instant and return it in another zone or with other digits
+func same(a, b any) bool {
+	if raw, ok := a.(json.RawMessage); ok {
+		a, _ = doc.Decode(raw)
+	}
+	if raw, ok := b.(json.RawMessage); ok {
+		b, _ = doc.Decode(raw)
+	}
+	switch x := a.(type) {
+	case string:
+		y, isText := b.(string)
+		at, err := time.Parse(time.RFC3339Nano, x)
+		other, otherErr := time.Parse(time.RFC3339Nano, y)
+		return isText && x == y || err == nil && otherErr == nil && at.Equal(other)
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		for key := range y {
+			if _, has := x[key]; !has && !doc.Empty(y[key]) {
+				return false
+			}
+		}
+		for key, v := range x {
+			if !doc.Empty(v) && !same(v, y[key]) {
+				return false
+			}
+		}
+		return ok
+	case []any:
+		y, _ := b.([]any)
+		return slices.EqualFunc(x, y, same)
+	}
+	return doc.Equal(a, b)
 }
 
 func memberIDs(list any) []string {
@@ -769,7 +823,7 @@ func checkState[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 		}
 	}
 
-	everything := s.full(1)
+	everything := s.linked(ctx, s.full(1), 11)
 	created, err := s.store.Create(ctx, state(everything))
 	if errors.Is(err, scim.ErrInvalidValue) {
 		// The values of an extension the kit does not know are made up, and a
@@ -805,7 +859,7 @@ func checkState[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 		fail("create", "a resource with only what the type requires: %v", err)
 		return out
 	}
-	now := s.full(2)
+	now := s.linked(ctx, s.full(2), 12)
 	for key := range now {
 		if everything[key] == nil {
 			delete(now, key)
@@ -873,7 +927,7 @@ func checkNever[T inmem.Resource](c *config, s subject[T]) []Finding {
 		}
 		return secret, plain
 	}
-	first, err := s.codec.To(s.full(1))
+	first, err := s.codec.To(s.linked(ctx, s.full(1), 11))
 	if err != nil {
 		return nil
 	}
@@ -890,7 +944,9 @@ func checkNever[T inmem.Resource](c *config, s subject[T]) []Finding {
 	// that does not know the extension
 	bare := plain.Clone()
 	for _, e := range s.typ.Extensions {
-		delete(bare, e.Schema.ID)
+		if !e.Required { // the gateway refuses a PUT without it
+			delete(bare, e.Schema.ID)
+		}
 	}
 	for _, d := range []doc.Doc{plain, bare} {
 		next, _ := s.codec.To(d)
@@ -1210,7 +1266,7 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 		fail("a member change that changes nothing leaves the version", "version %q, then %q after adding a present member and %q after removing an absent one", v1.Meta.Version, again.Meta.Version, absent.Meta.Version)
 	}
 	for _, m := range read().Members {
-		if m.Value == "kit-a" && m.Display != "A as first stored" {
+		if m.Value == "kit-a" && m.Display != "" && m.Display != "A as first stored" { // a store need not keep it
 			fail("adding a member that is present changes nothing", "the stored member's display became %q", m.Display)
 		}
 	}

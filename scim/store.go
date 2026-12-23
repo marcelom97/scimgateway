@@ -41,6 +41,12 @@ import (
 // absent. [KeepNeverReturned] does that for a store that keeps an extension
 // as one document.
 //
+// "Keep" is all an absent value can say. So no request clears one: a PATCH
+// that names it and has no value for it is 400, and removing the object or
+// the extension around it removes what a client can see. And it is always
+// one plain value, alone or in an object that is not in a list; a schema
+// that says otherwise cannot be mounted.
+//
 // # Versions
 //
 // Every resource a store returns carries [Meta.Version], unless the store
@@ -65,8 +71,10 @@ import (
 //
 // Methods are called from many goroutines. The context is the request's and
 // is the same for every call one request makes. Within one process the
-// gateway runs the read-modify-write of one resource one request at a time;
-// the store's version check is what protects it across processes.
+// gateway runs the read-modify-write of one resource one request at a time,
+// as long as a request takes no more than a tenth of Limits.WriteTimeout;
+// the store's version check is what protects a slower one, and all of them
+// across processes.
 type Store[T any] interface {
 	// Get returns the resource with this id, or ErrNotFound.
 	//

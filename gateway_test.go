@@ -62,6 +62,13 @@ func (fakeMembers) ChangeMembers(context.Context, string, scim.MemberChange) (*s
 	return nil, scim.ErrNotSupported
 }
 
+// hides registers an extension with one attribute
+func hides(a *scim.Attribute) func(*scim.ResourceType) {
+	return func(t *scim.ResourceType) {
+		t.Extensions = append(t.Extensions, scim.SchemaExtension{Schema: &scim.Schema{ID: "urn:acme:params:scim:schemas:extension:x:2.0:User", Name: "X", Attributes: []*scim.Attribute{a}}})
+	}
+}
+
 // Mounting fails closed. Each of these was, in v1 or in the first version
 // of this design, a way to serve a backend by accident: without
 // authentication, with empty credentials, under another backend's name, or
@@ -116,6 +123,18 @@ func TestMountFailsClosed(t *testing.T) {
 		},
 		"id made writable": func() error {
 			return gw.Mount("a", withType(func(t *scim.ResourceType) { t.Attr("id").Mutability = scim.ReadWrite }), auth.None())
+		},
+		// The gateway never sees such a value, so it can only leave one out
+		// when it writes the rest back. That says "keep" of a single value;
+		// of a list, or of a part of an object, it would say something else.
+		"a never-returned value in a list": func() error {
+			return gw.Mount("a", withType(hides(&scim.Attribute{Name: "keys", Type: scim.Complex, MultiValued: true, SubAttributes: []*scim.Attribute{{Name: "value", Type: scim.String}, {Name: "pin", Type: scim.String, Returned: scim.ReturnedNever}}})), auth.None())
+		},
+		"a list that is never returned": func() error {
+			return gw.Mount("a", withType(hides(&scim.Attribute{Name: "pins", Type: scim.String, MultiValued: true, Returned: scim.ReturnedNever})), auth.None())
+		},
+		"an object that is never returned": func() error {
+			return gw.Mount("a", withType(hides(&scim.Attribute{Name: "secret", Type: scim.Complex, Returned: scim.ReturnedNever, SubAttributes: []*scim.Attribute{{Name: "key", Type: scim.String}}})), auth.None())
 		},
 		"groups made writable": func() error {
 			return gw.Mount("a", withType(func(t *scim.ResourceType) { t.Attr("groups").Mutability = scim.ReadWrite }), auth.None())

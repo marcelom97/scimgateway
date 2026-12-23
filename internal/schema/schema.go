@@ -10,6 +10,8 @@ package schema
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -44,8 +46,9 @@ func invalid(format string, args ...any) error {
 //   - schemas is not taken from the client: it is derived from the data.
 func Normalize(body map[string]any, o Options) (doc.Doc, error) {
 	t := o.Type
-	out := doc.Doc{}
-	for key, v := range body {
+	out, core := doc.Doc{}, doc.Doc{}
+	for _, key := range slices.Sorted(maps.Keys(body)) { // see put
+		v := body[key]
 		if doc.Empty(v) {
 			continue // null, [] and absent are the same
 		}
@@ -62,7 +65,7 @@ func Normalize(body map[string]any, o Options) (doc.Doc, error) {
 					return nil, err
 				}
 				for k, val := range inner {
-					out[k] = val
+					core[k] = val
 				}
 			case ext != nil:
 				m, err := o.attrs(obj, ext.Attributes, ext.ID+":")
@@ -70,7 +73,7 @@ func Normalize(body map[string]any, o Options) (doc.Doc, error) {
 					return nil, err
 				}
 				if len(m) > 0 {
-					out[ext.ID] = m
+					put(out, ext.ID, key, m)
 				}
 			case t.DropUnregistered:
 			case o.Quirks.Has(quirk.UnregisteredExtension):
@@ -94,7 +97,12 @@ func Normalize(body map[string]any, o Options) (doc.Doc, error) {
 			return nil, err
 		}
 		if !doc.Empty(val) {
-			out[attr.Name] = val
+			put(out, attr.Name, key, val)
+		}
+	}
+	for k, v := range core {
+		if _, has := out[k]; !has {
+			out[k] = v
 		}
 	}
 	if !o.Quirks.Has(quirk.UnknownSchemaURN) {
@@ -107,6 +115,16 @@ func Normalize(body map[string]any, o Options) (doc.Doc, error) {
 	}
 	SetSchemas(out, t)
 	return out, nil
+}
+
+// put stores what a client sent under key. Names compare without case, so a
+// body can hold one attribute under several: the schema's own spelling wins,
+// and otherwise the first in the order of the text. Go walks a map in a
+// different order each time; without a rule so would the outcome.
+func put(into map[string]any, name, key string, v any) {
+	if _, has := into[name]; !has || key == name {
+		into[name] = v
+	}
 }
 
 // SetSchemas derives schemas from the data a resource holds: the core
@@ -128,7 +146,8 @@ func SetSchemas(d doc.Doc, t *scim.ResourceType) {
 
 func (o Options) attrs(obj map[string]any, rows []*scim.Attribute, prefix string) (map[string]any, error) {
 	out := map[string]any{}
-	for key, v := range obj {
+	for _, key := range slices.Sorted(maps.Keys(obj)) {
+		v := obj[key]
 		if doc.Empty(v) {
 			continue
 		}
@@ -151,7 +170,7 @@ func (o Options) attrs(obj map[string]any, rows []*scim.Attribute, prefix string
 			return nil, err
 		}
 		if !doc.Empty(val) {
-			out[row.Name] = val
+			put(out, row.Name, key, val)
 		}
 	}
 	return out, nil
@@ -254,7 +273,8 @@ func Validate(d doc.Doc, t *scim.ResourceType) error { return ValidateChange(d, 
 // later change to that extension, also the change that repairs it. v1 kept
 // the enterprise extension as a map and checked nothing in it, so such
 // values are in real stores (scim/testdata/v1stored). Required attributes
-// are checked whatever prev holds.
+// are checked whatever prev holds, but for one that is never returned: the
+// store may hold it, and an absent one tells it to keep it.
 func ValidateChange(d, prev doc.Doc, t *scim.ResourceType) error {
 	strict := Options{Type: t, Quirks: quirk.Strict}
 	check := func(rows []*scim.Attribute, m, was map[string]any, prefix string) error {
@@ -262,6 +282,9 @@ func ValidateChange(d, prev doc.Doc, t *scim.ResourceType) error {
 			v, has := m[a.Name]
 			s, isString := v.(string)
 			if a.Required && (!has || doc.Empty(v) || isString && strings.TrimSpace(s) == "") {
+				if prev != nil && !has && a.Returned == scim.ReturnedNever {
+					continue
+				}
 				return invalid("attribute %s%s is required", prefix, a.Name)
 			}
 			if !has || a.Mutability == scim.ReadOnly {
@@ -285,6 +308,9 @@ func ValidateChange(d, prev doc.Doc, t *scim.ResourceType) error {
 	for _, e := range t.Extensions {
 		v, has := d[e.Schema.ID]
 		if e.Required && (!has || doc.Empty(v)) {
+			if prev != nil && doc.Empty(prev[e.Schema.ID]) && hasNever(e.Schema.Attributes) {
+				continue // it may hold what is never returned, and nothing else
+			}
 			return invalid("extension %s is required", e.Schema.ID)
 		}
 		if m, decoded := v.(map[string]any); decoded { // raw: the engine did not touch it
@@ -428,20 +454,8 @@ func stripNever(m map[string]any, rows []*scim.Attribute) {
 				if stripNever(x, a.SubAttributes); len(x) == 0 {
 					delete(m, key)
 				}
-			case []any:
-				left := make([]any, 0, len(x))
-				for _, e := range x {
-					obj, isObject := e.(map[string]any)
-					if isObject {
-						stripNever(obj, a.SubAttributes)
-					}
-					if !isObject || len(obj) > 0 {
-						left = append(left, e)
-					}
-				}
-				if m[key] = left; len(left) == 0 {
-					delete(m, key)
-				}
+			default: // not the object the schema describes, and nothing here can tell what it holds
+				delete(m, key)
 			}
 		}
 	}
