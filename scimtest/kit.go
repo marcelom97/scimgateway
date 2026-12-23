@@ -166,7 +166,46 @@ func Check(newBackend func() scim.Backend, opts ...Option) []Finding {
 	if b.Members != nil {
 		out = append(out, checkMembers(c, newBackend())...)
 	}
+	if b.Users != nil && b.Groups != nil {
+		out = append(out, checkDeletedMember(c, newBackend())...)
+	}
 	return out
+}
+
+// checkDeletedMember deletes a user who is in a group. The store may take
+// the user out of the group or leave the member as it is. When the group
+// reads differently afterwards, its version must differ too: a client that
+// asks with the old one is told that nothing changed.
+func checkDeletedMember(c *config, b scim.Backend) []Finding {
+	ctx := context.Background()
+	users, groups := userSubject(b), groupSubject(b)
+	if !writable(groups.typ, "members") {
+		return nil
+	}
+	u, err := b.Users.Create(ctx, users.make(1))
+	if err != nil || u == nil {
+		return nil // checkStore has reported it
+	}
+	g := groups.make(1)
+	g.Members = []scim.MemberRef{{Value: u.ID, Type: "User"}}
+	created, err := b.Groups.Create(ctx, g)
+	if err != nil || created == nil {
+		return nil
+	}
+	c.settle()
+	before, err := b.Groups.Get(ctx, created.ID, scim.GetOptions{})
+	if err != nil || before == nil || b.Users.Delete(ctx, u.ID, scim.DeleteOptions{}) != nil {
+		return nil
+	}
+	c.settle()
+	after, err := b.Groups.Get(ctx, created.ID, scim.GetOptions{})
+	if err != nil || after == nil {
+		return []Finding{{"Group/a group outlives its members", fmt.Sprintf("Get of a group whose only member was deleted returned %v", err)}}
+	}
+	if len(before.Members) != len(after.Members) && groups.version(before) == groups.version(after) && !b.Groups.Capabilities().NoVersions {
+		return []Finding{{"Group/a group that loses a deleted user has a new version", fmt.Sprintf("the group had %d members and has %d after its member was deleted, and still the version %q", len(before.Members), len(after.Members), groups.version(after))}}
+	}
+	return nil
 }
 
 // subject is one store and the few things the kit must know about its type.

@@ -142,8 +142,9 @@ type Store[T any] interface {
 
 	// Delete removes the resource, or returns ErrNotFound. With an expected
 	// version it behaves as Replace does. A store may remove references to
-	// the resource, such as the memberships of a deleted user; a database
-	// does it with a foreign key.
+	// the resource, such as the memberships of a deleted user. A group that
+	// loses a member this way changes its version, which a foreign key with
+	// ON DELETE CASCADE does not do by itself.
 	Delete(ctx context.Context, id string, o DeleteOptions) error
 
 	// Capabilities says what the store can do. It is constant for the life

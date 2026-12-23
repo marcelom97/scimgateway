@@ -332,8 +332,15 @@ func (u users) Replace(_ context.Context, id string, user *scim.User, o scim.Rep
 	return u.toUser(&next, false)
 }
 
-// Delete is DELETE FROM users WHERE tenant_id = $1 AND id = $2 [AND
-// version = $3]; the member rows go by ON DELETE CASCADE
+// Delete is, in one transaction,
+//
+//	DELETE FROM users WHERE tenant_id = $1 AND id = $2 [AND version = $3]
+//	DELETE FROM group_members WHERE tenant_id = $1 AND member_id = $2 RETURNING group_id
+//	UPDATE groups SET version = version + 1 WHERE tenant_id = $1 AND id = ANY($3)
+//
+// A foreign key with ON DELETE CASCADE would remove the member rows too, and
+// leave the groups with the version they had: a client that holds it would
+// be told that nothing changed.
 func (u users) Delete(_ context.Context, id string, o scim.DeleteOptions) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -349,6 +356,7 @@ func (u users) Delete(_ context.Context, id string, o scim.DeleteOptions) error 
 	for key, m := range u.members {
 		if m.tenant == u.tenant && m.value == id {
 			delete(u.members, key)
+			groups(u).write(u.groups[u.key(m.groupID)], nil)
 		}
 	}
 	return nil
