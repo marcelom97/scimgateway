@@ -21,7 +21,7 @@ func List(all []doc.Doc, q scim.Query) (page []int, total int) {
 	type entry struct {
 		index   int
 		key     any
-		created string
+		created time.Time // zero when the resource has none that can be read
 		id      string
 	}
 	var matched []entry
@@ -31,7 +31,8 @@ func List(all []doc.Doc, q scim.Query) (page []int, total int) {
 		}
 		e := entry{index: i, id: d.ID()}
 		if meta, ok := d["meta"].(map[string]any); ok {
-			e.created, _ = meta["created"].(string)
+			text, _ := meta["created"].(string)
+			e.created, _ = time.Parse(time.RFC3339Nano, text)
 		}
 		if q.Sort != nil {
 			e.key = sortKey(d, q.Sort.By)
@@ -54,8 +55,8 @@ func List(all []doc.Doc, q scim.Query) (page []int, total int) {
 				return (c < 0) != q.Sort.Descending
 			}
 		}
-		if a.created != b.created {
-			return a.created != "" && (b.created == "" || a.created < b.created)
+		if !a.created.Equal(b.created) {
+			return !a.created.IsZero() && (b.created.IsZero() || a.created.Before(b.created))
 		}
 		return a.id < b.id
 	})
