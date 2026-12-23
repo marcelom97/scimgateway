@@ -118,7 +118,7 @@ func otherCase(t *scim.ResourceType, d doc.Doc) doc.Doc {
 	out := d.Clone()
 	for _, a := range t.Schema.Attributes {
 		if text, ok := out[a.Name].(string); ok && a.Type == scim.String && !a.CaseExact && len(a.CanonicalValues) == 0 && samples[a.Name] == "" {
-			out[a.Name] = swapCase(text)
+			out[a.Name] = swapCase(text + " é") // lower in SQLite, and in some locales, knows ASCII alone
 		}
 	}
 	return out

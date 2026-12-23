@@ -1,0 +1,95 @@
+[
+  {
+    "active": true,
+    "displayName": "Alice Adams",
+    "emails": [
+      {
+        "primary": true,
+        "type": "work",
+        "value": "alice@example.com"
+      },
+      {
+        "type": "home",
+        "value": "alice@other.org"
+      }
+    ],
+    "externalId": "Ext-A",
+    "name": {
+      "familyName": "Adams",
+      "givenName": "Alice"
+    },
+    "phoneNumbers": [
+      {
+        "type": "work",
+        "value": "+30 210 1"
+      }
+    ],
+    "profileUrl": "https://example.com/Alice",
+    "title": "x\"y",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+      "department": "Eng",
+      "employeeNumber": "701984",
+      "manager": {
+        "value": "M1"
+      }
+    },
+    "userName": "alice"
+  },
+  {
+    "active": false,
+    "userName": "Bob"
+  },
+  {
+    "displayName": "carol",
+    "emails": [
+      {
+        "type": "work",
+        "value": "team[eu]-42@example.com"
+      }
+    ],
+    "externalId": "ext-a",
+    "locale": "el-GR",
+    "roles": [
+      {
+        "display": "Boss",
+        "value": "Admin"
+      }
+    ],
+    "title": "C\\D",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+      "costCenter": "7",
+      "department": "eng"
+    },
+    "userName": "carol"
+  },
+  {
+    "addresses": [
+      {
+        "country": "GR",
+        "locality": "Athens",
+        "primary": true,
+        "type": "home"
+      }
+    ],
+    "displayName": "Dave and Bob",
+    "emails": [
+      {
+        "display": "d",
+        "primary": false,
+        "type": "Work",
+        "value": "DAVE@EXAMPLE.COM"
+      }
+    ],
+    "name": {
+      "familyName": "O'Neil"
+    },
+    "nickName": "D",
+    "userName": "dave"
+  },
+  {
+    "displayName": "",
+    "timezone": "Europe/Athens",
+    "title": "alice",
+    "userName": "eve"
+  }
+]

@@ -1,57 +1,50 @@
 package v1check
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 )
 
+// corpusDir holds the filters and users that this comparison shares with
+// the tests of the SQL examples
+const corpusDir = "../contrib/sqlfilter/testdata/"
+
 // The users every filter runs over: values with mixed case, with characters
 // that need quoting, missing in some, and lists with and without a primary.
-var filterUsers = []string{
-	`{"userName":"alice","externalId":"Ext-A","displayName":"Alice Adams","title":"x\"y","active":true,"profileUrl":"https://example.com/Alice",
-	  "name":{"givenName":"Alice","familyName":"Adams"},
-	  "emails":[{"value":"alice@example.com","type":"work","primary":true},{"value":"alice@other.org","type":"home"}],
-	  "phoneNumbers":[{"value":"+30 210 1","type":"work"}],
-	  "` + enterprise + `":{"department":"Eng","employeeNumber":"701984","manager":{"value":"M1"}}}`,
-	`{"userName":"Bob","active":false}`,
-	`{"userName":"carol","externalId":"ext-a","displayName":"carol","title":"C\\D","locale":"el-GR",
-	  "emails":[{"value":"team[eu]-42@example.com","type":"work"}],
-	  "roles":[{"value":"Admin","display":"Boss"}],
-	  "` + enterprise + `":{"department":"eng","costCenter":"7"}}`,
-	`{"userName":"dave","displayName":"Dave and Bob","name":{"familyName":"O'Neil"},"nickName":"D",
-	  "emails":[{"value":"DAVE@EXAMPLE.COM","type":"Work","primary":false,"display":"d"}],
-	  "addresses":[{"country":"GR","locality":"Athens","type":"home","primary":true}]}`,
-	`{"userName":"eve","displayName":"","title":"alice","timezone":"Europe/Athens"}`,
-}
+var filterUsers = func() (users []string) {
+	data, err := os.ReadFile(corpusDir + "users.json")
+	if err != nil {
+		panic(err)
+	}
+	var list []json.RawMessage
+	if err := json.Unmarshal(data, &list); err != nil {
+		panic(err)
+	}
+	for _, u := range list {
+		users = append(users, string(u))
+	}
+	return users
+}()
 
 // filterCorpus holds the filters of v1's own tests (filter_test.go,
 // filter_compat_test.go, filter_security_test.go, review_*_test.go and
 // the PostgreSQL example) and, below, a grid of every operator over every
 // kind of attribute.
-func filterCorpus() []string {
-	corpus := []string{
-		`userName gt "alice"`, `userName lt "B"`, `userName le "Bob"`, `userName ge "bob"`,
-		`meta.lastModified gt "2011-05-13T04:42:34Z"`, `meta.created le "2010-01-01T00:00:00Z"`, `meta.created gt "2999-01-01T00:00:00Z"`,
-		`emails.value eq "alice@other.org"`, `emails.type eq "home"`, `emails co "example.com"`, `emails pr`, `not (emails pr)`,
-		`emails[type eq "work" and value co "@example.com"]`, `emails[value eq "alice@other.org"].type eq "home"`,
-		`emails[value eq "team[eu]-42@example.com"]`, `emails[primary eq false and type eq "home"]`,
-		`urn:ietf:params:scim:schemas:core:2.0:User:userName eq "alice"`, `urn:ietf:params:scim:schemas:core:2.0:User:name.givenName eq "alice"`,
-		enterprise + `:department eq "Eng"`, enterprise + `:manager.value pr`, `title eq "x\"y"`, `title eq "C\D"`, `title eq "C\\D"`,
-		`userName eq "a" garbage`, `userName eq "a")`, `userName eq "a" and`, `emails[type eq "work"] extra`, `emails[type eq "work"].value`,
-		`emails[] pr`, `emails[type eq "work"`, `(userName eq "alice"`, `userName`, `userName eq`, `eq "alice"`, `userName xx "a"`, `userName eq alice`, `userName eq 'alice'`,
-		`userName eq "alice" or userName eq "bob" and active eq true`, `(userName eq "alice" or userName eq "bob") and active eq true`,
-		`not (userName eq "alice") and not (active eq false)`, `not userName eq "alice"`, `NOT (userName EQ "alice")`, `userName Eq "ALICE" OR userName eq "eve"`,
-		`userName eq "alice"and active eq true`, `userName   eq   "alice"`, ` userName eq "alice" `, `userName eq"alice"`,
-		`displayName co " and "`, `displayName eq "Dave and Bob"`, `name.familyName eq "O'Neil"`, `name pr`, `name.givenName pr`, `USERNAME eq "alice"`,
-		`emails[type eq "work"].value co "example"`, `emails[type eq "work" and primary eq true].value sw "ALICE"`, `emails[not (type eq "work")]`,
-		`emails[type eq "work" or type eq "home"]`, `emails.primary eq true`, `emails.primary eq "true"`, `emails.primary eq "True"`, `active eq "False"`, `active eq "maybe"`,
-		`doesNotExist eq "x"`, `doesNotExist pr`, `not (doesNotExist pr)`, `doesNotExist ne "x"`, `doesNotExist eq null`, `name.bogus eq "x"`, `name.bogus ne "x"`, `emails.bogus pr`,
-		`password eq "x"`, `password pr`, `userName.foo pr`, `userName.foo eq "x"`, `meta.resourceType ne "User"`, `schemas pr`, `id pr`, `groups pr`, `userName eq null`, `userName ne null`,
-		`userName eq 5`, `active eq 1`, `userName eq true`, `name eq "x"`, `name ne "x"`, `name eq null`, `addresses eq "x"`, `addresses.country eq "gr"`, `roles eq "admin"`, `roles[display eq "boss"]`,
+func filterCorpus() (corpus []string) {
+	data, err := os.ReadFile(corpusDir + "filters.txt")
+	if err != nil {
+		panic(err)
+	}
+	for line := range strings.Lines(string(data)) {
+		if !strings.HasPrefix(line, "#") {
+			corpus = append(corpus, strings.TrimSuffix(line, "\n"))
+		}
 	}
 	paths := []string{"userName", "displayName", "title", "active", "name", "name.givenName", "emails", "emails.value", "emails.type", "emails.primary", "emails.display",
 		"phoneNumbers", "addresses", "addresses.locality", "roles.value", "externalId", "profileUrl", "nickName", enterprise + ":department", enterprise + ":employeeNumber",

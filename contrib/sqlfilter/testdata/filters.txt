@@ -1,0 +1,92 @@
+# Filters that translations to SQL get wrong, one on each line: v1's own tests
+# and what its PostgreSQL example answered differently. Spaces count.
+userName gt "alice"
+userName lt "B"
+userName le "Bob"
+userName ge "bob"
+meta.lastModified gt "2011-05-13T04:42:34Z"
+meta.created le "2010-01-01T00:00:00Z"
+meta.created gt "2999-01-01T00:00:00Z"
+emails.value eq "alice@other.org"
+emails.type eq "home"
+emails co "example.com"
+emails pr
+not (emails pr)
+emails[type eq "work" and value co "@example.com"]
+emails[value eq "alice@other.org"].type eq "home"
+emails[value eq "team[eu]-42@example.com"]
+emails[primary eq false and type eq "home"]
+urn:ietf:params:scim:schemas:core:2.0:User:userName eq "alice"
+urn:ietf:params:scim:schemas:core:2.0:User:name.givenName eq "alice"
+urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department eq "Eng"
+urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager.value pr
+title eq "x\"y"
+title eq "C\D"
+title eq "C\\D"
+userName eq "a" garbage
+userName eq "a")
+userName eq "a" and
+emails[type eq "work"] extra
+emails[type eq "work"].value
+emails[] pr
+emails[type eq "work"
+(userName eq "alice"
+userName
+userName eq
+eq "alice"
+userName xx "a"
+userName eq alice
+userName eq 'alice'
+userName eq "alice" or userName eq "bob" and active eq true
+(userName eq "alice" or userName eq "bob") and active eq true
+not (userName eq "alice") and not (active eq false)
+not userName eq "alice"
+NOT (userName EQ "alice")
+userName Eq "ALICE" OR userName eq "eve"
+userName eq "alice"and active eq true
+userName   eq   "alice"
+ userName eq "alice" 
+userName eq"alice"
+displayName co " and "
+displayName eq "Dave and Bob"
+name.familyName eq "O'Neil"
+name pr
+name.givenName pr
+USERNAME eq "alice"
+emails[type eq "work"].value co "example"
+emails[type eq "work" and primary eq true].value sw "ALICE"
+emails[not (type eq "work")]
+emails[type eq "work" or type eq "home"]
+emails.primary eq true
+emails.primary eq "true"
+emails.primary eq "True"
+active eq "False"
+active eq "maybe"
+doesNotExist eq "x"
+doesNotExist pr
+not (doesNotExist pr)
+doesNotExist ne "x"
+doesNotExist eq null
+name.bogus eq "x"
+name.bogus ne "x"
+emails.bogus pr
+password eq "x"
+password pr
+userName.foo pr
+userName.foo eq "x"
+meta.resourceType ne "User"
+schemas pr
+id pr
+groups pr
+userName eq null
+userName ne null
+userName eq 5
+active eq 1
+userName eq true
+name eq "x"
+name ne "x"
+name eq null
+addresses eq "x"
+addresses.country eq "gr"
+roles eq "admin"
+roles[display eq "boss"]
