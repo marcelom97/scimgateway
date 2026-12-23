@@ -79,7 +79,7 @@ func TestWhere(t *testing.T) {
 		// Characters with a meaning in LIKE
 		{`title co "50%_\\"`, `{P:u.title} LIKE $1 ESCAPE '\'`, `instr({S:u.title}, ?) > 0`, []any{`%50\%\_\\%`}, ``},
 		{`title sw "a"`, `{P:u.title} LIKE $1 ESCAPE '\'`, `substr({S:u.title}, 1, 1) = ?`, []any{`a%`}, ``},
-		{`id ew "aé"`, `u.id LIKE $1 ESCAPE '\'`, `substr(u.id, -2) = ?`, []any{`%aé`}, ``},
+		{`id ew "aé"`, `u.id LIKE $1 ESCAPE '\'`, `substr(CAST(u.id AS BLOB), -3) = CAST(? AS BLOB)`, []any{`%aé`}, ``},
 		// Missing values: in SQL a comparison with NULL has no answer
 		{`title ne "x"`, `NOT (COALESCE({P:u.title} = $1, FALSE))`, `NOT (COALESCE({S:u.title} COLLATE BINARY = ?, FALSE))`, []any{"x"}, ``},
 		{`not (title eq "x")`, `NOT (COALESCE({P:u.title} = $1, FALSE))`, `NOT (COALESCE({S:u.title} COLLATE BINARY = ?, FALSE))`, []any{"x"}, ``},
@@ -156,7 +156,7 @@ func TestArgumentsBefore(t *testing.T) {
 // Nothing a client sends is part of the statement
 func TestNoRequestTextInTheStatement(t *testing.T) {
 	const evil = `x'); DROP TABLE users; --`
-	word := regexp.MustCompile(`^(EXISTS|SELECT|FROM|WHERE|AND|OR|NOT|COALESCE|FALSE|LIKE|ESCAPE|COLLATE|C|BINARY|NULLIF|IS|NULL|lower|replace|s|k|instr|substr|[uer]\.[a-z_]+|emails|roles|json_each|e|r|[0-9]+|)$`)
+	word := regexp.MustCompile(`^(EXISTS|SELECT|FROM|WHERE|AND|OR|NOT|COALESCE|FALSE|LIKE|ESCAPE|COLLATE|C|BINARY|NULLIF|IS|NULL|lower|replace|s|k|instr|substr|CAST|AS|BLOB|[uer]\.[a-z_]+|emails|roles|json_each|e|r|[0-9]+|)$`)
 	for _, d := range []sqlfilter.Dialect{sqlfilter.PostgreSQL, sqlfilter.SQLite} {
 		for _, path := range []string{"userName", "title", "id", "active", "emails", "emails.value", "emails.type", "roles", "meta.created", department, "bogus", evil[:1] + "-y"} {
 			for _, op := range []string{"eq", "ne", "co", "sw", "ew", "gt", "ge", "lt", "le"} {
@@ -210,7 +210,11 @@ func TestNewRefusesAWrongTable(t *testing.T) {
 	column := map[string]sqlfilter.Column{"value": {SQL: "e.value"}}
 	for name, table := range map[string]sqlfilter.Table{
 		"no type":                    {},
+		"no dialect":                 {Type: scim.UserType()},
 		"no such dialect":            {Dialect: 9, Type: scim.UserType()},
+		"one attribute twice":        {Type: scim.UserType(), Columns: map[string]sqlfilter.Column{"title": {SQL: "x"}, scim.SchemaUser + ":Title": {SQL: "y"}}},
+		"one list twice":             {Type: scim.UserType(), Lists: map[string]sqlfilter.List{"emails": {From: "x", Columns: column}, "Emails": {From: "y", Columns: column}}},
+		"one part of a list twice":   {Type: scim.UserType(), Lists: map[string]sqlfilter.List{"emails": {From: "x", Columns: map[string]sqlfilter.Column{"value": {SQL: "x"}, "Value": {SQL: "y"}}}}},
 		"no such attribute":          {Type: scim.UserType(), Columns: map[string]sqlfilter.Column{"user_name": {SQL: "x"}}},
 		"never returned":             {Type: scim.UserType(), Columns: map[string]sqlfilter.Column{"password": {SQL: "x"}}},
 		"no SQL":                     {Type: scim.UserType(), Columns: map[string]sqlfilter.Column{"title": {}}},
@@ -222,6 +226,9 @@ func TestNewRefusesAWrongTable(t *testing.T) {
 		"a part a list has not":      {Type: scim.UserType(), Lists: map[string]sqlfilter.List{"emails": {From: "x", Columns: map[string]sqlfilter.Column{"city": {SQL: "x"}}}}},
 		"a list that is not in User": {Type: scim.UserType(), Lists: map[string]sqlfilter.List{"members": {From: "x", Columns: column}}},
 	} {
+		if table.Dialect == 0 && name != "no dialect" {
+			table.Dialect = sqlfilter.PostgreSQL
+		}
 		if _, err := sqlfilter.New(table); err == nil {
 			t.Errorf("%s: no error", name)
 		} else {
@@ -250,7 +257,7 @@ func TestTimes(t *testing.T) {
 // SQL that is more than a name stands in parentheses: COLLATE and = bind
 // tighter than some operators
 func TestExpressionsAreKeptTogether(t *testing.T) {
-	w, err := sqlfilter.New(sqlfilter.Table{Type: scim.UserType(), Columns: map[string]sqlfilter.Column{
+	w, err := sqlfilter.New(sqlfilter.Table{Dialect: sqlfilter.PostgreSQL, Type: scim.UserType(), Columns: map[string]sqlfilter.Column{
 		"id": {SQL: "a || b"}, "userName": {SQL: "x", Folded: "f->>'n'"}, "active": {SQL: "a OR b"},
 	}})
 	if err != nil {
@@ -268,6 +275,7 @@ func TestJSON(t *testing.T) {
 	typ.Extensions = append(typ.Extensions, scim.SchemaExtension{Schema: &scim.Schema{ID: "urn:example:hr:User", Name: "HR", Attributes: []*scim.Attribute{
 		{Name: "badge", Type: scim.String, CaseExact: true}, {Name: "pin", Type: scim.String, Returned: scim.ReturnedNever},
 		{Name: "tags", Type: scim.String, MultiValued: true, CaseExact: true},
+		{Name: "desks", Type: scim.Complex, MultiValued: true, SubAttributes: []*scim.Attribute{{Name: "primary", Type: scim.Boolean}}},
 	}}})
 	for _, c := range []struct{ filter, postgres, sqlite string }{
 		{`externalId eq "a"`, `(u.data->>'externalId') = $1`, `(u.data ->> '$."externalId"') COLLATE BINARY = ?`},
@@ -278,6 +286,14 @@ func TestJSON(t *testing.T) {
 			`EXISTS (SELECT 1 FROM json_each(u.data, '$."urn:example:hr:User"."tags"') item WHERE item.value COLLATE BINARY = ?)`},
 		{scim.SchemaEnterpriseUser + `:manager.value pr`, `COALESCE((u.data->'` + scim.SchemaEnterpriseUser + `'->'manager'->>'value') <> '', FALSE)`,
 			`COALESCE((u.data ->> '$."` + scim.SchemaEnterpriseUser + `"."manager"."value"') <> '', FALSE)`},
+		// In a list of the core schema a flag that is false is one that is not
+		// there. An extension is kept as the client sent it.
+		{`emails.primary pr`, `EXISTS (SELECT 1 FROM jsonb_array_elements(u.data->'emails') item WHERE COALESCE(((item.value->>'primary')::boolean), FALSE))`,
+			`EXISTS (SELECT 1 FROM json_each(u.data, '$."emails"') item WHERE COALESCE((item.value ->> '$."primary"'), FALSE))`},
+		{`urn:example:hr:User:desks.primary pr`, `EXISTS (SELECT 1 FROM jsonb_array_elements(u.data->'urn:example:hr:User'->'desks') item WHERE ((item.value->>'primary')::boolean) IS NOT NULL)`,
+			`EXISTS (SELECT 1 FROM json_each(u.data, '$."urn:example:hr:User"."desks"') item WHERE (item.value ->> '$."primary"') IS NOT NULL)`},
+		{`urn:example:hr:User:desks.primary eq false`, `EXISTS (SELECT 1 FROM jsonb_array_elements(u.data->'urn:example:hr:User'->'desks') item WHERE COALESCE(((item.value->>'primary')::boolean), FALSE) = $1)`,
+			`EXISTS (SELECT 1 FROM json_each(u.data, '$."urn:example:hr:User"."desks"') item WHERE COALESCE((item.value ->> '$."primary"'), FALSE) = ?)`},
 		{`emails.primary eq true`, `EXISTS (SELECT 1 FROM jsonb_array_elements(u.data->'emails') item WHERE COALESCE(((item.value->>'primary')::boolean), FALSE) = $1)`,
 			`EXISTS (SELECT 1 FROM json_each(u.data, '$."emails"') item WHERE COALESCE((item.value ->> '$."primary"'), FALSE) = ?)`},
 	} {

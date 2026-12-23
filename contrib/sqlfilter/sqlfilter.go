@@ -68,9 +68,12 @@ import (
 type Dialect uint8
 
 const (
-	// PostgreSQL has $1 placeholders.
-	PostgreSQL Dialect = iota
-	// SQLite has ? placeholders. It needs version 3.30 or later.
+	// PostgreSQL has $1 placeholders. It needs standard_conforming_strings
+	// on, which has been the default since version 9.1.
+	PostgreSQL Dialect = iota + 1
+	// SQLite has ? placeholders. It needs version 3.30 or later, with the
+	// lower function it comes with: the ICU extension replaces it by one that
+	// changes more letters than the gateway does.
 	SQLite
 )
 
@@ -96,7 +99,9 @@ type Column struct {
 	// SQL is an expression: "u.title", or "lower(u.id)". It is text
 	// for a string and a boolean for a boolean attribute. A uuid column
 	// needs a cast, "u.id::text": PostgreSQL refuses to compare it with a
-	// text that is no uuid.
+	// text that is no uuid. So does a citext column, and one whose collation
+	// is not deterministic needs COLLATE "C": = and LIKE follow the type and
+	// the collation of the column.
 	SQL string
 	// Folded is an expression for scim.Fold of the value, when the store
 	// keeps it. It is not used for an attribute that compares with case.
@@ -145,8 +150,8 @@ func New(t Table) (*Translator, error) {
 	if t.Type == nil {
 		return nil, fmt.Errorf("sqlfilter: the table has no Type")
 	}
-	if t.Dialect > SQLite {
-		return nil, fmt.Errorf("sqlfilter: no such dialect")
+	if t.Dialect != PostgreSQL && t.Dialect != SQLite {
+		return nil, fmt.Errorf("sqlfilter: the table's Dialect is neither PostgreSQL nor SQLite")
 	}
 	out := &Translator{dialect: t.Dialect, columns: map[string]Column{}, lists: map[string]List{}}
 	options := scim.ParseOptions{Type: t.Type, Strict: true}
@@ -163,6 +168,9 @@ func New(t Table) (*Translator, error) {
 			return fmt.Errorf("sqlfilter: column %q: name a part of it, such as %q", name, name+".value")
 		case c.SQL == "":
 			return fmt.Errorf("sqlfilter: column %q has no SQL", name)
+		}
+		if _, twice := out.columns[p.String()]; twice {
+			return fmt.Errorf("sqlfilter: column %q is there twice, in two spellings", name)
 		}
 		out.columns[p.String()] = c.enclosed()
 		return nil
@@ -182,6 +190,9 @@ func New(t Table) (*Translator, error) {
 		}
 		if l.From == "" {
 			return nil, fmt.Errorf("sqlfilter: list %q has no From", name)
+		}
+		if _, twice := out.lists[p.String()]; twice {
+			return nil, fmt.Errorf("sqlfilter: list %q is there twice, in two spellings", name)
 		}
 		for sub, c := range l.Columns {
 			if p.Attr.Type != scim.Complex {
@@ -401,8 +412,8 @@ func (w *writer) present(p scim.AttrPath, element *List) (string, bool) {
 	switch {
 	case !ok || !leaf.Known:
 		return "", false
-	case flag(p):
-		return "COALESCE(" + c.SQL + ", FALSE)", true // false is the same as not there
+	case flag(p) && p.Schema == "": // User and Group keep no false: it is the same as not there
+		return "COALESCE(" + c.SQL + ", FALSE)", true
 	case isText(leaf.Type):
 		return "COALESCE(" + c.SQL + " <> '', FALSE)", true
 	}
@@ -410,8 +421,7 @@ func (w *writer) present(p scim.AttrPath, element *List) (string, bool) {
 }
 
 // flag reports whether a path is the primary flag of a value in a list. A
-// flag that is not there is false (RFC 7643 section 2.4), and the resource
-// types do not tell the two apart.
+// flag that is not there is equal to false (RFC 7643 section 2.4).
 func flag(p scim.AttrPath) bool {
 	return p.Attr.MultiValued && p.SubAttr.Known && p.SubAttr.Type == scim.Boolean && strings.EqualFold(p.Sub, "primary")
 }
@@ -527,14 +537,15 @@ func (w *writer) test(c scim.Compare, column Column) (string, bool) {
 		}
 		return sql + " LIKE " + w.arg(pattern) + ` ESCAPE '\'`, true
 	}
-	// LIKE in SQLite takes A for a, whatever the column says
+	// LIKE in SQLite takes A for a, whatever the column says. From the end,
+	// substr counts characters only to the first NUL, and bytes to the last.
 	switch length := fmt.Sprint(utf8.RuneCountInString(want)); c.Op {
 	case scim.OpCo:
 		return "instr(" + sql + ", " + w.arg(want) + ") > 0", true
 	case scim.OpSw:
 		return "substr(" + sql + ", 1, " + length + ") = " + w.arg(want), true
 	case scim.OpEw:
-		return "substr(" + sql + ", -" + length + ") = " + w.arg(want), true
+		return fmt.Sprintf("substr(CAST(%s AS BLOB), -%d) = CAST(%s AS BLOB)", sql, len(want), w.arg(want)), true
 	}
 	return "", false
 }

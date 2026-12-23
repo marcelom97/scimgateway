@@ -2,7 +2,9 @@
 // has users, in a form of its own. employees.go is the part to read: it is
 // what you would write.
 //
-//	SCIM_TOKEN=$(openssl rand -hex 32) go run .
+//	export SCIM_TOKEN=$(openssl rand -hex 32)
+//	go run . &
+//	curl -H "Authorization: Bearer $SCIM_TOKEN" http://localhost:8080/scim/Users
 package main
 
 import (

@@ -227,7 +227,8 @@ func (t *table[T]) refused(err error) error {
 		return err
 	case e.Code == "23505" && t.taken != "": // unique_violation
 		return scim.Errorf(scim.ErrUniqueness, "%s", t.taken)
-	case e.Code.Class() == "22": // data_exception: a NUL in a text, a number beyond what jsonb holds
+	case e.Code.Class() == "22", // data_exception: a NUL in a text, a number beyond what jsonb holds
+		e.Code == "54000": // program_limit_exceeded: a name longer than an index holds
 		return scim.Errorf(scim.ErrInvalidValue, "a value cannot be stored")
 	}
 	return err

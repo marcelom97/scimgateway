@@ -223,7 +223,7 @@ func (g groups) ChangeMembers(ctx context.Context, id string, c scim.MemberChang
 		if len(c.Remove) > 0 {
 			done, err := tx.ExecContext(ctx, "DELETE FROM group_members WHERE tenant = $1 AND group_id = $2 AND member_id = ANY($3)", g.tenant, id, pq.Array(c.Remove))
 			if err != nil {
-				return err
+				return g.refused(err)
 			}
 			n, _ := done.RowsAffected()
 			rows += n

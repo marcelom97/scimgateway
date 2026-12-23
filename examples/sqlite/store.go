@@ -34,7 +34,8 @@ type Store struct {
 }
 
 // name is scim.Fold of userName or displayName. SQLite's own lower knows
-// ASCII alone, and "JÖRG" and "jörg" are one userName.
+// ASCII alone, and "JÖRG" and "jörg" are one userName. A document with more
+// than 1000 levels is JSON to Go and not to SQLite.
 const createTables = `
 CREATE TABLE IF NOT EXISTS users (
 	id      TEXT PRIMARY KEY,
@@ -42,7 +43,7 @@ CREATE TABLE IF NOT EXISTS users (
 	version INTEGER NOT NULL,
 	created INTEGER NOT NULL, -- nanoseconds since 1970
 	updated INTEGER NOT NULL,
-	data    TEXT NOT NULL
+	data    TEXT NOT NULL CHECK (json_valid(data))
 ) STRICT;
 CREATE TABLE IF NOT EXISTS groups (
 	id      TEXT PRIMARY KEY,
@@ -50,7 +51,7 @@ CREATE TABLE IF NOT EXISTS groups (
 	version INTEGER NOT NULL,
 	created INTEGER NOT NULL,
 	updated INTEGER NOT NULL,
-	data    TEXT NOT NULL
+	data    TEXT NOT NULL CHECK (json_valid(data))
 ) STRICT;
 CREATE INDEX IF NOT EXISTS groups_by_name ON groups (name);`
 
@@ -71,22 +72,26 @@ func Open(path string) (*Store, error) {
 		head:   func(u *scim.User) (*string, **scim.Meta) { return &u.ID, &u.Meta },
 		folded: func(u *scim.User) string { return scim.Fold(u.UserName) },
 		taken:  "userName is already in use",
-		keep: func(stored, next *scim.User) (err error) {
+		prepare: func(next *scim.User) (err error) {
+			if next.Password != "" {
+				next.Password, err = hash(next.Password)
+			}
+			return err
+		},
+		keep: func(stored, next *scim.User) {
 			if next.Password == "" {
 				next.Password = stored.Password // the hash
-				return nil
 			}
-			next.Password, err = hash(next.Password)
-			return err
 		},
 		hide: func(u *scim.User) { u.Password = "" },
 	}
 	s.groups = &table[scim.Group]{
 		db: db, name: "groups", filters: filters(scim.GroupType(), "displayName"),
-		head:   func(g *scim.Group) (*string, **scim.Meta) { return &g.ID, &g.Meta },
-		folded: func(g *scim.Group) string { return scim.Fold(g.DisplayName) },
-		keep:   func(_, _ *scim.Group) error { return nil },
-		hide:   func(*scim.Group) {},
+		head:    func(g *scim.Group) (*string, **scim.Meta) { return &g.ID, &g.Meta },
+		folded:  func(g *scim.Group) string { return scim.Fold(g.DisplayName) },
+		prepare: func(*scim.Group) error { return nil },
+		keep:    func(_, _ *scim.Group) {},
+		hide:    func(*scim.Group) {},
 	}
 	return s, nil
 }
@@ -130,9 +135,10 @@ type table[T inmem.Resource] struct {
 	filters *sqlfilter.Translator
 	head    func(*T) (*string, **scim.Meta)
 	folded  func(*T) string
-	taken   string                      // what to tell a client whose name is taken
-	keep    func(stored, next *T) error // before a write: what next does not say and must not lose
-	hide    func(*T)                    // after a read: what is never returned
+	taken   string                // what to tell a client whose name is taken
+	prepare func(next *T) error   // before a write takes the lock: what is slow
+	keep    func(stored, next *T) // before a write: what next does not say and must not lose
+	hide    func(*T)              // after a read: what is never returned
 }
 
 func (t *table[T]) Capabilities() scim.Capabilities { return scim.Capabilities{Sort: true} }
@@ -213,7 +219,7 @@ func (t *table[T]) read(ctx context.Context, query string, args []any) (list []*
 }
 
 func (t *table[T]) Create(ctx context.Context, r *T) (*T, error) {
-	if err := t.keep(new(T), r); err != nil {
+	if err := t.prepare(r); err != nil {
 		return nil, err
 	}
 	id, now := rand.Text(), time.Now().UnixNano()
@@ -232,6 +238,9 @@ func (t *table[T]) Create(ctx context.Context, r *T) (*T, error) {
 // Replace reads and writes in one transaction, which holds the write lock:
 // nothing can come between the comparison of the version and the update.
 func (t *table[T]) Replace(ctx context.Context, id string, r *T, o scim.ReplaceOptions) (*T, error) {
+	if err := t.prepare(r); err != nil {
+		return nil, err
+	}
 	tx, err := t.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -249,9 +258,7 @@ func (t *table[T]) Replace(ctx context.Context, id string, r *T, o scim.ReplaceO
 	if o.ExpectedVersion != "" && o.ExpectedVersion != version {
 		return nil, scim.ErrVersionMismatch
 	}
-	if err := t.keep(stored, r); err != nil {
-		return nil, err
-	}
+	t.keep(stored, r)
 	data, err := t.document(r)
 	if err != nil {
 		return nil, err
@@ -291,12 +298,17 @@ func (t *table[T]) document(r *T) (string, error) {
 	return string(data), err
 }
 
-// refused turns the database's word for a name that is taken into the
-// contract's
+// refused turns what the database says about a value into the contract's
+// words
 func (t *table[T]) refused(err error) error {
 	var e *sqlite.Error
-	if errors.As(err, &e) && e.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+	switch {
+	case !errors.As(err, &e):
+		return err
+	case e.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
 		return scim.Errorf(scim.ErrUniqueness, "%s", t.taken)
+	case e.Code() == sqlite3.SQLITE_CONSTRAINT_CHECK:
+		return scim.Errorf(scim.ErrInvalidValue, "the resource is nested too deeply")
 	}
 	return err
 }

@@ -1,6 +1,6 @@
 # Examples
 
-Each example is a module of its own, so `go test ./...` in the root of the repository leaves them out. Run one with `go run .` in its directory; the comment at the top of `main.go` says what it needs.
+Each example but `sqlish` is a module of its own, so `go test ./...` in the root of the repository leaves them out. Run one with `go run .` in its directory; the comment at the top of `main.go` says what it needs.
 
 | Example | Shows |
 | --- | --- |

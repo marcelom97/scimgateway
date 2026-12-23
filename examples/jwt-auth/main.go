@@ -47,7 +47,11 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	h, err := scimgateway.NewHandler(scimtest.NewMemoryBackend().Backend(), JWT(key, audience, issuer), scimgateway.Options{
+	guard, err := JWT(key, audience, issuer)
+	if err != nil {
+		return err
+	}
+	h, err := scimgateway.NewHandler(scimtest.NewMemoryBackend().Backend(), guard, scimgateway.Options{
 		BaseURL: "http://localhost:8080/scim",
 		Logger:  slog.Default(),
 	})

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -126,13 +127,13 @@ func TestReplaceHoldsTheLock(t *testing.T) {
 	expected := scim.ReplaceOptions{ExpectedVersion: u.Meta.Version}
 	second := make(chan error, 1)
 	keep := one.users.keep
-	one.users.keep = func(stored, next *scim.User) error { // between the read and the write
+	one.users.keep = func(stored, next *scim.User) { // between the read and the write
 		go func() {
 			_, err := two.users.Replace(ctx, u.ID, &scim.User{UserName: "bjensen", Title: "second"}, expected)
 			second <- err
 		}()
 		time.Sleep(50 * time.Millisecond)
-		return keep(stored, next)
+		keep(stored, next)
 	}
 	if _, err := one.users.Replace(ctx, u.ID, &scim.User{UserName: "bjensen", Title: "first"}, expected); err != nil {
 		t.Errorf("the first write: %v", err)
@@ -142,6 +143,66 @@ func TestReplaceHoldsTheLock(t *testing.T) {
 	}
 	if got, err := two.users.Get(ctx, u.ID, scim.GetOptions{}); err != nil || got.Title != "first" {
 		t.Errorf("stored %+v, %v", got, err)
+	}
+}
+
+// A hash takes a tenth of a second, and every other write waits for the lock
+func TestThePasswordIsHashedBeforeTheLock(t *testing.T) {
+	ctx := context.Background()
+	s := open(t, filepath.Join(t.TempDir(), "scim.db"))
+	u, err := s.users.Create(ctx, &scim.User{UserName: "bjensen"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep := s.users.keep
+	s.users.keep = func(stored, next *scim.User) {
+		if !matches(next.Password, "new password") {
+			t.Error("the password is not hashed when the transaction has begun")
+		}
+		keep(stored, next)
+	}
+	if _, err := s.users.Replace(ctx, u.ID, &scim.User{UserName: "bjensen", Password: "new password"}, scim.ReplaceOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.CheckPassword(u.ID, "new password") {
+		t.Error("the new password was not stored")
+	}
+}
+
+// What a client can store and SQLite reads in a way of its own
+func TestValuesOfSQLite(t *testing.T) {
+	h, err := scimgateway.NewHandler(open(t, filepath.Join(t.TempDir(), "scim.db")).Backend(), auth.None(), scimgateway.Options{BaseURL: "https://id.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(method, path, body string) (int, map[string]any) {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/scim+json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+	user := func(name, more string) string {
+		return `{"schemas":["` + scim.SchemaUser + `"],"userName":"` + name + `",` + more + `}`
+	}
+	if status, body := do("POST", "/Users", user("nul", `"title":"a\u0000bc"`)); status != http.StatusCreated {
+		t.Fatal(status, body)
+	}
+	// Its JSON functions read 1000 levels, and a document they cannot read
+	// fails every statement that comes across it
+	deep := `"urn:example:x":` + strings.Repeat(`{"a":`, 1001) + "1" + strings.Repeat("}", 1001)
+	if status, body := do("POST", "/Users", user("deep", deep)); status != http.StatusBadRequest {
+		t.Errorf("a document SQLite cannot read: %d %v", status, body)
+	}
+	for filter, want := range map[string]float64{
+		`title ew "a"`: 0, `title ew "bc"`: 1, `title ew "\u0000bc"`: 1, `title sw "a"`: 1, `title co "bc"`: 1,
+		`title ew "aaaa\u0000bc"`: 0, `displayName pr`: 0,
+	} {
+		if status, body := do("GET", "/Users?filter="+url.QueryEscape(filter), ""); status != http.StatusOK || body["totalResults"] != want {
+			t.Errorf("%s: %d %v, want %v", filter, status, body, want)
+		}
 	}
 }
 

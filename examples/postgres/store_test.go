@@ -383,7 +383,18 @@ func TestValuesTheDatabaseRefuses(t *testing.T) {
 	c := client{t, gateway(t, open(t), map[string]string{"token": tenant()}), "token"}
 	id := c.create("/Users", fmt.Sprintf(user, "bjensen"))
 	in := c.create("/Groups", fmt.Sprintf(group, "Everyone", ""))
+	long := "" // an index holds 2704 bytes of a value, compressed
+	for len(long) < 4000 {
+		long += rand.Text()
+	}
 	for _, r := range []struct{ method, path, body string }{
+		{"POST", "/Users", fmt.Sprintf(user, long)},
+		{"PATCH", "/Users/" + id, fmt.Sprintf(patch, `{"op":"replace","path":"userName","value":"`+long+`"}`)},
+		{"PATCH", "/Users/" + id, fmt.Sprintf(patch, `{"op":"replace","path":"externalId","value":"`+long+`"}`)},
+		{"POST", "/Groups", fmt.Sprintf(group, long, "")},
+		{"PATCH", "/Groups/" + in, fmt.Sprintf(patch, `{"op":"add","path":"members","value":[{"value":"`+long+`"}]}`)},
+		{"PATCH", "/Groups/" + in, fmt.Sprintf(patch, `{"op":"remove","path":"members[value eq \"\\u0000\"]"}`)},
+		{"PATCH", "/Groups/" + in, fmt.Sprintf(patch, `{"op":"remove","path":"members","value":[{"value":"\u0000"}]}`)},
 		{"POST", "/Users", `{"schemas":["` + scim.SchemaUser + `"],"userName":"a","title":"\u0000"}`},
 		{"PATCH", "/Users/" + id, fmt.Sprintf(patch, `{"op":"replace","path":"title","value":"\u0000"}`)},
 		{"PATCH", "/Users/" + id, fmt.Sprintf(patch, `{"op":"add","path":"urn:example:x:n","value":1e999999}`)},

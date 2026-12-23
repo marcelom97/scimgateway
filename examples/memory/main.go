@@ -2,7 +2,9 @@
 // identity provider or a validator something to talk to. It forgets
 // everything when it stops, and it keeps passwords in clear text.
 //
-//	SCIM_TOKEN=$(openssl rand -hex 32) go run . -url https://something.example.com
+//	export SCIM_TOKEN=$(openssl rand -hex 32)
+//	go run . -url https://something.example.com &
+//	curl -H "Authorization: Bearer $SCIM_TOKEN" http://localhost:8080/scim/Users
 //
 // -url is what clients call it, for instance the address of a tunnel. It is
 // in every meta.location and $ref.

@@ -15,6 +15,16 @@ import (
 // It does not have what the store sets, id and meta.created and
 // meta.lastModified, nor a user's groups. Add those that have a column.
 //
+// The documents must be spelled as the gateway writes them. What another
+// program wrote, v1 of this library included, may name an attribute in
+// another case or hold a number for a text, and is not found. Section 5 of
+// the migration guide says how to write such rows anew.
+//
+// SQLite's JSON functions read 1000 levels of nesting, and one document they
+// cannot read fails every statement that comes across it. The gateway takes
+// deeper ones, so give the column CHECK (json_valid(data)) and answer the
+// error with scim.ErrInvalidValue.
+//
 // The answers are exact, but no index helps to find them. Replace what is
 // looked up often with a column of its own, above all userName. Delete or
 // replace what the document does not hold, such as the members of a group

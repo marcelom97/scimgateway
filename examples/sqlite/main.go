@@ -1,9 +1,7 @@
 // Command sqlite serves SCIM from a SQLite file.
 //
-//	SCIM_TOKEN=$(openssl rand -hex 32) go run .
-//
-// and then, with the same token,
-//
+//	export SCIM_TOKEN=$(openssl rand -hex 32)
+//	go run . &
 //	curl -H "Authorization: Bearer $SCIM_TOKEN" -H 'Content-Type: application/scim+json' \
 //	  -d '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bjensen"}' \
 //	  http://localhost:8080/scim/v2/Users
