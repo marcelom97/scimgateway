@@ -221,3 +221,109 @@ func (s same) List(context.Context, scim.Query) (scim.Page[scim.User], error) {
 func (s same) Replace(_ context.Context, _ string, u *scim.User, _ scim.ReplaceOptions) (*scim.User, error) {
 	return s.user, nil
 }
+
+// Without credentials there is nothing but discovery, for every way to
+// mount, every method and every spelling of a path. The backend counts the
+// calls it gets: a 401 after the store was asked is too late.
+func TestEveryRouteNeedsCredentials(t *testing.T) {
+	calls := 0
+	backend := scimtest.NewMemoryBackend().Backend()
+	backend.Users = counting{backend.Users, &calls}
+	token := auth.Tokens(map[string]auth.Principal{"a-long-enough-token": {Subject: "okta", Tenant: "acme"}})
+
+	gw, err := scimgateway.New(scimgateway.Options{BaseURL: "https://id.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.Mount("fixed", backend, token); err != nil {
+		t.Fatal(err)
+	}
+	perCaller := scimgateway.PerCaller{Shape: scim.ShapeOf(backend), Resolve: func(context.Context, auth.Principal) (scim.Backend, error) {
+		calls++
+		return backend, nil
+	}}
+	if err := gw.MountPerCaller("tenants", perCaller, token); err != nil {
+		t.Fatal(err)
+	}
+	single, err := scimgateway.NewHandler(backend, token, scimgateway.Options{BaseURL: "https://id.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resources := []string{"/Users", "/Users/", "/Users/1", "/Users/1/", "/Users/1/2", "/Users/.search", "/Groups", "/Groups/1", "/Groups/.search", "/Bulk", "/.search", "/Me", "/", "", "/users", "/Nothing",
+		"/ServiceProviderConfig/../Users", "/Schemas/../Users/1", "/Schemas/%2e%2e/Users", "//Users", "/./Users", "/Users%2f1", "/%55sers", "/ServiceProviderConfigs", "/schemas", "/Users/ServiceProviderConfig", "/Users/Schemas", "/Users?x=/Schemas", "/Users/1;/Schemas"}
+	public := []string{"/ServiceProviderConfig", "/ResourceTypes", "/ResourceTypes/User", "/Schemas", "/Schemas/" + scim.SchemaUser}
+	for _, m := range []struct {
+		name, prefix string
+		h            http.Handler
+	}{{"Mount", "/fixed", gw}, {"MountPerCaller", "/tenants", gw}, {"NewHandler", "", single}} {
+		for _, method := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT", "get", "PROPFIND"} {
+			ask := func(path string, set ...func(*http.Request)) reply {
+				r := httptest.NewRequest("GET", "/", strings.NewReader(`{"userName":"x"}`))
+				r.Method = method
+				u, err := url.ParseRequestURI("https://id.example.com" + m.prefix + path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.URL = u
+				for _, f := range set {
+					f(r)
+				}
+				w := httptest.NewRecorder()
+				m.h.ServeHTTP(w, r)
+				return reply{ResponseRecorder: w}
+			}
+			for _, path := range resources {
+				for name, credentials := range map[string]func(*http.Request){
+					"none": func(*http.Request) {}, "wrong": bearer("wrong"), "empty": bearer(""), "basic": func(r *http.Request) { r.SetBasicAuth("a-long-enough-token", "a-long-enough-token") },
+					"two": func(r *http.Request) {
+						r.Header["Authorization"] = []string{"Bearer wrong", "Bearer a-long-enough-token"}
+					},
+				} {
+					got := ask(path, credentials)
+					if notMounted := got.Code == 404 && m.prefix != "" && (path == "" || path == "/"); got.Code != 401 && !notMounted {
+						t.Errorf("%s, credentials %s: %s %s%s: %d, want 401", m.name, name, method, m.prefix, path, got.Code)
+					}
+				}
+			}
+			for _, path := range public {
+				got := ask(path)
+				if read := method == "GET" || method == "HEAD"; read && got.Code != 200 || !read && got.Code < 400 {
+					t.Errorf("%s: %s %s%s: %d", m.name, method, m.prefix, path, got.Code)
+				}
+			}
+		}
+	}
+	if calls != 0 {
+		t.Errorf("the backend was called %d times without credentials", calls)
+	}
+	if got := call(gw, "GET", "/fixed/Users/1", "", bearer("a-long-enough-token")); got.Code != 404 || calls != 1 {
+		t.Errorf("with credentials: %d after %d calls; the test would prove nothing", got.Code, calls)
+	}
+	// What looks like discovery and is not is no server error either
+	for request, want := range map[string]int{"GET /ServiceProviderConfig/x": 404, "GET /Schemas/a/b": 404, "POST /Schemas": 405, "DELETE /ResourceTypes/User": 405, "PUT /ServiceProviderConfig": 405} {
+		method, path, _ := strings.Cut(request, " ")
+		got := call(gw, method, "/fixed"+path, "", bearer("a-long-enough-token"))
+		if got.Code != want || want == 405 && got.Header().Get("Allow") != "GET, HEAD" {
+			t.Errorf("%s with credentials: %d, Allow %q, want %d", request, got.Code, got.Header().Get("Allow"), want)
+		}
+	}
+}
+
+type counting struct {
+	scim.Store[scim.User]
+	calls *int
+}
+
+func (c counting) Get(ctx context.Context, id string, o scim.GetOptions) (*scim.User, error) {
+	*c.calls++
+	return c.Store.Get(ctx, id, o)
+}
+func (c counting) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
+	*c.calls++
+	return c.Store.List(ctx, q)
+}
+func (c counting) Create(ctx context.Context, u *scim.User) (*scim.User, error) {
+	*c.calls++
+	return c.Store.Create(ctx, u)
+}

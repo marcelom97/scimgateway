@@ -91,10 +91,12 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 	endpoint, escapedID, _ := strings.Cut(strings.TrimSuffix(rest, "/"), "/")
 	read := r.Method == http.MethodGet || r.Method == http.MethodHead
 
-	// Only GET and HEAD on the discovery endpoints are public. Everything
-	// else is behind the mount's authenticator, and there is no mount
-	// without one.
-	if discovery[endpoint] && read {
+	// Only GET and HEAD of a discovery document are public: the endpoint
+	// itself, or one name under /Schemas and /ResourceTypes. Everything else,
+	// a longer path under a discovery endpoint included, is behind the
+	// mount's authenticator, and there is no mount without one.
+	document := escapedID == "" || endpoint != "ServiceProviderConfig" && !strings.Contains(escapedID, "/")
+	if discovery[endpoint] && read && document {
 		s.discover(w, r, m, endpoint, escapedID)
 		return
 	}
@@ -120,7 +122,12 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 		}
 	}
 	if k == nil {
-		if Reserved[endpoint] {
+		if discovery[endpoint] && !read {
+			w.Header().Set("Allow", "GET, HEAD")
+			s.write(w, r, scimerr.Response{Status: http.StatusMethodNotAllowed, Detail: "Method not allowed"}, nil)
+			return
+		}
+		if Reserved[endpoint] && !discovery[endpoint] {
 			s.fail(w, r, m, scim.Errorf(scim.ErrNotSupported, "/%s is not implemented yet", endpoint))
 			return
 		}
