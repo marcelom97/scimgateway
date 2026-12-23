@@ -16,6 +16,11 @@ import (
 // find. The lower function of a database does not: it leaves out letters
 // that are not ASCII, or changes them by the rules of one language.
 //
+// A store that leaves comparing to such a database, or to a directory, is
+// right for the letters that have an upper and a lower case, if the database
+// knows more than ASCII. It differs for the few with a third form, such as
+// the long s, which Fold takes for an s. The test kit does not ask for those.
+//
 // The result follows the Unicode version of the Go release: a letter that a
 // new version gives a second case may fold in another way. That has been
 // letters of rare scripts, and a store that has them writes the column anew.

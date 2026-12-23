@@ -289,6 +289,9 @@ func TestFilterValuesAsV1ReadThem(t *testing.T) {
 	for text, want := range map[string]string{
 		`userName eq "DOMAIN\user"`:   `DOMAIN\user`,
 		`userName eq "DOMAIN\\user"`:  `DOMAIN\user`,
+		`title eq "\ud83d\ude00 a"`:   "\U0001F600 a", // two escapes for one character, as in JSON
+		`title eq "\ud83d a"`:         "\uFFFD a",
+		`title eq "\ud83d\u0041"`:     "\uFFFDA",
 		`userName eq "a\"b"`:          `a"b`,
 		`userName eq "tab\there"`:     "tab\there",
 		`userName eq "caf\u00e9"`:     "café",

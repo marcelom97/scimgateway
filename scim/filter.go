@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -580,20 +581,32 @@ func unquote(in string) (string, bool) {
 		case 't':
 			out.WriteByte('\t')
 		case 'u':
-			if i+4 < len(in) {
-				if r, err := strconv.ParseUint(in[i+1:i+5], 16, 32); err == nil {
-					out.WriteRune(rune(r))
-					i += 4
-					continue
-				}
+			r, ok := escaped(in[i-1:])
+			if !ok {
+				out.WriteString(`\u`)
+				continue
 			}
-			out.WriteString(`\u`)
+			i += 4
+			if low, ok := escaped(in[i+1:]); ok && utf16.DecodeRune(r, low) != utf8.RuneError {
+				r = utf16.DecodeRune(r, low) // two escapes for one character
+				i += 6
+			}
+			out.WriteRune(r) // half of a pair becomes U+FFFD
 		default: // not an escape: keep the backslash
 			out.WriteByte('\\')
 			out.WriteByte(in[i])
 		}
 	}
 	return out.String(), true
+}
+
+// escaped reads the \uXXXX a text begins with
+func escaped(s string) (rune, bool) {
+	if len(s) < 6 || s[:2] != `\u` {
+		return 0, false
+	}
+	r, err := strconv.ParseUint(s[2:6], 16, 32)
+	return rune(r), err == nil
 }
 
 func isNameChar(c byte) bool {

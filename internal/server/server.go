@@ -161,7 +161,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 		return
 	}
 	location := s.BaseURL + m.Path + k.Type.Endpoint + "/"
-	pre := service.ParseIfMatch(r.Header.Get("If-Match"))
+	pre := tags(r, "If-Match")
 	want, err := s.selection(k, r.URL.Query())
 	if err != nil {
 		s.fail(w, r, m, err)
@@ -199,7 +199,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 		s.write(w, r, scimerr.Response{Status: http.StatusMethodNotAllowed, Detail: "Method not allowed"}, nil)
 	case read:
 		res, err := s.Service.Get(ctx, k, id, want.store) // the store may skip what the response will not hold
-		if err == nil && res.Version != "" && service.ParseIfMatch(r.Header.Get("If-None-Match")).Matches(res.Version) {
+		if err == nil && res.Version != "" && tags(r, "If-None-Match").Matches(res.Version) {
 			w.Header().Set("ETag", etag(res.Version))
 			w.WriteHeader(http.StatusNotModified) // decided before anything is encoded
 			return
@@ -547,6 +547,11 @@ func (s *Server) listRequest(k *service.Kind, q url.Values, location string, wan
 	}
 	req.Count, req.HasCount, err = number("count")
 	return req, err
+}
+
+// tags reads a header with entity tags. Several lines are one list.
+func tags(r *http.Request, name string) service.Precondition {
+	return service.ParseIfMatch(strings.Join(r.Header.Values(name), ","))
 }
 
 func etag(version string) string { return `W/"` + version + `"` }
