@@ -40,8 +40,8 @@ import (
 // Options configures a Gateway. They are read once, by New.
 type Options struct {
 	// BaseURL is the public URL the gateway is reached at, without the
-	// mount name: meta.location is BaseURL/<mount>/Users/<id>. Required and
-	// absolute.
+	// mount name: meta.location is BaseURL/<mount>/Users/<id>, and
+	// BaseURL/Users/<id> for NewHandler. Required and absolute.
 	BaseURL string
 	// Logger receives request and error logs. Nil discards them. Filter
 	// values, which can be personal data, are logged at debug level only.
@@ -190,10 +190,16 @@ func New(o Options) (*Gateway, error) {
 // It logs a warning for a name with an underscore, which Okta does not
 // accept in a base URL, and for a store that declares NoVersions.
 func (g *Gateway) Mount(name string, b scim.Backend, a auth.Authenticator) error {
+	return g.mountFixed(name, "/"+name, b, a)
+}
+
+// mountFixed mounts one backend. path is what its URLs have after the base
+// URL: the name, except for NewHandler, whose URLs have none.
+func (g *Gateway) mountFixed(name, path string, b scim.Backend, a auth.Authenticator) error {
 	if err := validateBackend(b); err != nil {
 		return fmt.Errorf("scimgateway: mount %q: %w", name, err)
 	}
-	return g.mount(name, scim.ShapeOf(b), &b, PerCaller{}, a)
+	return g.mount(name, path, scim.ShapeOf(b), &b, PerCaller{}, a)
 }
 
 // MountPerCaller serves, under /<name>/, the backend that m.Resolve
@@ -205,10 +211,10 @@ func (g *Gateway) MountPerCaller(name string, m PerCaller, a auth.Authenticator)
 	if m.Resolve == nil {
 		return errors.New("scimgateway: MountPerCaller needs a resolver")
 	}
-	return g.mount(name, m.Shape, nil, m, a)
+	return g.mount(name, "/"+name, m.Shape, nil, m, a)
 }
 
-func (g *Gateway) mount(name string, shape scim.Shape, fixed *scim.Backend, per PerCaller, a auth.Authenticator) error {
+func (g *Gateway) mount(name, path string, shape scim.Shape, fixed *scim.Backend, per PerCaller, a auth.Authenticator) error {
 	if isNil(a) {
 		return fmt.Errorf("scimgateway: mount %q: no authenticator; use auth.None() to serve without authentication", name)
 	}
@@ -222,7 +228,7 @@ func (g *Gateway) mount(name string, shape scim.Shape, fixed *scim.Backend, per 
 		return fmt.Errorf("scimgateway: mount %q: %w", name, err)
 	}
 	types, caps := service.Types(shape) // the gateway's own frozen copies
-	m := &server.Mount{Name: name, Auth: a, Types: types, Caps: caps, Members: shape.Members, Resolve: per.Resolve, AllowNoTenant: per.AllowNoTenant}
+	m := &server.Mount{Name: name, Path: path, Auth: a, Types: types, Caps: caps, Members: shape.Members, Resolve: per.Resolve, AllowNoTenant: per.AllowNoTenant}
 	if fixed != nil {
 		m.Kinds = service.Bind(*fixed, types, caps, name)
 	}
@@ -429,11 +435,10 @@ func NewHandler(b scim.Backend, a auth.Authenticator, o Options) (http.Handler, 
 	if err != nil {
 		return nil, err
 	}
-	const name = "-"
-	if err := g.Mount(name, b, a); err != nil {
+	const name = "-" // for logs and errors; no URL holds it
+	if err := g.mountFixed(name, "", b, a); err != nil {
 		return nil, err
 	}
-	// TODO(v2 alpha.2): leave the name out of meta.location too
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.server.Serve(w, r, (*g.mounts.Load())[name], strings.TrimPrefix(r.URL.EscapedPath(), "/"))
 	}), nil

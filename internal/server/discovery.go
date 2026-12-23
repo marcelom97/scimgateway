@@ -17,7 +17,7 @@ import (
 
 func (s *Server) discover(w http.ResponseWriter, r *http.Request, m *Mount, endpoint, escapedID string) {
 	id, _ := url.PathUnescape(escapedID)
-	base := s.BaseURL + "/" + m.Name
+	base := s.BaseURL + m.Path
 	var all []any
 	switch endpoint {
 	case "ServiceProviderConfig":

@@ -30,6 +30,9 @@ import (
 // never changed.
 type Mount struct {
 	Name string
+	// Path is what the mount's URLs have after the base URL: "/" and the
+	// name, or nothing for the one mount of a handler that serves no other
+	Path string
 	// Auth is never nil: Gateway.Mount refuses a nil authenticator
 	Auth auth.Authenticator
 	// Types and Caps describe the resource types of the mount: the
@@ -126,7 +129,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 		s.fail(w, r, m, scim.Errorf(scim.ErrNotFound, "no such resource"))
 		return
 	}
-	location := s.BaseURL + "/" + m.Name + k.Type.Endpoint + "/"
+	location := s.BaseURL + m.Path + k.Type.Endpoint + "/"
 	pre := service.ParseIfMatch(r.Header.Get("If-Match"))
 	want, err := s.selection(k, r.URL.Query())
 	if err != nil {
@@ -469,7 +472,7 @@ func (s *Server) refs(m *Mount, row *scim.Attribute, v any) any {
 		for k, x := range obj {
 			stamped[k] = x
 		}
-		stamped["$ref"] = s.BaseURL + "/" + m.Name + target + "/" + url.PathEscape(value)
+		stamped["$ref"] = s.BaseURL + m.Path + target + "/" + url.PathEscape(value)
 		out[i] = stamped
 	}
 	return out
