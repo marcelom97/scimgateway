@@ -13,6 +13,7 @@ var differences = map[string]struct{ v1, v2, why string }{
 	"PATCH on schemas":                             {"200", "400", "schemas is derived from the data (mutability)"},
 	"PATCH on manager.displayName":                 {"200", "400", "/Schemas says it is read-only, and now the engine reads the same row"},
 	"an unknown sub-attribute":                     {"400 200", "200 200", "one answer in every spelling: nothing happens"},
+	"an unknown attribute in a PATCH path":         {"400", "200", "the same: nothing happens, as when the attribute comes in a body"},
 	"primary: definitely":                          {"200", "400", "a boolean is true, false, or, from Entra ID, their text"},
 	"a string boolean in a POST":                   {"400", "201", "accepted in a POST as it is in a PATCH: one rule"},
 	"a custom extension":                           {"kept false", "kept true", "extension data is kept, registered or not"},

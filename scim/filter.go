@@ -266,7 +266,7 @@ func ParseFilter(s string, o ParseOptions) (Filter, error) {
 }
 
 // ParsePath parses an attribute path with an optional value filter. Errors
-// are ErrInvalidPath.
+// are ErrInvalidPath, or ErrInvalidFilter for what is inside the brackets.
 func ParsePath(s string, o ParseOptions) (Path, error) {
 	p := &parser{s: strings.TrimSpace(s), o: o.withDefaults(), kind: ErrInvalidPath}
 	if p.s == "" || len(p.s) > p.o.MaxBytes {
@@ -281,9 +281,11 @@ func ParsePath(s string, o ParseOptions) (Path, error) {
 	out := Path{AttrPath: head}
 	if p.peek() == '[' {
 		p.pos++
+		p.kind = ErrInvalidFilter // what is wrong inside the brackets is the filter
 		if out.Where, err = p.or(&head); err != nil {
 			return Path{}, err
 		}
+		p.kind = ErrInvalidPath
 		p.space()
 		if p.peek() != ']' {
 			return Path{}, p.fail("missing ] at offset %d", p.pos)

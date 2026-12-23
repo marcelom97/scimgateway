@@ -146,6 +146,37 @@ var probes = map[string]func(s *session) string{
 		return status(s.do("PATCH", "/Users/{user}", patchBody(`{"op":"add","path":"groups","value":[{"value":"g"}]}`)))
 	},
 	"a filter on the password": func(s *session) string { return status(s.do("GET", "/Users"+filter(`password sw "a"`), "")) },
+	"filters on a primary that is not set": func(s *session) string {
+		s.do("POST", "/Users", `{"userName":"p","emails":[{"value":"p@home.example","type":"home"}]}`)
+		var out []string
+		for _, f := range []string{`emails[type eq "home" and primary eq false]`, `emails.primary eq false`, `emails.primary ne true`, `emails.primary ne false`} {
+			out = append(out, total(s.do("GET", "/Users"+filter(f), "")))
+		}
+		return strings.Join(out, ", ")
+	},
+	"pr and null on a primary that is not set": func(s *session) string {
+		s.do("POST", "/Users", `{"userName":"p","emails":[{"value":"p@home.example","type":"home"}]}`)
+		return total(s.do("GET", "/Users"+filter(`emails.primary pr`), "")) + ", " + total(s.do("GET", "/Users"+filter(`emails.primary eq null`), ""))
+	},
+	"a PATCH on the values that are not primary": func(s *session) string {
+		r := s.do("PATCH", "/Users/{user}", patchBody(`{"op":"add","path":"emails","value":[{"value":"j@home.example","type":"home"}]},{"op":"replace","path":"emails[primary eq false].display","value":"Second"}`))
+		list, _ := r.body["emails"].([]any)
+		out := fmt.Sprint(status(r), " ", len(list))
+		if len(list) == 2 {
+			out += fmt.Sprint(" ", list[1].(map[string]any)["display"])
+		}
+		return out
+	},
+	"a broken filter in a PATCH path": func(s *session) string {
+		var out []string
+		for _, path := range []string{`emails[]`, `emails[type eq]`, `emails[type eq \"work\"`, `emails[type eq \"work\"]x`} {
+			out = append(out, fmt.Sprint(s.do("PATCH", "/Users/{user}", patchBody(`{"op":"remove","path":"`+path+`"}`)).body["scimType"]))
+		}
+		return strings.Join(out, " ")
+	},
+	"an unknown attribute in a PATCH path": func(s *session) string {
+		return status(s.do("PATCH", "/Users/{user}", patchBody(`{"op":"replace","path":"doesNotExist","value":"x"}`)))
+	},
 
 	// v1 held the enterprise extension as a map and checked nothing in it
 	"a number for employeeNumber": func(s *session) string {

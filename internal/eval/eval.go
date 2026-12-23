@@ -49,13 +49,11 @@ func match(f scim.Filter, root map[string]any, elem map[string]any) bool {
 	case scim.Not:
 		return !match(x.Term, root, elem)
 	case scim.Present:
-		for _, v := range Values(x.Path, root, elem, true) {
-			if s, isString := v.(string); !doc.Empty(v) && (!isString || s != "") {
-				return true
-			}
-		}
-		return false
+		return present(x.Path, root, elem)
 	case scim.Compare:
+		if x.Value == nil { // eq null is "has no value", so the opposite of pr
+			return x.Op == scim.OpEq && !present(x.Path, root, elem) || x.Op == scim.OpNe && present(x.Path, root, elem)
+		}
 		return compare(x, Values(x.Path, root, elem, false))
 	case scim.ValuePath:
 		list, _ := first(Values(x.Path, root, nil, true)).([]any)
@@ -73,11 +71,32 @@ func match(f scim.Filter, root map[string]any, elem map[string]any) bool {
 	return false
 }
 
+func present(p scim.AttrPath, root, elem map[string]any) bool {
+	for _, v := range Values(p, root, elem, true) {
+		if s, isString := v.(string); !doc.Empty(v) && (!isString || s != "") {
+			return true
+		}
+	}
+	return false
+}
+
 func first(vs []any) any {
 	if len(vs) == 0 {
 		return nil
 	}
 	return vs[0]
+}
+
+// member reads the sub-attribute p names from one value. For a comparison, a
+// primary that is not there is false: "If not specified, the value of
+// 'primary' SHALL be assumed to be 'false'" (RFC 7643 section 2.4). For pr,
+// which asks for the attribute as it is, it is absent.
+func member(m map[string]any, p scim.AttrPath, whole bool) (any, bool) {
+	v, ok := doc.Lookup(m, p.Sub)
+	if !ok && !whole && p.Attr.MultiValued && p.SubAttr.Known && p.SubAttr.Type == scim.Boolean && strings.EqualFold(p.Sub, "primary") {
+		return false, true
+	}
+	return v, ok
 }
 
 // Values returns the values a path names. With whole, a multi-valued or
@@ -86,7 +105,7 @@ func first(vs []any) any {
 // a complex one when the path names no sub-attribute (RFC 7644 3.4.2.2).
 func Values(p scim.AttrPath, root, elem map[string]any, whole bool) []any {
 	if elem != nil {
-		if v, ok := doc.Lookup(elem, p.Sub); ok {
+		if v, ok := member(elem, p, whole); ok {
 			return []any{v}
 		}
 		return nil
@@ -127,7 +146,7 @@ func Values(p scim.AttrPath, root, elem map[string]any, whole bool) []any {
 		case p.Sub == "":
 			return doc.Lookup(m, "value")
 		}
-		return doc.Lookup(m, p.Sub)
+		return member(m, p, whole)
 	}
 	var out []any
 	if list, isList := v.([]any); isList {
@@ -144,13 +163,11 @@ func Values(p scim.AttrPath, root, elem map[string]any, whole bool) []any {
 	return out
 }
 
+// compare tests the values of a path against a value that is not null
 func compare(c scim.Compare, values []any) bool {
 	leaf := c.Path.Leaf()
 	exact := leaf.Known && leaf.CaseExact
 	isTime := leaf.Known && leaf.Type == scim.DateTime
-	if c.Value == nil { // x eq null: no value; x ne null: some value
-		return (len(values) == 0) == (c.Op == scim.OpEq) && (c.Op == scim.OpEq || c.Op == scim.OpNe)
-	}
 	if leaf.Known && leaf.Type == scim.String {
 		// The attribute's type decides how a value compares, not the Go
 		// type it happens to be stored as: a number or a boolean that a
