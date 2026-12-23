@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/marcelom97/scimgateway/v2/scim"
+	"slices"
 )
 
 // Principal is the authenticated caller of a request.
@@ -276,6 +277,10 @@ type forTenant struct {
 // tenants have a mount each and share an authenticator, so that one
 // tenant's token cannot be used under another tenant's URL. An empty tenant
 // would admit every credential that names none, so it is rejected.
+//
+// It checks the tenant and does not give one: [Tokens] says which tenant a
+// token belongs to. Around credentials that name no tenant, such as those
+// of [Bearer] and [Basic], it could admit nobody, and is rejected.
 func ForTenant(tenant string, a Authenticator) Authenticator {
 	if tenant == "" {
 		return invalid{errors.New("auth: ForTenant needs a tenant")}
@@ -283,7 +288,31 @@ func ForTenant(tenant string, a Authenticator) Authenticator {
 	if err := Check(a); err != nil {
 		return invalid{err}
 	}
+	if !canName(a, tenant) {
+		return invalid{fmt.Errorf("auth: ForTenant(%q) would refuse everyone: none of its credentials belongs to that tenant; Tokens gives a token its tenant", tenant)}
+	}
 	return forTenant{a, tenant}
+}
+
+// canName reports whether an authenticator may accept a caller of a tenant.
+// It knows those of this package; any other may.
+func canName(a Authenticator, tenant string) bool {
+	switch x := a.(type) {
+	case bearer:
+		for _, p := range x.tokens {
+			if p.Tenant == tenant {
+				return true
+			}
+		}
+		return false
+	case basic, none:
+		return false
+	case forTenant:
+		return x.tenant == tenant
+	case anyOf:
+		return slices.ContainsFunc(x, func(one Authenticator) bool { return canName(one, tenant) })
+	}
+	return true
 }
 
 func (f forTenant) Authenticate(r *http.Request) (Principal, error) {
