@@ -1,0 +1,65 @@
+package schema
+
+import (
+	"strings"
+
+	"github.com/marcelom97/scimgateway/v2/scim"
+)
+
+// MapReferences returns a request body in which every value that names a
+// resource has gone through f. Which values do is in the schema: those of a
+// complex attribute with a $ref, such as members and manager. The body is
+// as the client wrote it, names in any case, and is not changed.
+func MapReferences(body map[string]any, t *scim.ResourceType, f func(string) string) map[string]any {
+	out := make(map[string]any, len(body))
+	for key, v := range body {
+		out[key] = v
+		path, err := scim.ParsePath(key, scim.ParseOptions{Type: t, Target: true})
+		if err != nil {
+			continue
+		}
+		if members, isObject := v.(map[string]any); isObject && path.Name == "" { // an extension
+			inside := make(map[string]any, len(members))
+			for name, e := range members {
+				inside[name] = MapReference(t, path.Schema, name, "", e, f)
+			}
+			out[key] = inside
+			continue
+		}
+		out[key] = MapReference(t, path.Schema, path.Name, path.Sub, v, f)
+	}
+	return out
+}
+
+// MapReference is MapReferences for the value of one attribute or
+// sub-attribute
+func MapReference(t *scim.ResourceType, urn, name, sub string, v any, f func(string) string) any {
+	row, _, _ := t.Lookup(urn, name, sub)
+	if row == nil || row.Sub("$ref") == nil || sub != "" && !strings.EqualFold(sub, "value") {
+		return v
+	}
+	var walk func(v any) any
+	walk = func(v any) any {
+		switch x := v.(type) {
+		case string: // the value itself, as Entra ID sends a manager
+			return f(x)
+		case []any:
+			out := make([]any, len(x))
+			for i, e := range x {
+				out[i] = walk(e)
+			}
+			return out
+		case map[string]any:
+			out := make(map[string]any, len(x))
+			for key, e := range x {
+				out[key] = e
+				if text, isText := e.(string); isText && strings.EqualFold(key, "value") {
+					out[key] = f(text)
+				}
+			}
+			return out
+		}
+		return v
+	}
+	return walk(v)
+}

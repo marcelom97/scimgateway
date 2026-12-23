@@ -63,6 +63,9 @@ type Options struct {
 	Quirks        quirk.Set
 	MaxOperations int // the operations of one PATCH; 0: no limit (the service always sets one)
 	MaxValues     int // the values all operations of one PATCH carry; 0: no limit
+	// NoSchemas accepts a message without schemas, as the data of a bulk
+	// operation: RFC 7644's own example (section 3.7.3) has none there
+	NoSchemas bool
 }
 
 func (o Options) parse() scim.ParseOptions {
@@ -90,7 +93,7 @@ func Decode(body []byte, o Options) ([]Op, error) {
 	if err := json.Unmarshal(body, &msg); err != nil {
 		return nil, scim.Errorf(scimerr.ErrInvalidSyntax, "the body is not a PatchOp message")
 	}
-	isPatch := false
+	isPatch := o.NoSchemas && len(msg.Schemas) == 0
 	for _, s := range msg.Schemas {
 		isPatch = isPatch || strings.EqualFold(s, patchSchema)
 	}
@@ -159,6 +162,23 @@ func Decode(body []byte, o Options) ([]Op, error) {
 		ops[i].Path = &path
 	}
 	return ops, nil
+}
+
+// MapReferences passes every value of the operations that names a resource
+// through f; see [schema.MapReferences].
+func MapReferences(ops []Op, t *scim.ResourceType, f func(string) string) {
+	for i, op := range ops {
+		values, isObject := op.Value.(map[string]any)
+		switch {
+		case op.Path == nil && isObject:
+			ops[i].Value = schema.MapReferences(values, t, f)
+		case op.Path == nil:
+		case op.Path.Name == "" && isObject: // a whole extension
+			ops[i].Value = schema.MapReferences(map[string]any{op.Path.Schema: values}, t, f)[op.Path.Schema]
+		default:
+			ops[i].Value = schema.MapReference(t, op.Path.Schema, op.Path.Name, op.Path.Sub, op.Value, f)
+		}
+	}
 }
 
 // locate resolves the path of an operation, or with key set a key of a value

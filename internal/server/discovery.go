@@ -120,11 +120,10 @@ func (s *Server) serviceProviderConfig(m *Mount, base string) map[string]any {
 	}
 	supported := func(yes bool) map[string]any { return map[string]any{"supported": yes} }
 	return map[string]any{
-		"schemas":          []string{"urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"},
-		"documentationUri": "https://pkg.go.dev/github.com/marcelom97/scimgateway/v2",
-		"patch":            supported(true),
-		// TODO(v2 alpha.3): advertise /Bulk when it is served
-		"bulk":                  map[string]any{"supported": false, "maxOperations": 0, "maxPayloadSize": 0},
+		"schemas":               []string{"urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"},
+		"documentationUri":      "https://pkg.go.dev/github.com/marcelom97/scimgateway/v2",
+		"patch":                 supported(true),
+		"bulk":                  map[string]any{"supported": true, "maxOperations": s.MaxBulkOperations, "maxPayloadSize": s.MaxBulkBytes},
 		"filter":                map[string]any{"supported": true, "maxResults": maxResults},
 		"changePassword":        supported(password),
 		"sort":                  supported(sort),

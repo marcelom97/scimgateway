@@ -166,6 +166,25 @@ func (s *Service) DecodePatch(k *Kind, body []byte) ([]patch.Op, error) {
 	return patch.Decode(body, s.patchOptions(k))
 }
 
+// DecodeBulkPatch is DecodePatch for the data of a bulk operation, which
+// need not have schemas.
+func (s *Service) DecodeBulkPatch(k *Kind, data []byte) ([]patch.Op, error) {
+	o := s.patchOptions(k)
+	o.NoSchemas = true
+	return patch.Decode(data, o)
+}
+
+// DecodeBody reads the JSON object of a POST or PUT. What it holds is
+// checked against the schema by Create and Replace.
+func DecodeBody(data []byte) (map[string]any, error) {
+	v, err := doc.Decode(data)
+	m, ok := v.(map[string]any)
+	if err != nil || !ok {
+		return nil, scim.Errorf(scimerr.ErrInvalidSyntax, "the body is not one JSON object")
+	}
+	return m, nil
+}
+
 // Get returns one resource.
 func (s *Service) Get(ctx context.Context, k *Kind, id string, want scim.Projection) (Result, error) {
 	d, err := k.Store.Get(ctx, id, want)

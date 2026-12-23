@@ -162,12 +162,14 @@ func New(o Options) (*Gateway, error) {
 			WriteTimeout: limits.WriteTimeout, MaxPatchOperations: limits.MaxPatchOperations, MaxPatchValues: limits.MaxPatchValues,
 			MaxPageSize: limits.MaxPageSize, DefaultPageSize: limits.DefaultPageSize, Logger: logger,
 		}),
-		BaseURL:      strings.TrimRight(o.BaseURL, "/"),
-		Logger:       logger,
-		MaxBodyBytes: limits.MaxBodyBytes,
-		MaxPageSize:  limits.MaxPageSize,
-		MaxFilter:    scim.ParseOptions{MaxBytes: limits.MaxFilterBytes, MaxDepth: limits.MaxFilterDepth, MaxComparisons: limits.MaxFilterComparisons},
-		MaxPaths:     limits.MaxAttributePaths,
+		BaseURL:           strings.TrimRight(o.BaseURL, "/"),
+		Logger:            logger,
+		MaxBodyBytes:      limits.MaxBodyBytes,
+		MaxBulkBytes:      limits.MaxBulkBytes,
+		MaxBulkOperations: limits.MaxBulkOperations,
+		MaxPageSize:       limits.MaxPageSize,
+		MaxFilter:         scim.ParseOptions{MaxBytes: limits.MaxFilterBytes, MaxDepth: limits.MaxFilterDepth, MaxComparisons: limits.MaxFilterComparisons},
+		MaxPaths:          limits.MaxAttributePaths,
 	}}
 	g.mounts.Store(&map[string]*server.Mount{})
 	return g, nil

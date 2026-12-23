@@ -3,7 +3,7 @@
 // a request into one service call and a result or an error into a response.
 // Nothing below it knows net/http.
 //
-// TODO(v2 alpha.3): /Bulk and the root /.search, which answer 501 now.
+// TODO(v2 alpha.3): the root /.search, which answers 501 now.
 package server
 
 import (
@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/marcelom97/scimgateway/v2/auth"
+	"github.com/marcelom97/scimgateway/v2/internal/bulk"
 	"github.com/marcelom97/scimgateway/v2/internal/doc"
 	"github.com/marcelom97/scimgateway/v2/internal/scimerr"
 	"github.com/marcelom97/scimgateway/v2/internal/service"
@@ -56,18 +57,21 @@ type Mount struct {
 
 // Server serves mounts. Its fields are set once.
 type Server struct {
-	Service      *service.Service
-	BaseURL      string // no trailing slash
-	Logger       *slog.Logger
-	MaxBodyBytes int64
-	MaxPageSize  int
-	MaxFilter    scim.ParseOptions // the filter limits
-	MaxPaths     int               // entries of attributes and excludedAttributes
+	Service           *service.Service
+	BaseURL           string // no trailing slash
+	Logger            *slog.Logger
+	MaxBodyBytes      int64
+	MaxBulkBytes      int64
+	MaxBulkOperations int
+	MaxPageSize       int
+	MaxFilter         scim.ParseOptions // the filter limits
+	MaxPaths          int               // entries of attributes and excludedAttributes
 }
 
 const (
 	errorSchema  = "urn:ietf:params:scim:api:messages:2.0:Error"
 	listSchema   = "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+	bulkSchema   = "urn:ietf:params:scim:api:messages:2.0:BulkResponse"
 	searchSchema = "urn:ietf:params:scim:api:messages:2.0:SearchRequest"
 	contentType  = "application/scim+json"
 )
@@ -113,6 +117,15 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 	kinds, err := s.kindsFor(ctx, m, caller)
 	if err != nil {
 		s.fail(w, r, m, err)
+		return
+	}
+	if endpoint == "Bulk" && escapedID == "" {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			s.write(w, r, scimerr.Response{Status: http.StatusMethodNotAllowed, Detail: "Method not allowed"}, nil)
+			return
+		}
+		s.bulk(ctx, w, r, m, kinds)
 		return
 	}
 	var k *service.Kind
@@ -193,7 +206,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 		res, err := s.Service.Replace(ctx, k, id, body, pre)
 		s.respond(w, r, m, k, res, err, http.StatusOK, want, location)
 	case r.Method == http.MethodPatch:
-		raw, err := s.raw(w, r)
+		raw, err := s.raw(w, r, s.MaxBodyBytes)
 		if err != nil {
 			s.fail(w, r, m, err)
 			return
@@ -268,36 +281,79 @@ func (s *Server) kindsFor(ctx context.Context, m *Mount, caller auth.Principal) 
 	return service.Bind(backend, m.Types, m.Caps, scope), nil
 }
 
-// raw reads a body within the limit. The limit is enforced before the
+// raw reads a body of at most limit bytes. The limit is enforced before the
 // body is read, and again while it is read.
-func (s *Server) raw(w http.ResponseWriter, r *http.Request) ([]byte, error) {
-	if r.ContentLength > s.MaxBodyBytes {
-		return nil, scim.Errorf(scimerr.ErrTooLarge, "the body may hold at most %d bytes", s.MaxBodyBytes)
+func (s *Server) raw(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
+	if r.ContentLength > limit {
+		return nil, scim.Errorf(scimerr.ErrTooLarge, "the body may hold at most %d bytes", limit)
 	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.MaxBodyBytes))
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			return nil, scim.Errorf(scimerr.ErrTooLarge, "the body may hold at most %d bytes", s.MaxBodyBytes)
+			return nil, scim.Errorf(scimerr.ErrTooLarge, "the body may hold at most %d bytes", limit)
 		}
 		return nil, scim.Errorf(scimerr.ErrInvalidSyntax, "the body could not be read")
 	}
 	return data, nil
 }
 
-// body reads a JSON object. What it holds is checked against the schema by
-// the service.
 func (s *Server) body(w http.ResponseWriter, r *http.Request) (map[string]any, error) {
-	data, err := s.raw(w, r)
+	data, err := s.raw(w, r, s.MaxBodyBytes)
 	if err != nil {
 		return nil, err
 	}
-	v, err := doc.Decode(data)
-	m, ok := v.(map[string]any)
-	if err != nil || !ok {
-		return nil, scim.Errorf(scimerr.ErrInvalidSyntax, "the body is not one JSON object")
+	return service.DecodeBody(data)
+}
+
+// bulk answers POST /Bulk (RFC 7644 section 3.7). A result has the status,
+// version and location the operation has over HTTP, and the body of an
+// error or of the resource that was created.
+func (s *Server) bulk(ctx context.Context, w http.ResponseWriter, r *http.Request, m *Mount, kinds []*service.Kind) {
+	data, err := s.raw(w, r, s.MaxBulkBytes)
+	if err != nil {
+		s.fail(w, r, m, err)
+		return
 	}
-	return m, nil
+	request, err := bulk.Decode(data, s.MaxBulkOperations)
+	if err != nil {
+		s.fail(w, r, m, err)
+		return
+	}
+	results, err := bulk.Run(ctx, s.Service, kinds, request)
+	if err != nil {
+		s.fail(w, r, m, err)
+		return
+	}
+	entries := make([]any, len(results))
+	for i, res := range results {
+		entry := map[string]any{"method": res.Operation.Method, "status": strconv.Itoa(res.Status)}
+		if res.Operation.BulkID != "" {
+			entry["bulkId"] = res.Operation.BulkID
+		}
+		location := ""
+		if res.Kind != nil && res.ID != "" {
+			location = s.BaseURL + m.Path + res.Kind.Type.Endpoint + "/" + url.PathEscape(res.ID)
+			entry["location"] = location
+		}
+		switch {
+		case res.Err != nil:
+			answer := s.report(r, res.Err)
+			entry["status"], entry["response"] = strconv.Itoa(answer.Status), errorBody(answer)
+		case res.Status == http.StatusCreated:
+			everything, err := s.selection(res.Kind, url.Values{})
+			if err != nil {
+				s.fail(w, r, m, err)
+				return
+			}
+			entry["response"] = s.stamp(res.Outcome.Doc, m, res.Kind.Type, location, everything)
+		}
+		if res.Err == nil && res.Outcome.Version != "" {
+			entry["version"] = etag(res.Outcome.Version)
+		}
+		entries[i] = entry
+	}
+	s.send(w, r, m, http.StatusOK, nil, map[string]any{"schemas": []string{bulkSchema}, "Operations": entries})
 }
 
 // searchQuery turns a SearchRequest message (RFC 7644 section 3.4.3) into
@@ -537,15 +593,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, m *Mount, err erro
 		// from a resolver: the same answer as from an authenticator
 		err = fmt.Errorf("%w: %w", scimerr.ErrUnauthenticated, err)
 	}
-	res := scimerr.Classify(err)
-	switch {
-	case scimerr.Internal(err):
-		s.Logger.ErrorContext(r.Context(), "request failed", "status", res.Status, "error", err.Error())
-	case errors.Is(err, context.Canceled):
-		s.Logger.InfoContext(r.Context(), "request cancelled by the client")
-	case res.Status == http.StatusUnauthorized || res.Status == http.StatusForbidden:
-		s.Logger.WarnContext(r.Context(), "request refused", "status", res.Status, "error", err.Error())
-	}
+	res := s.report(r, err)
 	headers := http.Header{}
 	if res.RetryAfter > 0 {
 		headers.Set("Retry-After", strconv.Itoa(int(math.Ceil(res.RetryAfter.Seconds()))))
@@ -560,7 +608,22 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, m *Mount, err erro
 	s.write(w, r, res, headers)
 }
 
-func (s *Server) write(w http.ResponseWriter, r *http.Request, res scimerr.Response, headers http.Header) {
+// report decides the answer to an error and logs what the operator must
+// know of it
+func (s *Server) report(r *http.Request, err error) scimerr.Response {
+	res := scimerr.Classify(err)
+	switch {
+	case scimerr.Internal(err):
+		s.Logger.ErrorContext(r.Context(), "request failed", "status", res.Status, "error", err.Error())
+	case errors.Is(err, context.Canceled):
+		s.Logger.InfoContext(r.Context(), "request cancelled by the client")
+	case res.Status == http.StatusUnauthorized || res.Status == http.StatusForbidden:
+		s.Logger.WarnContext(r.Context(), "request refused", "status", res.Status, "error", err.Error())
+	}
+	return res
+}
+
+func errorBody(res scimerr.Response) map[string]any {
 	body := map[string]any{"schemas": []string{errorSchema}, "status": strconv.Itoa(res.Status)}
 	if res.Detail != "" {
 		body["detail"] = res.Detail
@@ -568,7 +631,11 @@ func (s *Server) write(w http.ResponseWriter, r *http.Request, res scimerr.Respo
 	if res.ScimType != "" {
 		body["scimType"] = res.ScimType
 	}
-	data, _ := json.Marshal(body)
+	return body
+}
+
+func (s *Server) write(w http.ResponseWriter, r *http.Request, res scimerr.Response, headers http.Header) {
+	data, _ := json.Marshal(errorBody(res))
 	for key, v := range headers {
 		w.Header()[key] = v
 	}

@@ -23,6 +23,7 @@ var (
 	ErrNoTarget      = errors.New("scim: no target")                 // 400 noTarget
 	ErrMutability    = errors.New("scim: attribute is not writable") // 400 mutability
 	ErrTooLarge      = errors.New("scim: request too large")         // 413
+	ErrReference     = errors.New("scim: unresolved bulkId")         // 409, RFC 7644 section 3.7.2
 	// ErrUnauthenticated mirrors auth.ErrUnauthenticated for code that may
 	// not import net/http. 401.
 	ErrUnauthenticated = errors.New("scim: unauthenticated")
@@ -67,6 +68,7 @@ var table = []struct {
 	{scim.ErrNotSupported, 501, "", "Not supported"},
 	{ErrTooLarge, 413, "", "The request is too large"},
 	{scim.ErrVersionMismatch, 412, "", "The resource has changed"},
+	{ErrReference, 409, "", "A bulkId names no resource"},
 	{scim.ErrUniqueness, 409, "uniqueness", "A resource with this value already exists"},
 	{scim.ErrInvalidFilter, 400, "invalidFilter", "The filter is not valid or not supported"},
 	{scim.ErrInvalidPath, 400, "invalidPath", "The path is not valid"},
