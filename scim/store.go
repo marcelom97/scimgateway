@@ -39,11 +39,13 @@ import (
 // from what a store returns, so a Replace has it only when a request sets
 // it. Absent means "keep what is stored", also when the whole extension is
 // absent. [KeepNeverReturned] does that for a store that keeps an extension
-// as one document.
+// as one document. A [MemberStore] that is given Attributes does the same.
 //
-// "Keep" is all an absent value can say. So no request clears one: a PATCH
-// that names it and has no value for it is 400, and removing the object or
-// the extension around it removes what a client can see. And it is always
+// "Keep" is all an absent value can say. So no request clears one. A PATCH
+// whose path names it and that has no value for it is 400. Inside an object
+// an empty one is ignored: a client that sends a whole resource has nothing
+// else to put there. Removing the object or the extension around it removes
+// what a client can see. And it is always
 // one plain value, alone or in an object that is not in a list; a schema
 // that says otherwise cannot be mounted.
 //
@@ -348,7 +350,9 @@ type MemberChange struct {
 	// the members attribute, arrive this way.
 	ReplaceAll bool
 	// Attributes, when not nil, also replaces every other attribute of the
-	// group, as the group store's Replace would, in the same atomic step.
+	// group, as the group store's Replace would, in the same atomic step. It
+	// keeps what Replace keeps: meta.created, and stored values that are
+	// never returned and that Attributes does not have.
 	// It is how a PUT, or a PATCH that changes a name and members together,
 	// stays one write. Its Members field is not used.
 	Attributes *Group

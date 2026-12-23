@@ -343,8 +343,13 @@ func SetExtension(extensions *map[string]json.RawMessage, urn string, v any) err
 // about to replace a stored one, the stored values that are never returned
 // (Returned is [ReturnedNever]) and that next does not have. The gateway
 // removes such values from everything a store returns, so what it gives to
-// Replace has one only when a request sets it, and an absent one means "keep
-// what is stored", as with the password.
+// Replace, or to a member store as Attributes, has one only when a request
+// sets it. An absent one, null or "" means "keep what is stored", as with
+// the password.
+//
+// t is the type the backend is mounted with: what [Backend] has as UserType
+// or GroupType. Nil stands for the built-in type there and here, and that
+// one has no such values.
 //
 // It is for a store that keeps an extension as one document. A store that
 // has a column for such a value leaves the column alone instead. Such a

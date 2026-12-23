@@ -57,8 +57,7 @@ func (s *seesReplace) Replace(ctx context.Context, id string, u *scim.User, o sc
 // it does with the password, and scim.KeepNeverReturned does it for a store
 // that holds an extension as one document.
 func TestNeverReturnedValuesSurviveOtherWrites(t *testing.T) {
-	memory := scimtest.NewMemoryBackend()
-	memory.UserType = secretsType()
+	memory := scimtest.NewMemoryBackend(secretsType())
 	backend := memory.Backend()
 	store := &seesReplace{Store: backend.Users}
 	backend.Users = store
@@ -320,8 +319,7 @@ func (s smuggles) List(ctx context.Context, q scim.Query) (scim.Page[scim.User],
 // "Keep" is all an absent value can say, so a request that wants one gone is
 // refused, however it says so
 func TestNeverReturnedValuesCannotBeCleared(t *testing.T) {
-	memory := scimtest.NewMemoryBackend()
-	memory.UserType = secretsType()
+	memory := scimtest.NewMemoryBackend(secretsType())
 	gw := openGateway(t, memory.Backend(), scimgateway.Limits{})
 	created := call(gw, "POST", "/hr/Users", `{"userName":"u","password":"p4ss","`+secretsURN+`":{"apiKey":"s3cr3t","door":{"floor":"2","code":"d00r"}}}`)
 	id, _ := created.body["id"].(string)
@@ -346,8 +344,7 @@ func TestRequiredAndNeverReturned(t *testing.T) {
 	for _, a := range secrets.Schema.Attributes {
 		a.Required = a.Name == "apiKey"
 	}
-	memory := scimtest.NewMemoryBackend()
-	memory.UserType = typ
+	memory := scimtest.NewMemoryBackend(typ)
 	gw := openGateway(t, memory.Backend(), scimgateway.Limits{})
 	for _, body := range []string{`{"userName":"u","password":"p"}`, `{"userName":"u","password":"p","` + secretsURN + `":{"hint":"h"}}`, `{"userName":"u","` + secretsURN + `":{"apiKey":"k"}}`} {
 		if got := call(gw, "POST", "/hr/Users", body); got.Code != 400 {

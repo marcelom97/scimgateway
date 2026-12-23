@@ -77,7 +77,9 @@ func WithoutPasswordCheck() Option { return func(c *config) { c.noPassword = tru
 // narrowed its schema below what Entra ID and Okta send.
 func WithoutClientFixtures() Option { return func(c *config) { c.fixtures = false } }
 
-// Finding is one way a backend breaks the contract.
+// Finding is one way a backend breaks the contract. The texts are for people
+// and can change in any release: a test that expects a finding looks for
+// one, not for its name.
 type Finding struct {
 	Check  string // "User/replace compares the version"
 	Detail string
@@ -139,7 +141,7 @@ func Check(newBackend func() scim.Backend, opts ...Option) []Finding {
 		out = append(out, checkCollision(c, userSubject(newBackend()))...)
 		out = append(out, checkSort(c, userSubject(newBackend()))...)
 		out = append(out, checkState(c, userSubject(newBackend()))...)
-		out = append(out, checkNever(c, userSubject(newBackend()))...)
+		out = append(out, checkNever(c, userSubject(newBackend()), nil)...)
 		out = append(out, checkUsers(c, newBackend())...)
 	}
 	if b.Groups != nil {
@@ -147,7 +149,15 @@ func Check(newBackend func() scim.Backend, opts ...Option) []Finding {
 		out = append(out, checkCollision(c, groupSubject(newBackend()))...)
 		out = append(out, checkSort(c, groupSubject(newBackend()))...)
 		out = append(out, checkState(c, groupSubject(newBackend()))...)
-		out = append(out, checkNever(c, groupSubject(newBackend()))...)
+		n := newBackend()
+		var members func(context.Context, string, *scim.Group) error
+		if n.Members != nil {
+			members = func(ctx context.Context, id string, g *scim.Group) error {
+				_, err := n.Members.ChangeMembers(ctx, id, scim.MemberChange{Attributes: g})
+				return err
+			}
+		}
+		out = append(out, checkNever(c, groupSubject(n), members)...)
 		out = append(out, checkGroups(c, newBackend())...)
 		out = append(out, checkWritePath(c, newBackend())...)
 	}
@@ -903,8 +913,9 @@ func checkState[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 // attribute of an extension that is never returned (see
 // [scim.KeepNeverReturned]). The kit sees it only in a store that returns
 // such a value, which the gateway then removes. A store that returns none
-// has to test this itself.
-func checkNever[T inmem.Resource](c *config, s subject[T]) []Finding {
+// has to test this itself. members, when not nil, writes the attributes of a
+// resource through the member store, the other way they are replaced.
+func checkNever[T inmem.Resource](c *config, s subject[T], members func(ctx context.Context, id string, next *T) error) []Finding {
 	ctx := context.Background()
 	hidden := func(id string) (secret, plain doc.Doc) {
 		c.settle()
@@ -948,15 +959,28 @@ func checkNever[T inmem.Resource](c *config, s subject[T]) []Finding {
 			delete(bare, e.Schema.ID)
 		}
 	}
-	for _, d := range []doc.Doc{plain, bare} {
-		next, _ := s.codec.To(d)
-		if _, err := s.store.Replace(ctx, id, next, scim.ReplaceOptions{}); err != nil {
-			return []Finding{{s.name + "/replace", err.Error()}}
-		}
-		now, _ := hidden(id)
-		for _, name := range slices.Sorted(maps.Keys(stored)) {
-			if now[name] == nil {
-				return []Finding{{s.name + "/a Replace keeps what is never returned", name + " is gone after a Replace that did not have it. The gateway never sees such a value, so an absent one means \"keep what is stored\", as with the password: see scim.KeepNeverReturned"}}
+	type way struct {
+		call, check string
+		write       func(ctx context.Context, id string, next *T) error
+	}
+	ways := []way{{"a Replace", "a Replace keeps what is never returned", func(ctx context.Context, id string, next *T) error {
+		_, err := s.store.Replace(ctx, id, next, scim.ReplaceOptions{})
+		return err
+	}}}
+	if members != nil {
+		ways = append(ways, way{"a ChangeMembers with Attributes", "a member change keeps what is never returned", members})
+	}
+	for _, w := range ways {
+		for _, d := range []doc.Doc{plain, bare} {
+			next, _ := s.codec.To(d)
+			if err := w.write(ctx, id, next); err != nil {
+				return []Finding{{s.name + "/" + w.check, w.call + " returned " + err.Error()}}
+			}
+			now, _ := hidden(id)
+			for _, name := range slices.Sorted(maps.Keys(stored)) {
+				if now[name] == nil {
+					return []Finding{{s.name + "/" + w.check, name + " is gone after " + w.call + " that did not have it. The gateway never sees such a value, so an absent one means \"keep what is stored\", as with the password: see scim.KeepNeverReturned"}}
+				}
 			}
 		}
 	}

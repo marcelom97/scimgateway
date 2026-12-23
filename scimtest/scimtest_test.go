@@ -672,9 +672,9 @@ func groupMeta(g *scim.Group) *scim.Meta { return g.Meta }
 func TestTheKitPassesCorrectBackends(t *testing.T) {
 	usersOf := func(typ *scim.ResourceType, wrap func(users) users) func() scim.Backend {
 		return func() scim.Backend {
-			b := scimtest.NewMemoryBackend()
-			b.UserType = typ
-			return scim.Backend{Users: wrap(b.Users), UserType: typ}
+			b := scimtest.NewMemoryBackend(typ).Backend()
+			b.Users, b.Groups = wrap(b.Users), nil
+			return b
 		}
 	}
 	// a unique index on a value, beside the one on userName
@@ -963,6 +963,68 @@ func TestTheKitReportsWhatCannotBeMounted(t *testing.T) {
 		got := scimtest.Check(backend, scimtest.WithoutPasswordCheck())
 		if len(got) != 1 || got[0].Check != "the gateway serves the backend" {
 			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+// keepsHidden and hiddenMembers keep hidden values for a backend that keeps
+// none by itself: the group store in Replace, the member store in what it
+// does to the attributes
+type keepsHidden struct {
+	groups
+	typ *scim.ResourceType
+}
+
+func (s keepsHidden) keep(ctx context.Context, id string, g *scim.Group) error {
+	stored, err := s.Get(ctx, id, scim.GetOptions{})
+	if err != nil {
+		return err
+	}
+	return scim.KeepNeverReturned(s.typ, stored.Extensions, &g.Extensions)
+}
+
+func (s keepsHidden) Replace(ctx context.Context, id string, g *scim.Group, o scim.ReplaceOptions) (*scim.Group, error) {
+	if err := s.keep(ctx, id, g); err != nil {
+		return nil, err
+	}
+	return s.groups.Replace(ctx, id, g, o)
+}
+
+type hiddenMembers struct {
+	scim.MemberStore
+	groups keepsHidden
+}
+
+func (m hiddenMembers) ChangeMembers(ctx context.Context, id string, c scim.MemberChange) (*scim.Group, error) {
+	if c.Attributes != nil {
+		if err := m.groups.keep(ctx, id, c.Attributes); err != nil {
+			return nil, err
+		}
+	}
+	return m.MemberStore.ChangeMembers(ctx, id, c)
+}
+
+// A member store writes the attributes of a group as well. It has to keep
+// what is never returned, as Replace does, and the kit looks at both.
+func TestAMemberStoreKeepsWhatIsNeverReturned(t *testing.T) {
+	typ := scim.GroupType()
+	typ.Extensions = append(typ.Extensions, scim.SchemaExtension{Schema: &scim.Schema{ID: "urn:acme:params:scim:schemas:extension:vault:2.0:Group", Name: "Vault", Attributes: []*scim.Attribute{
+		{Name: "apiKey", Type: scim.String, Mutability: scim.WriteOnly, Returned: scim.ReturnedNever},
+		{Name: "hint", Type: scim.String},
+	}}})
+	for _, keeps := range []bool{true, false} {
+		findings := scimtest.Check(func() scim.Backend {
+			b := sqlish.Open().For("acme")
+			store := keepsHidden{b.Groups, typ}
+			b.Users, b.Groups, b.GroupType = nil, store, typ
+			if keeps {
+				b.Members = hiddenMembers{b.Members, store}
+			}
+			return b
+		})
+		caught := len(findings) == 1 && findings[0].Check == "Group/a member change keeps what is never returned"
+		if keeps && len(findings) != 0 || !keeps && !caught {
+			t.Errorf("a member store that keeps hidden values: %v; findings: %v", keeps, findings)
 		}
 	}
 }

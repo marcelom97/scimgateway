@@ -71,7 +71,10 @@ type Limits struct {
 	// WriteTimeout bounds how long a PATCH or PUT waits for its turn on a
 	// resource and retries after losing to a writer in another process;
 	// default 10 seconds. It does not limit a call to the store. When it
-	// runs out the client gets 429 with Retry-After.
+	// runs out the client gets 429 with Retry-After. One request keeps its
+	// turn for at most half of this time while others wait, unless the store
+	// declares NoVersions; so give a store whose read and write together
+	// take longer than that more time.
 	WriteTimeout time.Duration
 	// BodyReadTimeout bounds the time a client may take to send a request
 	// body; default 30 seconds. A body that takes longer is 408. A shorter
