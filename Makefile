@@ -8,6 +8,7 @@ FUZZTIME ?= 30s
 export GOWORK := off
 TOOL := go tool -modfile=$(CURDIR)/tools/go.mod
 
+# All but fuzz, which CI runs too
 .PHONY: ci
 ci: tidy-check test lint vuln api
 
@@ -26,7 +27,7 @@ vuln:
 # The Go API against the last release
 .PHONY: api
 api:
-	$(TOOL) gorelease
+	.github/api-check.sh
 
 .PHONY: fuzz
 fuzz:

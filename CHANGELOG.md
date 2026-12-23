@@ -17,7 +17,7 @@ v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to co
 * **Tenants:** `MountPerCaller` gives each caller the backend of their tenant.
 * **Large groups:** a backend with a `scim.MemberStore` gets the members to add and to remove, and never loads the list.
 * **`contrib/sqlfilter`,** a module of its own, turns filters into SQL for PostgreSQL and SQLite and says what SQL cannot answer exactly.
-* **`scimtest.TestBackend`** checks the whole contract, including about 1,900 filters, and replays the sequences of Entra ID, Okta and OneLogin.
+* **`scimtest.TestBackend`** checks the whole contract, including about 2,200 filters, and replays the sequences of Entra ID, Okta and OneLogin.
 
 ### Upgrade notes
 * Go 1.27 or later. The library has no dependencies.

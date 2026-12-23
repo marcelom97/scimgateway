@@ -61,7 +61,8 @@ Which error for an outage: `scim.ErrUnavailable` when trying again later can hel
 | `scim.ErrInternalServer(detail)` | return the error; it is logged, and never sent |
 | `scim.NewSCIMError(429, ...)`, `503` | `scim.RetryAfter(scim.ErrRateLimited, after, cause)`, `scim.RetryAfter(scim.ErrUnavailable, after, cause)` |
 | `scim.IsNotFound(err)`, `scim.IsUniqueness(err)` | `errors.Is(err, scim.ErrNotFound)`, `errors.Is(err, scim.ErrUniqueness)` |
-| `scim.ErrMutability`, `ErrNoTarget`, `ErrInvalidPath`, `ErrInvalidSyntax`, `ErrTooMany` from a plugin | Not returned by a backend any more: the gateway produces them |
+| `scim.ErrTooMany(detail)` | `scim.Errorf(scim.ErrTooMany, ...)` |
+| `scim.ErrMutability`, `ErrNoTarget`, `ErrInvalidPath`, `ErrInvalidSyntax` from a plugin | Not returned by a backend any more: the gateway produces them |
 | `*scim.SCIMError`, `StrictPluginErrors` | Gone. Strict is the only behaviour |
 
 Two details:
@@ -378,8 +379,9 @@ On top of section 4:
 | Change | Detail |
 | --- | --- |
 | **Add a version column** | `ALTER TABLE users ADD COLUMN version BIGINT NOT NULL DEFAULT 1` (and `groups`). Return it as `Meta.Version`, as text. v1's examples wrote a `meta.version` that nothing read. |
-| **Compare it in the `UPDATE`** | `UPDATE users SET ..., version = version + 1 WHERE id = $1 AND ($2 = '' OR version = $2::bigint)`; zero rows means `scim.ErrVersionMismatch` if the row exists, `scim.ErrNotFound` if it does not. |
+| **Compare it in the `UPDATE`** | `UPDATE users SET ..., version = version + 1 WHERE id = $1 AND ($2 = '' OR version::text = $2)`, and the same in the `DELETE`; zero rows means `scim.ErrVersionMismatch` if the row exists, `scim.ErrNotFound` if it does not. Compare as text: a client can write anything into `If-Match`, and `$2::bigint` would make that a 500. |
 | **Give the filter to `contrib/sqlfilter`** | It translates what SQL can answer exactly, for PostgreSQL and SQLite, and returns the rest. With a rest, read what SQL narrowed down, without `LIMIT`, and hand it to `inmem.List(rows, q)`. Never return a superset. |
+| **Write JSON documents of v1 anew, once** | Before `sqlfilter.JSON` reads them. Its SQL looks for the names and forms that v2 writes, and a row of v1 may have others: `"Title"`, or in the enterprise extension `"Department"`, a number for a text, a `manager` that is a string. Decode each row into a `scim.User`; if `e, err := user.Enterprise()` gives one, call `user.SetEnterprise(e)`, because decoding alone keeps an extension as it is; and store the user again. |
 | **Or translate it yourself** | `Query.Filter` is a tree with bound paths: switch over `scim.And`, `scim.Or`, `scim.Not`, `scim.Compare`, `scim.Present` and `scim.ValuePath`, and refuse what you cannot answer with `scim.ErrInvalidFilter`. Read `Path.Leaf().CaseExact`: `userName` compares without case, `id` and `externalId` with it. |
 | **Keep the folded name in a column** | `scim.Fold(user.UserName)`, with a unique index. `lower()` in the database is not the same: in SQLite it knows ASCII only, in PostgreSQL it follows the locale. |
 | **Load what the query needs** | `q.Needs("members")`, not `q.Attributes.Wants("members")`: a filter can name an attribute that the response leaves out. |
@@ -507,7 +509,7 @@ The words in *italics* are names in [`v1check`](../../v1check). It sends the sam
 | *PATCH on schemas*, *PATCH on manager.displayName* | 200 | 400 `mutability` |
 | A PATCH that names another manager | The old `displayName` stays | It goes: a client cannot write it, your store sets it |
 | A PUT without `manager.displayName`, for the same manager | Removed | Kept |
-| *remove the password*, or put an empty one | 200, nothing changes | 400: *a password cannot be removed* |
+| *remove the password* in a PATCH, or replace it with an empty one | 200, nothing changes | 400: *a password cannot be removed* |
 | *an unknown attribute in a PATCH path*, *an unknown sub-attribute* | 400 or 200, by spelling | 200: *a name no schema describes changes nothing*, in every spelling |
 | A value put through a filter that finds nothing, when it is `null` or `{}` | An entry made of the filter alone | *nothing to put creates nothing* |
 | `{}`, `[]` or `""` as a value | Often kept as an empty one | *what holds nothing is no value* |
@@ -515,7 +517,7 @@ The words in *italics* are names in [`v1check`](../../v1check). It sends the sam
 | A wrong value for a path that finds nothing | 400 `noTarget` | 400 `invalidValue`: *a wrong value is noticed before a missing target* |
 | `If-Match` with a strong tag (`"3"`) or the bare version | 412 | The same as the weak tag |
 | *If-Match: \* on a missing user* | 404 | 412 |
-| *attributes on a PATCH response* | Ignored | Applied |
+| *attributes on a PATCH response*, and on that of a PUT or POST | Ignored | Applied |
 | A PUT that leaves out an extension nobody registered | Dropped | Kept, unless the PUT names it with `null` or `{}`. Register the extension to have a PUT clear it |
 | The operations of one PATCH | Counted against `MaxBulkOperations` | Against `Limits.MaxPatchOperations`, and their values against `Limits.MaxPatchValues` |
 
@@ -553,7 +555,7 @@ The words in *italics* are names in [`v1check`](../../v1check). It sends the sam
 | *a malformed sortBy*, `emails[[[` | 200 | 400 `invalidPath`, which is also the answer to *sorting on the password* |
 | *count=abc* | The default page | 400 |
 | `attributes` with an entry that is no attribute path | Ignored | 400 `invalidPath` |
-| `attributes=name.bogus` | An empty `name` | No `name` |
+| `excludedAttributes=name.givenName`, for a name that has nothing else | An empty `name` | No `name` |
 | The order without `sortBy` | `meta.created`, then `id` | Your store's own; the same with `inmem.List` |
 | `/.search` over users and groups with `sortBy` | Sorted within a window | 400; search one type |
 | A nil entry in your list | Dropped | 500 |
@@ -568,7 +570,6 @@ The words in *italics* are names in [`v1check`](../../v1check). It sends the sam
 | A PATCH that adds a member which could not be created | 409 | 409: *an unresolved member leaves the location* |
 | `/Schemas`, `/ResourceTypes`, ServiceProviderConfig | The same for every plugin | Describe the mounted backend |
 | *the Group schema lists display* | No | Yes, for a member |
-| `GET /ServiceProviderConfig/x` without credentials | 404 | 401 |
 
 **Kept, where you might expect a change:** `userName` compares without case; an unescaped backslash in a filter value (`"DOMAIN\user"`) is a backslash; `add` without a value is 400; a PatchOp must name its schema; content after the JSON document is 400; a string for `manager` in a POST is accepted; a `bulkId` that refers to a later operation is 409; a filter on a discovery endpoint is ignored.
 

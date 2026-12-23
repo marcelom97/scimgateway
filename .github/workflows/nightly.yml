@@ -31,7 +31,7 @@ jobs:
           LINE: ${{ matrix.line }}
         run: |
           cp -R tools "$RUNNER_TEMP/tools"
-          tag=$(git tag --list "$LINE" --sort=-version:refname | head -n 1)
+          tag=$(git -c versionsort.suffix=- tag --list "$LINE" --sort=-version:refname | head -n 1) # v2.0.0 is after v2.0.0-rc.1
           [ -n "$tag" ] || { echo "nothing released"; exit 0; }
           git checkout -q "$tag"
           go tool -modfile="$RUNNER_TEMP/tools/go.mod" govulncheck ./...

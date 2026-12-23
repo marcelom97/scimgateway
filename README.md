@@ -112,7 +112,7 @@ Start from the example that is closest to what you have:
 make test    # every module, with the race detector
 make lint    # golangci-lint
 make fuzz    # 30 seconds for each fuzz target
-make ci      # what a pull request must pass
+make ci      # what a pull request must pass, but for the fuzzing
 ```
 
 Changes are listed in [CHANGELOG.md](CHANGELOG.md), vulnerabilities are reported as [SECURITY.md](SECURITY.md) says.

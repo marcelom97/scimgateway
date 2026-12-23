@@ -2,6 +2,7 @@ name: Release
 
 # For a Go module the tag is the publication, and it cannot be taken back. So
 # it is the last step here, after everything else has passed on the commit.
+# How to release is in docs/releasing.md.
 on:
   workflow_dispatch:
     inputs:
@@ -20,8 +21,19 @@ permissions:
 concurrency: release
 
 jobs:
+  branch:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          REF: ${{ github.ref }}
+        run: |
+          case $REF in
+          refs/heads/main | refs/heads/release-*) ;;
+          *) echo "::error::a release is made from main or a release-* branch, not from $REF"; exit 1 ;;
+          esac
+
   check:
-    if: github.ref == 'refs/heads/main'
+    needs: branch
     uses: ./.github/workflows/test.yml
 
   release:
@@ -32,11 +44,14 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       MODULE: ${{ inputs.module }}
-      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash # with pipefail
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          persist-credentials: false # only the step that publishes may write
       - uses: actions/setup-go@v6
         with:
           go-version: stable
@@ -49,20 +64,28 @@ jobs:
 
       - name: Check the Go API against the version
         run: |
-          tools="$PWD/tools/go.mod"
-          [ "$MODULE" = core ] || cd "$MODULE"
-          GOWORK=off go tool -modfile="$tools" gorelease -version="$VERSION"
+          [ "$MODULE" != core ] || MODULE=
+          .github/api-check.sh "$VERSION" "$MODULE" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # Each part is left out when it is done, so a run that failed here can
+      # be started again
       - name: Tag and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          gh auth setup-git
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "$TAG"
-          git push origin "refs/tags/$TAG"
-          flags=(--latest)
-          [[ $VERSION != *-* ]] || flags=(--prerelease)
-          [ "$MODULE" = core ] || flags+=(--latest=false)
-          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
+          if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            git tag -a "$TAG" -m "$TAG"
+            git push origin "refs/tags/$TAG"
+          fi
+          highest=$(git tag --list "v[0-9]*" --sort=-version:refname | grep -v -e - | head -n 1)
+          flags=(--latest=false)
+          [ "$TAG" != "$highest" ] || flags=(--latest)
+          [[ $VERSION != *-* ]] || flags=(--latest=false --prerelease)
+          gh release view "$TAG" >/dev/null 2>&1 ||
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
 
       - name: It can be downloaded
         run: |

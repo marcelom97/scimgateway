@@ -18,7 +18,10 @@ esac
 	fail "\"$version\" is no version of this module: v$major.x.y, or v$major.x.y-alpha.n, -beta.n, -rc.n"
 
 [[ -z $(git status --porcelain) ]] || fail "there are changes that are not committed"
-! git rev-parse -q --verify "refs/tags/$tag" >/dev/null || fail "the tag $tag exists. A version is never released again: take the next one"
+# A tag on this commit is a release that stopped half way, and may go on
+if tagged=$(git rev-parse -q --verify "refs/tags/$tag^{commit}") && [[ $tagged != $(git rev-parse HEAD) ]]; then
+	fail "the tag $tag exists, on another commit. A version is never released again: take the next one"
+fi
 
 # The notes are the section of this version, and nothing waits above it
 [[ -f $changelog ]] || fail "there is no $changelog"
