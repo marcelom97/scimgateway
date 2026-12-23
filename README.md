@@ -1,53 +1,122 @@
-# scimgateway v2 (in development)
+# scimgateway
 
-> **This branch is v2 before its first alpha.** The API changes without notice. Use [v1](https://pkg.go.dev/github.com/marcelom97/scimgateway) for anything that matters.
+[![Go Reference](https://pkg.go.dev/badge/github.com/marcelom97/scimgateway/v2.svg)](https://pkg.go.dev/github.com/marcelom97/scimgateway/v2)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-SCIM 2.0 endpoints (RFC 7643, RFC 7644) for a Go application, in front of any backend.
+SCIM 2.0 (RFC 7643, RFC 7644) for Go applications. Identity providers such as Microsoft Entra ID and Okta use it to create, change and disable your users and groups. You write where they are stored; this library does the protocol.
 
+> **v2 is not released yet.** Until v2.0.0 the API may change between pre-releases; [COMPATIBILITY.md](COMPATIBILITY.md) says how. The released version is [v1](https://pkg.go.dev/github.com/marcelom97/scimgateway). Coming from v1? Read the [migration guide](docs/migration/v1-to-v2.md).
+
+```bash
+go get github.com/marcelom97/scimgateway/v2
+```
+
+Go 1.27 or later. No dependencies.
+
+## Use
+
+A gateway is an `http.Handler`. Each backend is mounted under a name, with the authenticator that guards it.
+
+<!-- from example_test.go -->
 ```go
 gw, err := scimgateway.New(scimgateway.Options{BaseURL: "https://id.example.com/scim"})
 if err != nil {
 	log.Fatal(err)
 }
-if err := gw.Mount("hr", backend, auth.Bearer(token)); err != nil {
+// The authenticator is an argument of the call that makes the backend
+// reachable. nil is refused; auth.None() serves openly, on purpose.
+if err := gw.Mount("hr", scimtest.NewMemoryBackend().Backend(), auth.Basic("admin", "secret")); err != nil {
 	log.Fatal(err)
 }
-http.Handle("/scim/", http.StripPrefix("/scim", gw)) // /scim/hr/Users, /scim/hr/Groups, ...
+srv := &http.Server{
+	Addr:              ":8443",
+	Handler:           http.StripPrefix("/scim", gw),
+	ReadHeaderTimeout: 10 * time.Second,
+}
 ```
 
-`backend` is a `scim.Backend`: a `scim.Store[scim.User]` and, optionally, a `scim.Store[scim.Group]` and a `scim.MemberStore` for large groups.
+That serves `/scim/hr/Users`, `/scim/hr/Groups`, `/scim/hr/Bulk`, `/scim/hr/.search` and the discovery endpoints. An application with one backend can leave the name out: `scimgateway.NewHandler`.
 
-## What changes from v1
+To try it with a real client, run [`examples/memory`](examples/memory/main.go).
 
-- **A backend stores; the gateway does the protocol.** PATCH and PUT are applied by the gateway and written with the version it read, so concurrent changes are not lost.
-- **An unknown backend error is 500,** never 404.
-- **No open mounts by omission:** `Mount` refuses a missing authenticator and empty credentials.
-- **Schema extensions are kept,** registered or not.
-- **`externalId` compares with case,** as RFC 7643 section 3.1 says.
-- **No `config` or `plugin` package,** no `Initialize`, no built-in server.
+## Write a backend
 
-`v1check/differences.go` lists the answers that differ from v1.4.1 and why; a test keeps the list true.
+A `scim.Backend` is a `scim.Store[scim.User]`, a `scim.Store[scim.Group]`, or both. A store has six methods:
+
+| Method | Does |
+| --- | --- |
+| `Get` | Returns one resource, or `scim.ErrNotFound` |
+| `List` | Returns one page of what matches a filter. `inmem.List` does all of it for resources in memory |
+| `Create` | Stores a resource and gives it an id and a version |
+| `Replace` | Stores the new state of a resource, if its version is still the expected one |
+| `Delete` | The same, to remove it |
+| `Capabilities` | Says whether `List` sorts, how large its pages are, and whether there are versions |
+
+You do not see a PATCH, parse a path, validate a user or compute an ETag. Every rule a store must keep is in the documentation of `scim.Store`, and the test kit checks them:
+
+<!-- from examples/custom-backend/employees_test.go -->
+```go
+func TestContract(t *testing.T) {
+	scimtest.TestBackend(t, func(*testing.T) scim.Backend { return NewEmployees().Backend() })
+}
+```
+
+Start from the example that is closest to what you have:
+
+| Example | Shows |
+| --- | --- |
+| [`custom-backend`](examples/custom-backend/employees.go) | An application with users of its own, and a schema narrowed to what it keeps. **Start here** |
+| [`sqlite`](examples/sqlite/store.go) | One JSON document per resource, filters in SQL |
+| [`postgres`](examples/postgres/store.go) | Many tenants, members as rows |
+| [`jwt-auth`](examples/jwt-auth/jwt.go) | An authenticator of your own |
+
+[All examples](examples/README.md).
+
+**Also there when you need it:** `scim.MemberStore` for groups with many thousands of members, extension schemas and read-only attributes through `scim.UserType()`, one backend per tenant with `MountPerCaller`, and [`contrib/sqlfilter`](contrib/sqlfilter/sqlfilter.go), a module that turns filters into SQL for PostgreSQL and SQLite.
+
+## What the gateway takes care of
+
+- **No lost updates.** PATCH and PUT are read, applied and written with the version that was read. Requests for one resource wait for each other, and one that loses to another process is applied again. `If-Match` works.
+- **Large requests are bounded.** Bodies, operations, values, filters and pages have limits; see `scimgateway.Limits`.
+- **Errors say what happened, and no more.** An error your store returns is a 500 with a fixed text and a log record, unless it is one of the errors of package `scim`. A database that is down is never "this user does not exist".
+- **Passwords go one way.** No response, filter, sort or log has one, also when a store returns it by mistake.
+- **Extension data is kept,** whether you registered its schema or not.
+- **Clients as they are.** The request sequences that Entra ID, Okta and OneLogin document are tests here, and part of the test kit.
+
+## Run it in production
+
+- Serve it over TLS, and set `ReadHeaderTimeout` on your `http.Server`.
+- `Mount` refuses to serve without an authenticator. Use random tokens of 32 bytes or more; `auth.Bearer(next, current)` accepts two while you change them. Limit login attempts in front of the gateway.
+- Give `Options.Logger` a logger. Without one the cause of a 500 is lost. Filter values, which can be personal data, are logged at debug level only.
+- A middleware that wraps the `http.ResponseWriter` needs an `Unwrap() http.ResponseWriter` method, or slow request bodies are not cut off.
+- Several replicas can share a store that has versions. A store without them (`NoVersions`) is safe on one replica only.
+
+## Not supported
+
+- Pagination with cursors (RFC 9865), resource types other than User and Group, `/Me`, and rolling back a bulk request (the RFC has none).
+- Sorting in `/.search` over users and groups together.
 
 ## Packages
 
 | Package | For |
 | --- | --- |
-| `scimgateway` | The gateway: `New`, `Mount`, `MountPerCaller`, `NewHandler` |
-| `scim` | Resource types, the store contract, errors, schemas, filters |
-| `scim/inmem` | Filtering, sorting and paging for stores that cannot |
-| `auth` | Authenticators and the caller's identity |
-| `scimtest` | A test kit for backends, and an in-memory backend |
+| [`scimgateway`](https://pkg.go.dev/github.com/marcelom97/scimgateway/v2) | `New`, `Mount`, `MountPerCaller`, `NewHandler` |
+| [`scim`](https://pkg.go.dev/github.com/marcelom97/scimgateway/v2/scim) | Users, groups, the store contract, errors, schemas, filters |
+| [`scim/inmem`](https://pkg.go.dev/github.com/marcelom97/scimgateway/v2/scim/inmem) | Filtering, sorting and paging in memory, as the gateway means them |
+| [`auth`](https://pkg.go.dev/github.com/marcelom97/scimgateway/v2/auth) | Basic, bearer and per-tenant credentials, and who is calling |
+| [`scimtest`](https://pkg.go.dev/github.com/marcelom97/scimgateway/v2/scimtest) | The test kit, and a backend in memory |
 
-## Not there yet
-
-The examples of v1 are not ported yet (`examples/sqlish` is the only one), and neither are `CHANGELOG.md`, `COMPATIBILITY.md`, `SECURITY.md` and the release workflow, which still describe v1.
-
-## Development
-
-Go 1.27 or later, no dependencies.
+## Develop
 
 ```bash
-make test    # the library and the v1 comparison, with the race detector
+make test    # every module, with the race detector
 make lint    # golangci-lint
-make all
+make fuzz    # 30 seconds for each fuzz target
+make ci      # what a pull request must pass
 ```
+
+Changes are listed in [CHANGELOG.md](CHANGELOG.md), vulnerabilities are reported as [SECURITY.md](SECURITY.md) says.
+
+The idea comes from the Node.js project [scimgateway](https://github.com/jelhub/scimgateway) by Jarle Elshaug.
+
+[MIT](LICENSE)

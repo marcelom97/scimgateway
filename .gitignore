@@ -4,7 +4,6 @@ AGENTS.md
 .cursor
 .vscode
 .notes
-dist/
 
 # Test coverage files
 *.out
@@ -12,6 +11,6 @@ coverage.out
 *_coverage*.out
 benchmark_results.txt
 
-# Binaries that go build leaves in the examples
-examples/postgres/postgres
-examples/sqlite/sqlite
+# Made by make work
+go.work
+go.work.sum

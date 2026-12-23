@@ -7,6 +7,31 @@ import (
 	"testing"
 )
 
+// bulkRules explain the differences. A difference that no rule explains
+// fails, and so does a rule that explains nothing.
+var bulkRules = map[string]func(request, v1, v2 string) bool{
+	"a bulk PATCH answers as over HTTP, 200 with a version": func(request, v1, v2 string) bool {
+		return strings.Contains(request, `"PATCH"`) && strings.ReplaceAll(v1, "PATCH 204 location;", "PATCH 200 version location;") == v2
+	},
+	"a message that is not one is invalidSyntax": func(_, v1, v2 string) bool {
+		return strings.ReplaceAll(v1, "400 invalidValue", "400 invalidSyntax") == v2
+	},
+	"a value of the wrong type is invalidValue": func(_, v1, v2 string) bool {
+		return strings.ReplaceAll(v1, "400 invalidSyntax", "400 invalidValue") == v2
+	},
+	// RFC 7644 table 9: invalidVers is about the version of the protocol
+	"a stale version has no scimType": func(_, v1, v2 string) bool {
+		return strings.ReplaceAll(v1, "412 invalidVers", "412 <nil>") == v2
+	},
+	// RFC 7644 section 3.7.3: every result but that of a failed POST
+	"an unresolved member leaves the location": func(_, v1, v2 string) bool {
+		return strings.ReplaceAll(v1, "PATCH 409 <nil>;", "PATCH 409 <nil> location;") == v2
+	},
+	"a cycle fails its operations, not the request": func(request, v1, v2 string) bool {
+		return strings.Contains(request, "bulkId:g") && strings.HasPrefix(v1, "409") && strings.Count(v2, "POST 409") == 2
+	},
+}
+
 // TestBulkAsV1 sends the same bulk requests to both versions and compares
 // the status, scimType and shape of every result. bulkRules explain the
 // differences, as elsewhere.
@@ -40,28 +65,6 @@ func TestBulkAsV1(t *testing.T) {
 		requests = append(requests, head+fmt.Sprintf(`"failOnErrors":%d,"Operations":[{"method":"DELETE","path":"/Users/x"},%s,{"method":"DELETE","path":"/Users/y"},%s]}`, limit, a, b))
 	}
 
-	bulkRules := map[string]func(request, v1, v2 string) bool{
-		"a bulk PATCH answers as over HTTP, 200 with a version": func(request, v1, v2 string) bool {
-			return strings.Contains(request, `"PATCH"`) && strings.ReplaceAll(v1, "PATCH 204 location;", "PATCH 200 version location;") == v2
-		},
-		"a message that is not one is invalidSyntax": func(_, v1, v2 string) bool {
-			return strings.ReplaceAll(v1, "400 invalidValue", "400 invalidSyntax") == v2
-		},
-		"a value of the wrong type is invalidValue": func(_, v1, v2 string) bool {
-			return strings.ReplaceAll(v1, "400 invalidSyntax", "400 invalidValue") == v2
-		},
-		// RFC 7644 table 9: invalidVers is about the version of the protocol
-		"a stale version has no scimType": func(_, v1, v2 string) bool {
-			return strings.ReplaceAll(v1, "412 invalidVers", "412 <nil>") == v2
-		},
-		// RFC 7644 section 3.7.3: every result but that of a failed POST
-		"an unresolved member leaves the location": func(_, v1, v2 string) bool {
-			return strings.ReplaceAll(v1, "PATCH 409 <nil>;", "PATCH 409 <nil> location;") == v2
-		},
-		"a cycle fails its operations, not the request": func(request, v1, v2 string) bool {
-			return strings.Contains(request, "bulkId:g") && strings.HasPrefix(v1, "409") && strings.Count(v2, "POST 409") == 2
-		},
-	}
 	explained := map[string]int{}
 	for _, request := range requests {
 		ask := func(s *session) string {

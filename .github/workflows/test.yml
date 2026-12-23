@@ -1,71 +1,95 @@
-name: 🧪 Test
+name: Test
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main, "release-*"]
+  pull_request:
+  workflow_call: # by release.yml, on the commit that is to be tagged
+
+permissions:
+  contents: read
+
+env:
+  GOWORK: "off"
 
 jobs:
   test:
-
     runs-on: ubuntu-latest
-
-    # The oldest Go that go.mod allows, and the latest release
     strategy:
       fail-fast: false
       matrix:
-        go: ['1.27.x', 'stable']
+        go: ["1.27.x", "stable"] # the oldest that go.mod allows, and the latest
+
+    # For examples/postgres, which skips its tests without a database
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: scimtest
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SCIMGATEWAY_TEST_POSTGRES_DSN: postgres://postgres@127.0.0.1:5432/scimtest?sslmode=disable
 
     steps:
       - uses: actions/checkout@v5
-
-      - name: Setup Go
-        uses: actions/setup-go@v6
+      - uses: actions/setup-go@v6
         with:
           go-version: ${{ matrix.go }}
+          cache-dependency-path: "**/go.sum"
+      - run: make tidy-check
+      - run: make test
 
-      - name: Install Dependencies
-        run: go mod download
-
-      - name: go.mod and go.sum are tidy
-        run: go mod tidy -diff
-
-      - name: Build
-        run: go build ./...
-
-      - name: Test
-        run: go test -race ./...
-
-      # A module of its own: v1.4.1 and this code side by side
-      - name: Compare with v1
-        working-directory: v1check
-        run: go mod tidy -diff && go test -race ./...
-
-  # golangci-lint (.golangci.yml) and govulncheck, on each module
   lint:
-
     runs-on: ubuntu-latest
-
     strategy:
       fail-fast: false
       matrix:
-        module:
-          - .
-          - v1check
-
+        module: [".", contrib/sqlfilter, examples/custom-backend, examples/jwt-auth, examples/memory, examples/postgres, examples/sqlite, v1check]
     steps:
       - uses: actions/checkout@v5
-
-      # Current Go: govulncheck needs it, and it reports vulnerabilities in
-      # the standard library that users of an older Go must fix themselves
-      - name: Setup Go
-        uses: actions/setup-go@v6
+      - uses: actions/setup-go@v6
         with:
           go-version: stable
-
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+          cache-dependency-path: "**/go.sum"
+      - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.16.0
           working-directory: ${{ matrix.module }}
 
-      - name: govulncheck
-        working-directory: ${{ matrix.module }}
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+  # Known vulnerabilities in what the modules use, and the Go API against the
+  # last release
+  vuln-and-api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # gorelease reads the tags
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache-dependency-path: "**/go.sum"
+      - run: make vuln
+      - run: make api
+
+  # A look, not a search: long runs belong in a private repository, because a
+  # crash in released code is a vulnerability and this log is public
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache-dependency-path: "**/go.sum"
+      - run: make fuzz
+
+  # The one check that main and release-* require
+  required:
+    runs-on: ubuntu-latest
+    needs: [test, lint, vuln-and-api, fuzz]
+    if: always()
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1

@@ -1,41 +1,44 @@
 # Compatibility policy
 
-scimgateway follows [semantic versioning](https://semver.org/). This document says what that means for the three things a release can change: the Go API, what plugins must do, and what clients see on the wire.
+scimgateway follows [semantic versioning](https://semver.org/). Four things can change under you: the Go API, what a backend must do, what clients see, and what the test kit demands. This says when each may.
 
-## Go API
+## Before v2.0.0
 
-- **Patch releases** (v1.x.Y) do not change exported identifiers.
-- **Minor releases** (v1.X.0) only add: new functions, methods, types, fields and optional interfaces. Code that compiled against an earlier v1 release keeps compiling. Each release is checked with `apidiff` against the previous one.
-- **Major releases** (v2.0.0) may remove or change identifiers, under a new module path (`github.com/marcelom97/scimgateway/v2`), so v1 and v2 can be used side by side.
-- **Deprecated** identifiers (marked `// Deprecated:` in their documentation) keep working until the next major release. Their documentation says what to use instead.
+- **Alpha:** anything may change.
+- **Beta:** the Go API and the contract of `scim.Store` are meant to stay. A change that breaks one of them needs a new beta, and is at the top of its release notes.
+- **Release candidate:** fixes only. The last candidate becomes v2.0.0 unchanged, apart from documents.
 
-## Plugin obligations
+## From v2.0.0
 
-The contract a plugin must keep is described on `plugin.Plugin`, in [PLUGIN_DEVELOPMENT.md](PLUGIN_DEVELOPMENT.md), and checked by `scimtest.TestPlugin`.
+**Go API.** A minor release only adds; a patch release adds nothing. `gorelease` checks each release against the one before. Two kinds of addition can still reach your code:
 
-- A minor release does not add obligations for existing plugins. New capabilities come as optional interfaces that a plugin may implement, such as `scim.UserQuerier`.
-- When a fix needs plugins to change, the release notes say so under **Upgrade notes**.
+- Structs may get new fields: write `scim.Backend{Users: users}`, with field names. A new ability of a backend is a new field that may stay empty.
+- No method is ever added to `scim.Store`, `scim.MemberStore` or `auth.Authenticator` in a minor release.
 
-Before v1.4.0 this was not always so: v1.2.0 required `ModifyUser` to enforce the same rules as `CreateUser`, because the gateway began applying PUT through it.
+**What a backend must do.** The contract is the documentation of `scim.Store` and `scim.MemberStore`. A minor release does not add to it.
 
-## Wire behaviour
+**The test kit.** `scimtest.TestBackend` may get a new check of something the contract already says, in a minor release. Your tests can then fail with a mistake that was there before. The text of a finding is for people and may change at any time.
 
-What clients see (statuses, response bodies, headers) changes in a minor or patch release only to fix a bug, to follow RFC 7643 and RFC 7644 more closely, or to work with a client such as Microsoft Entra ID or Okta. Each such change is listed under **Upgrade notes** in the release notes and in [CHANGELOG.md](CHANGELOG.md).
+**What clients see.** Statuses, bodies and headers change only to fix a mistake, to follow the RFCs more closely, or because a client such as Entra ID or Okta needs it. Each change is listed under **Upgrade notes**. The answers to all documented client sequences are kept in this repository as files, so that none changes unnoticed.
 
-A change that clients could notice but that is not a fix is opt-in in v1, such as `StrictPluginErrors`, and may become the default in v2.
-
-## Runtime behaviour
-
-A minor release may make the gateway refuse, at startup, a setup that silently misbehaved, such as two plugins registered under one name. It says so under **Upgrade notes**. Warnings in the log are not a compatibility promise and may change in any release.
-
-## Security fixes
-
-Security fixes are released as patch releases, with a GitHub security advisory (see [SECURITY.md](SECURITY.md)). They are kept apart from behaviour changes where possible, so that a fix can be taken on its own.
+**Limits and logs.** The default of a limit may be lowered only to fix a vulnerability. Log records are for people and may change in any release.
 
 ## Go versions
 
-The minimum Go version in `go.mod` is tested in CI together with the latest Go release. The minimum is raised in a minor release at the earliest, when that Go version is no longer supported by the Go team.
+The Go version in `go.mod` and the latest Go release are both tested. The minimum is raised in a minor release, and not before the Go team has stopped supporting it.
 
-## After v2
+## Security fixes
 
-When v2.0.0 is released, its release notes will say for how long v1 receives security fixes.
+They are patch releases with nothing else in them. When a fix cannot be made without a change that clients or backends notice, the release notes say so. See [SECURITY.md](SECURITY.md).
+
+## Modules
+
+| Module | Versions |
+| --- | --- |
+| `github.com/marcelom97/scimgateway/v2` | As above |
+| `github.com/marcelom97/scimgateway/contrib/sqlfilter` | v0: a minor release may break the Go API. That it answers filters exactly is not negotiable |
+| `examples/*`, `v1check`, `tools` | Not released |
+
+## A bad release
+
+A published version is never moved or deleted. The next patch release retracts it in `go.mod`, with the reason, and its notes say what to do.

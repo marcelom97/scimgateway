@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to connect a backend. The [migration guide](docs/migration/v1-to-v2.md) has every step, and every answer that changes for a client.
+
+### Highlights
+* **A backend stores; the gateway does the protocol.** `scim.Store` has six methods. The gateway applies PATCH and PUT, validates, and writes with the version it read, so no concurrent change is lost.
+* **Backends own their versions.** The ETag is the store's version, `If-Match` is checked by the store in one step with the write, and a read of a group can leave out its members.
+* **An error of a backend is a 500,** unless it is one of the errors of package `scim`. It is never "not found" by accident.
+* **Extension data is kept,** registered or not, and `/Schemas` describes what a backend really stores.
+* **Tenants:** `MountPerCaller` gives each caller the backend of their tenant.
+* **Large groups:** a backend with a `scim.MemberStore` gets the members to add and to remove, and never loads the list.
+* **`contrib/sqlfilter`,** a module of its own, turns filters into SQL for PostgreSQL and SQLite and says what SQL cannot answer exactly.
+* **`scimtest.TestBackend`** checks the whole contract, including about 1,900 filters, and replays the sequences of Entra ID, Okta and OneLogin.
+
+### Upgrade notes
+* Go 1.27 or later. The library has no dependencies.
+* The packages `plugin` and `config`, `Initialize`, `Start` and the built-in server are gone. `Mount` takes a name, a backend and its authenticator, and your own `http.Server` serves the gateway.
+* There is no adapter for v1 plugins. v1.4 gets security fixes for 6 months after v2.0.0.
+* Every ETag changes once.
+* `externalId` compares with case (RFC 7643 section 3.1).
+* An empty string is no value: `title eq ""` finds nobody, as `title pr` never found them.
+
 ## [v1.4.1] - 2026-12-21
 
 ### Highlights

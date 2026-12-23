@@ -1,0 +1,57 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GOWORK: "off"
+
+jobs:
+  # New vulnerabilities in what is released, not only in what changes
+  released:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        line: ["v1.*", "v2.*"]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - name: govulncheck on the latest release
+        env:
+          LINE: ${{ matrix.line }}
+        run: |
+          cp -r tools "$RUNNER_TEMP/tools"
+          tag=$(git tag --list "$LINE" --sort=-version:refname | head -n 1)
+          [ -n "$tag" ] || { echo "nothing released"; exit 0; }
+          git checkout -q "$tag"
+          go tool -modfile="$RUNNER_TEMP/tools/go.mod" govulncheck ./...
+
+  # What depends on timing, many times over
+  stress:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - run: go test -race -count=50 -timeout 60m ./internal/service
+
+  next-go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - run: go install golang.org/dl/gotip@latest && gotip download
+      - run: gotip test ./...
