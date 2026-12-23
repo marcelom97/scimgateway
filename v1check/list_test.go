@@ -128,3 +128,46 @@ func TestListsAsV1(t *testing.T) {
 	}
 	t.Logf("%d requests; answered differently, by rule: %v", 2*len(listings), explained)
 }
+
+// TestRootSearchAsV1 sends every page and a set of filters to POST /.search
+// of both versions. Sorted searches are left out: v2 refuses them.
+func TestRootSearchAsV1(t *testing.T) {
+	old, _ := v1Gateway(t)
+	fill := func(s *session) *session {
+		for _, u := range filterUsers {
+			if r := s.do("POST", "/Users", u); r.status != 201 {
+				t.Fatalf("%d %s", r.status, r.raw)
+			}
+		}
+		for _, g := range []string{"alice", "ops", "Bob"} {
+			if r := s.do("POST", "/Groups", `{"displayName":"`+g+`"}`); r.status != 201 {
+				t.Fatalf("%d %s", r.status, r.raw)
+			}
+		}
+		return s
+	}
+	v1, v2 := fill(&session{h: old}), fill(&session{h: v2Gateway(t)})
+	names := func(r response) string {
+		out := page(r)
+		list, _ := r.body["Resources"].([]any)
+		for _, e := range list {
+			u := e.(map[string]any)
+			out += fmt.Sprint(" | ", u["meta"].(map[string]any)["resourceType"], " ", u["displayName"])
+		}
+		return out
+	}
+	n := 0
+	for _, filter := range []string{"", `userName pr`, `displayName pr`, `displayName eq "alice"`, `displayName co "o"`, `members pr`, `not (userName pr)`, `active eq true or displayName eq "ops"`, `id eq "x"`,
+		`meta.resourceType eq "Group"`, `meta.resourceType ne "Group"`, `urn:ietf:params:scim:schemas:core:2.0:User:userName pr`, `password eq "x"`, `displayName`} {
+		for _, start := range []string{"", "0", "1", "2", "4", "5", "6", "7", "8", "9", "30"} {
+			for _, count := range []string{"", "-1", "0", "1", "2", "3", "5", "8", "100"} {
+				l := listing{startIndex: start, count: count, filter: filter}
+				a, b := names(v1.do("POST", "/.search", l.search())), names(v2.do("POST", "/.search", l.search()))
+				if n++; a != b {
+					t.Errorf("%+v\n v1.4.1 %s\n v2     %s", l, a, b)
+				}
+			}
+		}
+	}
+	t.Logf("%d searches", n)
+}

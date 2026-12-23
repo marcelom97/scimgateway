@@ -2,8 +2,6 @@
 // authentication, preconditions, error rendering and ETag headers. It turns
 // a request into one service call and a result or an error into a response.
 // Nothing below it knows net/http.
-//
-// TODO(v2 alpha.3): the root /.search, which answers 501 now.
 package server
 
 import (
@@ -17,9 +15,13 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/marcelom97/scimgateway/v2/auth"
 	"github.com/marcelom97/scimgateway/v2/internal/bulk"
@@ -66,6 +68,9 @@ type Server struct {
 	MaxPageSize       int
 	MaxFilter         scim.ParseOptions // the filter limits
 	MaxPaths          int               // entries of attributes and excludedAttributes
+	BodyReadTimeout   time.Duration
+
+	hidden sync.Once // logs that a middleware hides the connection
 }
 
 const (
@@ -85,13 +90,17 @@ var discovery = map[string]bool{"ServiceProviderConfig": true, "ResourceTypes": 
 // Serve answers one request to a mount. rest is the escaped path after the
 // mount's name, without a leading slash.
 func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest string) {
+	rec := &recorder{ResponseWriter: w}
+	w = rec
+	defer s.logRequest(rec, r, time.Now())
 	// A panic is a 500 for this request, never the end of the process
 	defer func() {
 		if p := recover(); p != nil {
-			s.Logger.ErrorContext(r.Context(), "panic", "mount", m.Name, "panic", fmt.Sprint(p))
+			s.Logger.ErrorContext(r.Context(), "panic", "method", r.Method, "path", r.URL.Path, "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
 			s.fail(w, r, m, errors.New("panic"))
 		}
 	}()
+	s.limitBody(w, r)
 	endpoint, escapedID, _ := strings.Cut(strings.TrimSuffix(rest, "/"), "/")
 	read := r.Method == http.MethodGet || r.Method == http.MethodHead
 
@@ -119,13 +128,16 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 		s.fail(w, r, m, err)
 		return
 	}
-	if endpoint == "Bulk" && escapedID == "" {
-		if r.Method != http.MethodPost {
+	if (endpoint == "Bulk" || endpoint == ".search") && escapedID == "" {
+		switch {
+		case r.Method != http.MethodPost:
 			w.Header().Set("Allow", "POST")
 			s.write(w, r, scimerr.Response{Status: http.StatusMethodNotAllowed, Detail: "Method not allowed"}, nil)
-			return
+		case endpoint == "Bulk":
+			s.bulk(ctx, w, r, m, kinds)
+		default:
+			s.search(ctx, w, r, m, kinds)
 		}
-		s.bulk(ctx, w, r, m, kinds)
 		return
 	}
 	var k *service.Kind
@@ -140,8 +152,8 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 			s.write(w, r, scimerr.Response{Status: http.StatusMethodNotAllowed, Detail: "Method not allowed"}, nil)
 			return
 		}
-		if Reserved[endpoint] && !discovery[endpoint] {
-			s.fail(w, r, m, scim.Errorf(scim.ErrNotSupported, "/%s is not implemented yet", endpoint))
+		if endpoint == "Me" { // RFC 7644 section 3.11: a provider without it answers 501
+			s.fail(w, r, m, scim.Errorf(scim.ErrNotSupported, "/Me is not supported"))
 			return
 		}
 		s.fail(w, r, m, scim.Errorf(scim.ErrNotFound, "no such endpoint"))
@@ -281,17 +293,43 @@ func (s *Server) kindsFor(ctx context.Context, m *Mount, caller auth.Principal) 
 	return service.Bind(backend, m.Types, m.Caps, scope), nil
 }
 
+// limitBody gives the client BodyReadTimeout from now to send the body. It
+// is called for every request that has one, before the credentials are
+// checked: net/http reads what is left of a body before it sends an answer,
+// a 401 too, and would wait for it as long as the client likes.
+func (s *Server) limitBody(w http.ResponseWriter, r *http.Request) {
+	if r.Body == nil || r.Body == http.NoBody {
+		return
+	}
+	limit := s.BodyReadTimeout
+	if srv, ok := r.Context().Value(http.ServerContextKey).(*http.Server); ok && srv.ReadTimeout > 0 {
+		limit = min(limit, srv.ReadTimeout) // a new deadline replaces the application's: never by a later one
+	}
+	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(limit)); err != nil {
+		s.hidden.Do(func() {
+			s.Logger.WarnContext(r.Context(), "Limits.BodyReadTimeout is not enforced: a middleware wraps the http.ResponseWriter and has no Unwrap method. Add one, or set ReadTimeout on the http.Server", "error", err.Error())
+		})
+	}
+}
+
 // raw reads a body of at most limit bytes. The limit is enforced before the
-// body is read, and again while it is read.
+// body is read, and again while it is read. net/http lifts the deadline of
+// limitBody when the body ends, so it never cuts short what a store does.
 func (s *Server) raw(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
 	if r.ContentLength > limit {
 		return nil, scim.Errorf(scimerr.ErrTooLarge, "the body may hold at most %d bytes", limit)
+	}
+	if rec, ok := w.(*recorder); ok {
+		w = rec.ResponseWriter // MaxBytesReader tells net/http's own writer to close the connection
 	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			return nil, scim.Errorf(scimerr.ErrTooLarge, "the body may hold at most %d bytes", limit)
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return nil, scimerr.ErrSlowBody
 		}
 		return nil, scim.Errorf(scimerr.ErrInvalidSyntax, "the body could not be read")
 	}
@@ -338,7 +376,7 @@ func (s *Server) bulk(ctx context.Context, w http.ResponseWriter, r *http.Reques
 		}
 		switch {
 		case res.Err != nil:
-			answer := s.report(r, res.Err)
+			answer := s.report(r, res.Err, "operation", i)
 			entry["status"], entry["response"] = strconv.Itoa(answer.Status), errorBody(answer)
 		case res.Status == http.StatusCreated:
 			everything, err := s.selection(res.Kind, url.Values{})
@@ -412,20 +450,90 @@ func searchQuery(body map[string]any) (url.Values, error) {
 	return q, nil
 }
 
+// search answers POST /.search at the root of a mount: one page over every
+// resource type it serves, as if their lists followed one another. It does
+// not sort: the pages of two stores cannot be merged by an attribute without
+// reading both from their start.
+func (s *Server) search(ctx context.Context, w http.ResponseWriter, r *http.Request, m *Mount, kinds []*service.Kind) {
+	body, err := s.body(w, r)
+	if err != nil {
+		s.fail(w, r, m, err)
+		return
+	}
+	q, err := searchQuery(body)
+	if err == nil && q.Get("sortBy") != "" {
+		err = scim.Errorf(scim.ErrInvalidValue, "a search over all resource types cannot be sorted; search one type, as in /Users/.search")
+	}
+	if err != nil {
+		s.fail(w, r, m, err)
+		return
+	}
+	// The request is read for every type before any store is asked
+	reqs, wants := make([]service.ListRequest, len(kinds)), make([]selection, len(kinds))
+	locations := make([]string, len(kinds))
+	for i, k := range kinds {
+		locations[i] = s.BaseURL + m.Path + k.Type.Endpoint + "/"
+		if wants[i], err = s.selection(k, q); err == nil {
+			reqs[i], err = s.listRequest(k, q, locations[i], wants[i])
+		}
+		if err != nil {
+			s.fail(w, r, m, err)
+			return
+		}
+	}
+	page, err := s.Service.Search(ctx, kinds, reqs)
+	if err != nil {
+		s.fail(w, r, m, err)
+		return
+	}
+	resources := []any{}
+	for i, docs := range page.Docs {
+		for _, d := range docs {
+			resources = append(resources, s.stamp(d, m, kinds[i].Type, locations[i]+url.PathEscape(d.ID()), wants[i]))
+		}
+	}
+	s.sendList(w, r, m, page.Total, page.StartIndex, resources)
+}
+
 func (s *Server) list(ctx context.Context, w http.ResponseWriter, r *http.Request, m *Mount, k *service.Kind, q url.Values, location string, want selection) {
+	req, err := s.listRequest(k, q, location, want)
+	if err != nil {
+		s.fail(w, r, m, err)
+		return
+	}
+	page, err := s.Service.List(ctx, k, req)
+	if err != nil {
+		s.fail(w, r, m, err)
+		return
+	}
+	resources := make([]any, len(page.Docs))
+	for i, d := range page.Docs {
+		resources[i] = s.stamp(d, m, k.Type, location+url.PathEscape(d.ID()), want)
+	}
+	s.sendList(w, r, m, page.Total, page.StartIndex, resources)
+}
+
+func (s *Server) sendList(w http.ResponseWriter, r *http.Request, m *Mount, total, startIndex int, resources []any) {
+	s.send(w, r, m, http.StatusOK, nil, map[string]any{
+		"schemas": []string{listSchema}, "totalResults": total, "startIndex": startIndex,
+		"itemsPerPage": len(resources), "Resources": resources,
+	})
+}
+
+// listRequest reads the query parameters of a list, or of the search message
+// that searchQuery turned into them.
+func (s *Server) listRequest(k *service.Kind, q url.Values, location string, want selection) (service.ListRequest, error) {
 	req := service.ListRequest{Attributes: want.store, Location: location}
 	opts := s.Service.ParseOptions(k)
 	opts.MaxBytes, opts.MaxDepth, opts.MaxComparisons = s.MaxFilter.MaxBytes, s.MaxFilter.MaxDepth, s.MaxFilter.MaxComparisons
 	var err error
 	if req.Filter, err = scim.ParseFilter(q.Get("filter"), opts); err != nil {
-		s.fail(w, r, m, err)
-		return
+		return req, err
 	}
 	if by := q.Get("sortBy"); by != "" {
 		path, err := scim.ParsePath(by, opts) // a read: a never-returned attribute is refused here
 		if err != nil || path.Where != nil {
-			s.fail(w, r, m, scim.Errorf(scim.ErrInvalidPath, "sortBy is not an attribute path"))
-			return
+			return req, scim.Errorf(scim.ErrInvalidPath, "sortBy is not an attribute path")
 		}
 		req.Sort = &scim.Sort{By: path.AttrPath, Descending: strings.EqualFold(q.Get("sortOrder"), "descending")}
 	}
@@ -443,26 +551,10 @@ func (s *Server) list(ctx context.Context, w http.ResponseWriter, r *http.Reques
 		return n, true, nil
 	}
 	if req.StartIndex, _, err = number("startIndex"); err != nil {
-		s.fail(w, r, m, err)
-		return
+		return req, err
 	}
-	if req.Count, req.HasCount, err = number("count"); err != nil {
-		s.fail(w, r, m, err)
-		return
-	}
-	page, err := s.Service.List(ctx, k, req)
-	if err != nil {
-		s.fail(w, r, m, err)
-		return
-	}
-	resources := make([]any, len(page.Docs))
-	for i, d := range page.Docs {
-		resources[i] = s.stamp(d, m, k.Type, location+url.PathEscape(d.ID()), want)
-	}
-	s.send(w, r, m, http.StatusOK, nil, map[string]any{
-		"schemas": []string{listSchema}, "totalResults": page.Total, "startIndex": page.StartIndex,
-		"itemsPerPage": len(resources), "Resources": resources,
-	})
+	req.Count, req.HasCount, err = number("count")
+	return req, err
 }
 
 func etag(version string) string { return `W/"` + version + `"` }
@@ -582,6 +674,10 @@ func (s *Server) refs(m *Mount, row *scim.Attribute, v any) any {
 
 // NotFound answers a request to a path no mount serves.
 func (s *Server) NotFound(w http.ResponseWriter, r *http.Request) {
+	rec := &recorder{ResponseWriter: w}
+	w = rec
+	defer s.logRequest(rec, r, time.Now())
+	s.limitBody(w, r)
 	s.fail(w, r, nil, scim.Errorf(scim.ErrNotFound, "no such endpoint"))
 }
 
@@ -609,18 +705,56 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, m *Mount, err erro
 }
 
 // report decides the answer to an error and logs what the operator must
-// know of it
-func (s *Server) report(r *http.Request, err error) scimerr.Response {
+// know of it. more says where in the request it happened.
+//
+// The text of an error is logged for a failure and for a refused credential,
+// and not for a request that is wrong: that text can quote what the client
+// sent.
+func (s *Server) report(r *http.Request, err error, more ...any) scimerr.Response {
 	res := scimerr.Classify(err)
+	attrs := append([]any{"method", r.Method, "path", r.URL.Path}, more...)
 	switch {
 	case scimerr.Internal(err):
-		s.Logger.ErrorContext(r.Context(), "request failed", "status", res.Status, "error", err.Error())
+		s.Logger.ErrorContext(r.Context(), "request failed", append(attrs, "status", res.Status, "error", err.Error())...)
 	case errors.Is(err, context.Canceled):
-		s.Logger.InfoContext(r.Context(), "request cancelled by the client")
+		s.Logger.InfoContext(r.Context(), "request cancelled by the client", attrs...)
 	case res.Status == http.StatusUnauthorized || res.Status == http.StatusForbidden:
-		s.Logger.WarnContext(r.Context(), "request refused", "status", res.Status, "error", err.Error())
+		s.Logger.WarnContext(r.Context(), "request refused", append(attrs, "status", res.Status, "error", err.Error())...)
 	}
 	return res
+}
+
+// recorder notes the status of a response for the request log
+type recorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (rec *recorder) WriteHeader(status int) {
+	rec.status = status
+	rec.ResponseWriter.WriteHeader(status)
+}
+
+// Unwrap is for http.ResponseController
+func (rec *recorder) Unwrap() http.ResponseWriter { return rec.ResponseWriter }
+
+// logRequest writes the one record every request gets. The query can hold
+// personal data in filter values, such as userName eq "ann@example.com":
+// only at debug level.
+func (s *Server) logRequest(rec *recorder, r *http.Request, start time.Time) {
+	level := slog.LevelInfo
+	switch {
+	case r.Context().Err() != nil: // the client left; the status reached no one
+	case rec.status >= 500:
+		level = slog.LevelError
+	case rec.status >= 400:
+		level = slog.LevelWarn
+	}
+	attrs := []any{"method", r.Method, "path", r.URL.Path, "status", rec.status, "duration_ms", time.Since(start).Milliseconds(), "remote_addr", r.RemoteAddr, "user_agent", r.UserAgent()}
+	if r.URL.RawQuery != "" && s.Logger.Enabled(r.Context(), slog.LevelDebug) {
+		attrs = append(attrs, "query", r.URL.RawQuery)
+	}
+	s.Logger.Log(r.Context(), level, "HTTP request", attrs...)
 }
 
 func errorBody(res scimerr.Response) map[string]any {

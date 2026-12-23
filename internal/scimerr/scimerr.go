@@ -19,11 +19,12 @@ import (
 // Errors the engine produces. A store has no use for them, which is why
 // they are not in package scim.
 var (
-	ErrInvalidSyntax = errors.New("scim: invalid syntax")            // 400 invalidSyntax
-	ErrNoTarget      = errors.New("scim: no target")                 // 400 noTarget
-	ErrMutability    = errors.New("scim: attribute is not writable") // 400 mutability
-	ErrTooLarge      = errors.New("scim: request too large")         // 413
-	ErrReference     = errors.New("scim: unresolved bulkId")         // 409, RFC 7644 section 3.7.2
+	ErrInvalidSyntax = errors.New("scim: invalid syntax")             // 400 invalidSyntax
+	ErrNoTarget      = errors.New("scim: no target")                  // 400 noTarget
+	ErrMutability    = errors.New("scim: attribute is not writable")  // 400 mutability
+	ErrTooLarge      = errors.New("scim: request too large")          // 413
+	ErrReference     = errors.New("scim: unresolved bulkId")          // 409, RFC 7644 section 3.7.2
+	ErrSlowBody      = errors.New("scim: request body took too long") // 408
 	// ErrUnauthenticated mirrors auth.ErrUnauthenticated for code that may
 	// not import net/http. 401.
 	ErrUnauthenticated = errors.New("scim: unauthenticated")
@@ -67,6 +68,7 @@ var table = []struct {
 	{scim.ErrForbidden, 403, "", "Forbidden"},
 	{scim.ErrNotSupported, 501, "", "Not supported"},
 	{ErrTooLarge, 413, "", "The request is too large"},
+	{ErrSlowBody, 408, "", "The request body took too long to arrive"},
 	{scim.ErrVersionMismatch, 412, "", "The resource has changed"},
 	{ErrReference, 409, "", "A bulkId names no resource"},
 	{scim.ErrUniqueness, 409, "uniqueness", "A resource with this value already exists"},

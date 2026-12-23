@@ -261,11 +261,7 @@ type ListResult struct {
 // only normalises the request, refuses what the store did not declare, and
 // answers by itself the conditions on attributes the gateway owns.
 func (s *Service) List(ctx context.Context, k *Kind, r ListRequest) (ListResult, error) {
-	q := scim.Query{Filter: r.Filter, Sort: r.Sort, StartIndex: max(r.StartIndex, 1), Count: s.defaultPageSize, Attributes: r.Attributes}
-	if r.HasCount {
-		q.Count = max(r.Count, 0)
-	}
-	q.Count = min(q.Count, s.maxPageSize)
+	q := scim.Query{Filter: r.Filter, Sort: r.Sort, StartIndex: max(r.StartIndex, 1), Count: s.pageSize(r), Attributes: r.Attributes}
 	if k.Caps.MaxCount > 0 {
 		q.Count = min(q.Count, k.Caps.MaxCount)
 	}
@@ -290,6 +286,47 @@ func (s *Service) List(ctx context.Context, k *Kind, r ListRequest) (ListResult,
 		return ListResult{}, err
 	}
 	out.Docs, out.Total = page.Docs, page.Total
+	return out, nil
+}
+
+func (s *Service) pageSize(r ListRequest) int {
+	if !r.HasCount {
+		return min(s.defaultPageSize, s.maxPageSize)
+	}
+	return min(max(r.Count, 0), s.maxPageSize)
+}
+
+// SearchResult is one page over several kinds: the resources of each, in
+// the order of the kinds.
+type SearchResult struct {
+	Docs       [][]doc.Doc
+	Total      int
+	StartIndex int
+}
+
+// Search answers a query over several kinds. Their lists follow one another,
+// and the page is cut from the whole. reqs holds the request for each kind;
+// all have the same StartIndex and Count, which count over the whole.
+//
+// A store may return less than it was asked for before its end (MaxCount).
+// The next kind then waits for the next page: otherwise a client that adds
+// itemsPerPage to startIndex would skip what is left of this one.
+func (s *Service) Search(ctx context.Context, kinds []*Kind, reqs []ListRequest) (SearchResult, error) {
+	start, left := max(reqs[0].StartIndex, 1), s.pageSize(reqs[0])
+	out := SearchResult{Docs: make([][]doc.Doc, len(kinds)), StartIndex: start}
+	for i, k := range kinds {
+		r := reqs[i]
+		r.StartIndex, r.Count, r.HasCount = max(start-out.Total, 1), left, true // a count of 0 still asks for the total
+		page, err := s.List(ctx, k, r)
+		if err != nil {
+			return SearchResult{}, err
+		}
+		out.Docs[i] = page.Docs
+		out.Total += page.Total
+		if left -= len(page.Docs); r.StartIndex-1+len(page.Docs) < page.Total {
+			left = 0
+		}
+	}
 	return out, nil
 }
 

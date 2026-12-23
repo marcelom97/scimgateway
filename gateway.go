@@ -43,8 +43,11 @@ type Options struct {
 	// mount name: meta.location is BaseURL/<mount>/Users/<id>, and
 	// BaseURL/Users/<id> for NewHandler. Required and absolute.
 	BaseURL string
-	// Logger receives request and error logs. Nil discards them. Filter
-	// values, which can be personal data, are logged at debug level only.
+	// Logger receives one record per request, and one for each failure with
+	// its cause. Nil discards them. The query string, whose filter values can
+	// be personal data, is logged at debug level only, and what a request has
+	// in its body never. The text of an error your backend returns is logged
+	// when the answer is a 5xx, 401 or 403: keep such data out of it.
 	Logger *slog.Logger
 	// Limits bounds what one request can make the gateway do. Zero fields
 	// keep their defaults.
@@ -71,11 +74,11 @@ type Limits struct {
 	// runs out the client gets 429 with Retry-After.
 	WriteTimeout time.Duration
 	// BodyReadTimeout bounds the time a client may take to send a request
-	// body; default 30 seconds. It is set per request with
-	// http.ResponseController; where a middleware hides the connection, the
-	// gateway logs that once and closes the body with a timer instead.
-	//
-	// TODO(v2 alpha.3): enforce it.
+	// body; default 30 seconds. A body that takes longer is 408. A shorter
+	// ReadTimeout of the http.Server stays in force. The limit is set through
+	// http.ResponseController, so a middleware that wraps the
+	// http.ResponseWriter needs an Unwrap method; without one the gateway
+	// cannot enforce it, and logs that once.
 	BodyReadTimeout time.Duration
 }
 
@@ -170,6 +173,7 @@ func New(o Options) (*Gateway, error) {
 		MaxPageSize:       limits.MaxPageSize,
 		MaxFilter:         scim.ParseOptions{MaxBytes: limits.MaxFilterBytes, MaxDepth: limits.MaxFilterDepth, MaxComparisons: limits.MaxFilterComparisons},
 		MaxPaths:          limits.MaxAttributePaths,
+		BodyReadTimeout:   limits.BodyReadTimeout,
 	}}
 	g.mounts.Store(&map[string]*server.Mount{})
 	return g, nil
