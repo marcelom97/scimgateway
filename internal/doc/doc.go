@@ -28,6 +28,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"unicode"
 )
 
 // Doc is one resource.
@@ -182,6 +183,20 @@ func Equal(a, b any) bool {
 		return ok && x == y
 	}
 	return a == b
+}
+
+// Fold returns one form for all names that strings.EqualFold calls equal,
+// for a map from names that compare without case
+func Fold(name string) string {
+	return strings.Map(func(r rune) rune {
+		for { // SimpleFold goes round the equal runes in ascending order: stop at the smallest
+			next := unicode.SimpleFold(r)
+			if next <= r {
+				return next
+			}
+			r = next
+		}
+	}, name)
 }
 
 // Lookup returns the value of key in m, matching the name without case when

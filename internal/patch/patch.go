@@ -55,8 +55,11 @@ type Op struct {
 	Kind Kind
 	Path scim.Path // an attribute, or a schema URN alone: an extension
 	// Value is the document data model; nil when the request has none. An
-	// object in it may have null and empty members, which take away what
-	// they name; see [doc.DecodeChange].
+	// object in it may have null and empty members. Null takes away what it
+	// stands for, wherever it stands; [] takes away a multi-valued
+	// attribute; and a part of an object goes with any of them. {} for a
+	// whole object or extension adds nothing and takes nothing away. See
+	// [doc.DecodeChange].
 	Value any
 
 	number int // its place in the request, from 1, for messages
@@ -355,51 +358,58 @@ func (o Options) claimed(text string) bool {
 
 // plain spells the keys of a value without a path as attribute names: with
 // the spaces a path may have around it removed, and the core schema's URN,
-// in front of a key or as an object around it, however often.
+// in front of a key or as an object around it, however often. A name that
+// stands there without the URN wins over the same name with it.
 func (o Options) plain(values map[string]any) map[string]any {
-	id := o.Type.Schema.ID
-	isCore := func(key string) bool { return len(key) >= len(id) && strings.EqualFold(key[:len(id)], id) }
-	out, core := make(map[string]any, len(values)), map[string]any{}
-	put := func(into map[string]any, name string, v any) { o.put(into, "", name, v) }
-	for _, key := range slices.Sorted(maps.Keys(values)) { // sorted: two spellings of one name have one outcome
-		v, name, under := values[key], strings.TrimSpace(key), false
-		for isCore(name) && len(name) > len(id) && name[len(id)] == ':' {
-			name, under = strings.TrimSpace(name[len(id)+1:]), true
-		}
-		inner, isObject := v.(map[string]any)
-		switch {
-		case isCore(name) && len(name) == len(id) && isObject:
-			for k, e := range o.plain(inner) {
-				put(core, k, e)
-			}
-		case under:
-			put(core, name, v)
-		default:
-			put(out, name, v)
+	out, core := o.fields(""), o.fields("")
+	o.spread(values, out, core)
+	for name, v := range core.values {
+		if _, has := out.keys[doc.Fold(name)]; !has {
+			out.put(name, v)
 		}
 	}
-	for k, v := range core {
-		if !slices.ContainsFunc(slices.Collect(maps.Keys(out)), func(have string) bool { return strings.EqualFold(have, k) }) {
-			out[k] = v
-		}
-	}
-	return out
+	return out.values
 }
 
-// put adds a member of an object to into. Names compare without case, so an
-// object can name one attribute twice: the schema's own spelling wins, and
-// otherwise the one that was put first.
-func (o Options) put(into map[string]any, urn, name string, v any) {
-	for other := range into {
-		if strings.EqualFold(other, name) {
-			if row, _, known := o.Type.Lookup(urn, name, ""); !known || name != row.Name {
-				return
-			}
-			delete(into, other)
-			break
+func (o Options) spread(values map[string]any, out, core fields) {
+	id := o.Type.Schema.ID
+	isCore := func(key string) bool { return len(key) >= len(id) && strings.EqualFold(key[:len(id)], id) }
+	for _, key := range slices.Sorted(maps.Keys(values)) { // sorted: two spellings of one name have one outcome
+		v, name, into := values[key], strings.TrimSpace(key), out
+		for isCore(name) && len(name) > len(id) && name[len(id)] == ':' {
+			name, into = strings.TrimSpace(name[len(id)+1:]), core
+		}
+		if inner, isObject := v.(map[string]any); isObject && isCore(name) && len(name) == len(id) {
+			o.spread(inner, core, core)
+		} else {
+			into.put(name, v)
 		}
 	}
-	into[name] = v
+}
+
+// fields is an object that is put together from names a client sent. Names
+// compare without case, so it can send one twice: the schema's own spelling
+// wins, and otherwise the one that was put first.
+type fields struct {
+	o      Options
+	urn    string
+	values map[string]any
+	keys   map[string]string // the name in values, by its folded form
+}
+
+func (o Options) fields(urn string) fields {
+	return fields{o, urn, map[string]any{}, map[string]string{}}
+}
+
+func (f fields) put(name string, v any) {
+	folded := doc.Fold(name)
+	if have, twice := f.keys[folded]; twice {
+		if row, _, known := f.o.Type.Lookup(f.urn, name, ""); !known || name != row.Name {
+			return
+		}
+		delete(f.values, have)
+	}
+	f.values[name], f.keys[folded] = v, name
 }
 
 // count is the number of values in a decoded value: the elements of a list,
@@ -430,17 +440,46 @@ func writable(p scim.AttrPath) bool {
 // Apply returns the document that results from the operations. cur is not
 // changed. An error means nothing was applied.
 func Apply(cur doc.Doc, ops []Op, o Options) (doc.Doc, error) {
-	a := &applier{o: o, next: make(doc.Doc, len(cur)), owned: map[string]bool{}, indexes: map[string]map[string]int{}}
+	a := &applier{o: o, next: make(doc.Doc, len(cur)), owned: map[string]bool{}, indexes: map[string]map[string]int{}, names: map[string]map[string]string{}}
 	for k, v := range cur {
 		a.next[k] = v
 	}
-	for _, op := range ops {
+	for len(ops) > 0 {
+		op, n := ops[0], 1
+		if a.named = map[string]bool{}; a.removesNamed(op, op) {
+			for n < len(ops) && a.removesNamed(op, ops[n]) {
+				n++
+			}
+		} else {
+			a.named = nil
+		}
 		if err := a.at(op.Kind, a.target(op.Path, op.urn), op.Value); err != nil {
 			return nil, op.failed(err)
 		}
+		ops = ops[n:]
 	}
 	schema.SetSchemas(a.next, o.Type)
 	return a.next, nil
+}
+
+// removesNamed reports whether op removes references by value, such as
+// members[value eq "a"], from the list that first removes from, and if so
+// adds the values to a.named. Clients remove many members with an operation
+// each; a run of those reads the list once.
+func (a *applier) removesNamed(first, op Op) bool {
+	if op.Kind != Remove || op.urn != "" || op.Path.Sub != "" || op.Path.Where == nil || op.Path.Schema != first.Path.Schema || op.Path.Name != first.Path.Name {
+		return false
+	}
+	if row, _, _ := a.o.Type.Lookup(op.Path.Schema, op.Path.Name, ""); row == nil || row.Sub("$ref") == nil || row.Sub("value") == nil || !row.Sub("value").CaseExact {
+		return false
+	}
+	values, byValue := valuesEqual(op.Path.Where)
+	if byValue {
+		for _, v := range values {
+			a.named[v] = true
+		}
+	}
+	return byValue
 }
 
 // target settles what a path under an unregistered URN names, now that the
@@ -451,12 +490,8 @@ func (a *applier) target(p scim.Path, urn string) scim.Path {
 		return p
 	}
 	holds := func(schemaURN string) bool {
-		for k := range a.next {
-			if strings.EqualFold(k, schemaURN) {
-				return true
-			}
-		}
-		return false
+		_, has := a.next[a.spelled(a.next, "", schemaURN)]
+		return has
 	}
 	if holds(urn) {
 		return scim.Path{AttrPath: scim.AttrPath{Schema: urn}}
@@ -477,6 +512,12 @@ type applier struct {
 	// have touched since: many operations that each add one value to a long
 	// list then read the list once
 	indexes map[string]map[string]int
+	// names are the attributes of a container by their folded name, so that
+	// an operation that names thousands does not go through all for each
+	names map[string]map[string]string
+	// named are the values that the operation at hand removes, when that is
+	// all its filter says; see removesNamed
+	named map[string]bool
 }
 
 // container returns the object that holds the attributes of a schema: the
@@ -487,7 +528,7 @@ func (a *applier) container(schemaURN string, create bool) map[string]any {
 	if schemaURN == "" {
 		return a.next
 	}
-	key := spelled(a.next, schemaURN)
+	key := a.spelled(a.next, "", schemaURN)
 	var ext map[string]any
 	switch v := a.next[key].(type) {
 	case json.RawMessage:
@@ -521,18 +562,17 @@ func (a *applier) drop(schemaURN string) {
 	if schemaURN == "" {
 		return
 	}
-	for k, v := range a.next {
-		if m, ok := v.(map[string]any); ok && strings.EqualFold(k, schemaURN) && len(m) == 0 {
-			delete(a.next, k)
-		}
+	key := a.spelled(a.next, "", schemaURN)
+	if m, ok := a.next[key].(map[string]any); ok && len(m) == 0 {
+		delete(a.next, key)
 	}
 }
 
 // own returns the value of an attribute, deep-copied the first time one
 // request touches it, so that the stored document is never written to
 func (a *applier) own(c map[string]any, schemaURN, name string) (id, key string, value any) {
-	key = spelled(c, name)
-	id = strings.ToLower(schemaURN + "\x00" + key)
+	key = a.spelled(c, schemaURN, name)
+	id = doc.Fold(schemaURN + "\x00" + key)
 	value = c[key]
 	if !a.owned[id] && value != nil {
 		value = doc.Copy(value)
@@ -542,16 +582,34 @@ func (a *applier) own(c map[string]any, schemaURN, name string) (id, key string,
 	return id, key, value
 }
 
-// spelled is the key under which m holds a name, or the name itself
-func spelled(m map[string]any, name string) string {
-	if _, has := m[name]; !has {
-		for k := range m {
-			if strings.EqualFold(k, name) {
-				return k
-			}
+// spelled is the key under which a container (see container; an extension is
+// itself a member of the document, the container "") holds a name, or the
+// name itself. The caller puts what it writes under that key.
+func (a *applier) spelled(c map[string]any, schemaURN, name string) string {
+	if _, has := c[name]; has {
+		return name
+	}
+	container := doc.Fold(schemaURN)
+	if a.names[container] == nil {
+		a.names[container] = spellings(c)
+	}
+	names, folded := a.names[container], doc.Fold(name)
+	if key, known := names[folded]; known {
+		if _, has := c[key]; has {
+			return key
 		}
 	}
+	names[folded] = name
 	return name
+}
+
+// spellings are the names of an object by their folded form
+func spellings(m map[string]any) map[string]string {
+	names := make(map[string]string, len(m))
+	for k := range m {
+		names[doc.Fold(k)] = k
+	}
+	return names
 }
 
 // at applies one operation. A null value takes away what the path names
@@ -560,19 +618,20 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 	t := a.o.Type
 	if p.Name == "" { // a schema URN alone: the whole extension
 		if kind == Remove || value == nil {
-			delete(a.next, spelled(a.next, p.Schema))
+			delete(a.next, a.spelled(a.next, "", p.Schema))
+			clear(a.indexes) // its lists are gone
 			return nil
 		}
 		members, ok := value.(map[string]any)
 		if !ok {
 			return scim.Errorf(scim.ErrInvalidValue, "an extension needs an object as its value")
 		}
-		named := make(map[string]any, len(members))
+		sent := a.o.fields(p.Schema)
 		for _, k := range slices.Sorted(maps.Keys(members)) {
-			a.o.put(named, p.Schema, k, members[k])
+			sent.put(k, members[k])
 		}
-		for k, v := range named {
-			if err := a.at(kind, scim.Path{AttrPath: a.bind(p.Schema, k, "")}, v); err != nil {
+		for _, k := range slices.Sorted(maps.Keys(sent.values)) {
+			if err := a.at(kind, scim.Path{AttrPath: a.bind(p.Schema, k, "")}, sent.values[k]); err != nil {
 				return err
 			}
 		}
@@ -635,8 +694,13 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 		if into == nil {
 			into = map[string]any{}
 		}
-		for _, name := range gone {
-			delete(into, spelled(into, name))
+		if len(gone) > 0 {
+			names := spellings(into)
+			for _, name := range gone {
+				if key, has := names[doc.Fold(name)]; has {
+					delete(into, key)
+				}
+			}
 		}
 		obj, _ := doc.Compact(value).(map[string]any)
 		for k, v := range obj {
@@ -700,7 +764,7 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 		}
 		switch {
 		case kind == Remove && given: // the values it names, and none when it names none
-			set(without(list, same.among(incoming)))
+			set(slices.DeleteFunc(list, same.among(incoming))) // the list is ours: see own
 			return nil
 		case kind == Remove || kind == Replace && len(incoming) == 0:
 			delete(c, key)
@@ -742,7 +806,14 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 		set(onePrimary(list, winner))
 
 	case p.Sub == "" && (kind == Remove || kind == Replace && doc.Empty(value)): // the selected values themselves
-		set(without(list, func(e any) bool { return eval.MatchElement(p.Where, e) }))
+		set(slices.DeleteFunc(list, func(e any) bool {
+			if a.named != nil {
+				obj, _ := e.(map[string]any)
+				value, _ := obj["value"].(string)
+				return a.named[value]
+			}
+			return eval.MatchElement(p.Where, e)
+		}))
 
 	default: // something of the selected values: attr[filter], attr[filter].sub, attr.sub
 		matched, winner := false, -1
@@ -858,21 +929,12 @@ func (a *applier) coerce(row, subRow *scim.Attribute, p scim.Path, value any) (a
 	return o.Value(row, value, p.AttrPath.String())
 }
 
-func without(list []any, drop func(any) bool) []any {
-	out := make([]any, 0, len(list))
-	for _, e := range list {
-		if !drop(e) {
-			out = append(out, e)
-		}
-	}
-	return out
-}
-
 // identity says when two values of a multi-valued attribute are the same
 // value (RFC 7643 section 2.4). A reference to a resource, such as a member,
 // is its "value". Any other object with a "value" is that and its "type": one
 // address may be there for work and for home. Everything else is the same
-// when all of it is.
+// when all of it is. The primary flag is no part of it: it says which value
+// is preferred, not what a value is, and moves from one to another.
 type identity struct {
 	exact     bool // whether "value" compares with case
 	reference bool
@@ -891,6 +953,11 @@ func (d identity) parts(e any) (key, typed string) {
 		s, ok = obj["value"].(string)
 	}
 	if !ok {
+		if _, flagged := obj["primary"]; flagged {
+			obj = maps.Clone(obj)
+			delete(obj, "primary")
+			e = obj
+		}
 		data, _ := json.Marshal(e)
 		return "json " + string(data), ""
 	}

@@ -260,6 +260,7 @@ func (g *Gateway) mount(name, path string, shape scim.Shape, fixed *scim.Backend
 	next := make(map[string]*server.Mount, len(current)+1)
 	for k, v := range current {
 		next[k] = v
+		service.ShareQueues(m.Kinds, v.Kinds)
 	}
 	next[name] = m
 	g.mounts.Store(&next)

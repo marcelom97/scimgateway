@@ -11,6 +11,7 @@ package service
 
 import (
 	"context"
+	"reflect"
 
 	"github.com/marcelom97/scimgateway/v2/internal/doc"
 	"github.com/marcelom97/scimgateway/v2/internal/schema"
@@ -27,9 +28,26 @@ type Kind struct {
 	Members scim.MemberStore // nil unless the backend set Backend.Members
 	Caps    scim.Capabilities
 	// Scope names what the resources of this kind are unique within: the
-	// mount and, for a per-caller mount, the caller's tenant; see Bind. Two
-	// kinds with one scope and one type share a queue per resource id.
+	// mount and, for a per-caller mount, the caller's tenant. Two kinds with
+	// one scope and one type share a queue per resource id; see ShareQueues.
 	Scope string
+
+	backend any // the store as the backend has it
+}
+
+// ShareQueues gives the kinds of a new mount the queues of those that are
+// mounted already and have the same store, when it has no versions: there a
+// queue is all that keeps two writes to one resource apart. Two stores never
+// share one, or a slow call to one tenant's store would hold up another's.
+// A store value that cannot be compared is taken for a store of its own.
+func ShareQueues(kinds, mounted []*Kind) {
+	for _, k := range kinds {
+		for _, m := range mounted {
+			if k.Caps.NoVersions && k.Type.Name == m.Type.Name && reflect.ValueOf(k.backend).Comparable() && reflect.ValueOf(m.backend).Comparable() && k.backend == m.backend {
+				k.Scope = m.Scope
+			}
+		}
+	}
 }
 
 // Store is a scim.Store[T] seen through its codec: it takes and returns
@@ -226,22 +244,16 @@ func Types(s scim.Shape) (types []*scim.ResourceType, caps []scim.Capabilities) 
 // that knows which Go type each built-in resource type has, and it copies
 // no schema: a per-caller mount calls it for every request.
 //
-// mount and tenant say whose resources these are, for the queues. Without
-// versions a queue is all that keeps two writes apart, so there the mount
-// does not count: one backend can be mounted twice. Two backends that share
-// a queue by accident only wait for each other.
+// mount and tenant say whose resources these are, for the queues.
 func Bind(b scim.Backend, types []*scim.ResourceType, caps []scim.Capabilities, mount, tenant string) []*Kind {
 	var kinds []*Kind
 	for i, t := range types {
 		k := &Kind{Type: t, Caps: caps[i], Scope: mount + "\x00" + tenant}
-		if caps[i].NoVersions {
-			k.Scope = "\x00" + tenant
-		}
 		switch t.Name {
 		case "User":
-			k.Store = Erase(b.Users, doc.Users, t, caps[i])
+			k.Store, k.backend = Erase(b.Users, doc.Users, t, caps[i]), b.Users
 		case "Group":
-			k.Store, k.Members = Erase(b.Groups, doc.Groups, t, caps[i]), b.Members
+			k.Store, k.Members, k.backend = Erase(b.Groups, doc.Groups, t, caps[i]), b.Members, b.Groups
 		}
 		kinds = append(kinds, k)
 	}

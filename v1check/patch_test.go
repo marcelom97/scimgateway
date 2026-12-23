@@ -71,8 +71,59 @@ func (c change) strange() bool {
 var patchRules = map[string]func(c change) bool{
 	// RFC 7644 section 3.5.2
 	"a new primary value takes the flag": func(c change) bool {
-		return c.bothOK() && strings.Contains(c.value, "true") && strings.Count(fmt.Sprint(c.v2.body), "primary:true") <= 3 &&
-			reflect.DeepEqual(without(c.v1.body, "primary"), without(c.v2.body, "primary"))
+		if !c.bothOK() || !reflect.DeepEqual(without(c.v1.body, "primary"), without(c.v2.body, "primary")) {
+			return false
+		}
+		for name := range c.v1.body {
+			was, one, two := primaries(c.before[name]), primaries(c.v1.body[name]), primaries(c.v2.body[name])
+			// v1 left the old flag beside the new one: v2 has the new one
+			if !slices.Equal(one, two) && (len(two) != 1 || !slices.Contains(one, two[0]) || slices.Contains(was, two[0])) {
+				return false
+			}
+		}
+		return true
+	},
+	// RFC 7643 section 2.4: a list has a value and its type once. v1 added
+	// it again
+	"a value that is there is completed, not added again": func(c change) bool {
+		if !c.bothOK() || c.op == "remove" {
+			return false
+		}
+		again := false
+		for name := range c.v1.body {
+			one, two := c.v1.body[name], c.v2.body[name]
+			if reflect.DeepEqual(one, two) {
+				continue
+			}
+			values, twice := identities(one)
+			got, stillTwice := identities(two)
+			if !twice || stillTwice || !reflect.DeepEqual(values, got) || len(primaries(two)) > 1 {
+				return false
+			}
+			again = true
+		}
+		return again
+	},
+	// v1 compared the whole object, and answered 200 when nothing was equal
+	"a value to remove is known by its value and type": func(c change) bool {
+		if c.op != "remove" || !c.bothOK() || !reflect.DeepEqual(c.before, c.v1.body) {
+			return false
+		}
+		var named any
+		_ = json.Unmarshal([]byte(c.value), &named)
+		if _, isList := named.([]any); !isList {
+			named = []any{named}
+		}
+		gone, _ := identities(named)
+		left, _ := identities(c.before[c.path])
+		for id := range gone {
+			delete(left, id)
+		}
+		got, _ := identities(c.v2.body[c.path])
+		rest, after := maps.Clone(c.before), maps.Clone(c.v2.body)
+		delete(rest, c.path)
+		delete(after, c.path)
+		return reflect.DeepEqual(left, got) && reflect.DeepEqual(rest, after)
 	},
 	// RFC 7643 section 2.5
 	"what holds nothing is no value": func(c change) bool {
@@ -126,6 +177,31 @@ var patchRules = map[string]func(c change) bool{
 	"nothing to put creates nothing": func(c change) bool {
 		return c.bothOK() && (strings.Contains(c.path+c.value, " eq ") || c.path == "members") && (c.value == "{}" || strings.Contains(c.value, "null")) && reflect.DeepEqual(c.before, c.v2.body)
 	},
+}
+
+// primaries are the positions of the values of a list that are primary
+func primaries(list any) (at []int) {
+	values, _ := list.([]any)
+	for i, e := range values {
+		if obj, _ := e.(map[string]any); obj["primary"] == true {
+			at = append(at, i)
+		}
+	}
+	return at
+}
+
+// identities are the values of a list by value and type, without case, and
+// whether one is there twice
+func identities(list any) (ids map[string]bool, twice bool) {
+	values, _ := list.([]any)
+	ids = map[string]bool{}
+	for _, e := range values {
+		obj, _ := e.(map[string]any)
+		id := strings.ToLower(fmt.Sprint(obj["value"], " ", obj["type"]))
+		twice = twice || ids[id]
+		ids[id] = true
+	}
+	return ids, twice
 }
 
 // without returns a copy of a value with every member of that name removed
@@ -190,6 +266,7 @@ func TestPatchAsV1(t *testing.T) {
 		``, `null`, `"s"`, `""`, `true`, `"False"`, `5`, `{}`, `[]`, `["a"]`,
 		`{"value":"n@x"}`, `{"value":"n@x","type":"work","primary":true}`, `{"value":"w@x","type":"other"}`, `{"givenName":"N"}`, `{"givenName":null}`, `{"type":null}`,
 		`[{"value":"n@x","type":"other"}]`, `[{"value":"n@x","type":"other","primary":true}]`, `[{"value":"w@x"}]`,
+		`{"value":"w@x","type":"work","display":"X"}`, `[{"value":"H@X","type":"Home","primary":true}]`, `[{"value":"n@x","type":"work"},{"value":"N@x","type":"WORK","display":"X"}]`,
 	}
 	type suite struct {
 		endpoint       string
@@ -206,7 +283,7 @@ func TestPatchAsV1(t *testing.T) {
 			"displayName", "title", "active", "userName", "externalId", "name", "name.givenName", "nickName", "password",
 			"emails", `emails[type eq "work"]`, `emails[type eq "work"].value`, `emails[type eq "home"].primary`, `emails[type eq "other"].value`, `emails[type eq "other"]`,
 			`emails[value eq "w@x"]`, `emails[primary eq true].value`, "emails.value", "emails.type", `emails[type eq "work" and primary eq true].display`,
-			"phoneNumbers", `phoneNumbers[type eq "mobile"].value`, "addresses", `addresses[type eq "work"].locality`, `addresses[type eq "home"].locality`, `addresses[type eq "work"]`,
+			"phoneNumbers", `phoneNumbers[type eq "mobile"].value`, `phoneNumbers[type eq "work"].primary`, "addresses", `addresses[type eq "work"].locality`, `addresses[type eq "home"].locality`, `addresses[type eq "work"]`,
 			"roles", `roles[value eq "r1"].display`, enterprise, enterprise + ":employeeNumber", enterprise + ":department", enterprise + ":manager", enterprise + ":manager.value",
 		},
 		objects: []string{

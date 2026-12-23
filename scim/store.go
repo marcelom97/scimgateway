@@ -86,8 +86,9 @@ type Store[T any] interface {
 	//
 	// An id, here and below, is what the client put into the URL. The
 	// gateway passes on only what could be one: text without control
-	// characters that is not "." or "..". It can hold a slash or a quote:
-	// escape it in a URL, and pass it to a database as a parameter.
+	// characters and without a part between slashes that is "." or "..". It
+	// can hold a slash or a quote: escape it in a URL, and pass it to a
+	// database as a parameter.
 	//
 	// o.Attributes says what the caller needs. A store may leave out the
 	// rest, to skip what is costly to read, such as the members of a group.
@@ -190,9 +191,12 @@ type Capabilities struct {
 	// writer wins and a concurrent change can be lost. Inside the process
 	// the writes of one resource wait for each other, without a time limit
 	// for the one that is running: when a call to the store hangs, the
-	// others answer 429 after Limits.WriteTimeout. That holds across the
-	// mounts of one Gateway, not across two Gateways. A store that returns
-	// no version without declaring this gets 500 for every PATCH and PUT.
+	// others answer 429 after Limits.WriteTimeout. The writes of two mounts
+	// wait for each other only when Gateway.Mount was given the same store
+	// value for both, one that == can compare. So mount such a backend once,
+	// or with one value: not in two Gateways, two MountPerCaller mounts, or
+	// two values over one database. A store that returns no version without
+	// declaring this gets 500 for every PATCH and PUT.
 	NoVersions bool
 }
 

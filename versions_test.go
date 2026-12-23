@@ -115,8 +115,8 @@ func (s slow) Replace(ctx context.Context, id string, g *scim.Group, _ scim.Repl
 }
 
 // Without versions the queue is all that keeps two writes apart. So one
-// resource has one queue, by whatever way a request comes to it: through two
-// mounts of one backend, or with two credentials that name no tenant.
+// resource has one queue when a store is mounted twice, and when two
+// credentials that name no tenant reach it.
 func TestWithoutVersionsAResourceHasOneQueue(t *testing.T) {
 	const writers = 8
 	tokens := auth.Tokens(map[string]auth.Principal{"one": {Subject: "idp-one"}, "two": {Subject: "idp-two"}})
@@ -130,10 +130,7 @@ func TestWithoutVersionsAResourceHasOneQueue(t *testing.T) {
 		"two callers without a tenant": func(gw *scimgateway.Gateway, b scim.Backend) error {
 			per := scimgateway.PerCaller{Shape: scim.ShapeOf(b), AllowNoTenant: true,
 				Resolve: func(context.Context, auth.Principal) (scim.Backend, error) { return b, nil }}
-			if err := gw.MountPerCaller("one", per, tokens); err != nil {
-				return err
-			}
-			return gw.MountPerCaller("two", per, tokens)
+			return gw.MountPerCaller("one", per, tokens)
 		},
 	} {
 		groups := scimtest.NewMemoryBackend().Groups
@@ -150,9 +147,12 @@ func TestWithoutVersionsAResourceHasOneQueue(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				way := []string{"one", "two"}[i%2]
+				way, at := []string{"one", "two"}[i%2], "one"
+				if name == "two mounts" {
+					at = way
+				}
 				body := patchHead + fmt.Sprintf(`{"op":"add","path":"members","value":[{"value":"m%d"}]}]}`, i)
-				if got := call(gw, "PATCH", "/"+way+"/Groups/"+group.ID, body, bearer(way)); got.Code != 200 {
+				if got := call(gw, "PATCH", "/"+at+"/Groups/"+group.ID, body, bearer(way)); got.Code != 200 {
 					t.Errorf("%s: %d %s", name, got.Code, got.Body)
 				}
 			}()
@@ -186,4 +186,87 @@ func TestWithoutVersionsAnyNamedVersionIsStale(t *testing.T) {
 	if got := groupState(gw, path[len("/hr/Groups/"):]); len(changes) != 0 || got != "g [a]" {
 		t.Errorf("the member store was asked %+v; the group is %s", changes, got)
 	}
+}
+
+// serial is a store without versions with one group, whose id is "1", as a
+// table with a serial key has it. Get waits for held, when there is one.
+type serial struct {
+	scim.Store[scim.Group]
+	real    string
+	entered chan<- struct{}
+	held    <-chan struct{}
+}
+
+// uncomparable is a store value that == cannot compare
+type uncomparable struct {
+	serial
+	_ []int
+}
+
+func newSerial(t *testing.T) serial {
+	groups := scimtest.NewMemoryBackend().Groups
+	g, err := groups.Create(context.Background(), &scim.Group{DisplayName: "g"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return serial{Store: groups, real: g.ID}
+}
+
+func (serial) Capabilities() scim.Capabilities { return scim.Capabilities{NoVersions: true} }
+
+func (s serial) Get(ctx context.Context, _ string, o scim.GetOptions) (*scim.Group, error) {
+	if s.held != nil {
+		s.entered <- struct{}{}
+		<-s.held
+	}
+	return s.renamed(s.Store.Get(ctx, s.real, o))
+}
+
+func (s serial) Replace(ctx context.Context, _ string, g *scim.Group, _ scim.ReplaceOptions) (*scim.Group, error) {
+	return s.renamed(s.Store.Replace(ctx, s.real, g, scim.ReplaceOptions{}))
+}
+
+func (serial) renamed(g *scim.Group, err error) (*scim.Group, error) {
+	if g != nil {
+		g.ID = "1"
+	}
+	return g, err
+}
+
+// Two stores have a queue each, also when both have a group with the id 1:
+// a call that hangs in one tenant's store holds up nobody else's
+func TestWithoutVersionsStoresDoNotWaitForEachOther(t *testing.T) {
+	for name, of := range map[string]func(serial) scim.Store[scim.Group]{
+		"comparable":   func(s serial) scim.Store[scim.Group] { return s },
+		"uncomparable": func(s serial) scim.Store[scim.Group] { return uncomparable{serial: s} },
+	} {
+		t.Run(name, func(t *testing.T) { testStoresDoNotWait(t, of) })
+	}
+}
+
+func testStoresDoNotWait(t *testing.T, of func(serial) scim.Store[scim.Group]) {
+	entered, held := make(chan struct{}, 1), make(chan struct{})
+	acme, globex := newSerial(t), newSerial(t)
+	acme.entered, acme.held = entered, held
+	gw, err := scimgateway.New(scimgateway.Options{BaseURL: "https://id.example.com", Limits: scimgateway.Limits{WriteTimeout: 300 * time.Millisecond}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, store := range map[string]serial{"acme": acme, "globex": globex} {
+		if err := gw.Mount(name, scim.Backend{Groups: of(store)}, auth.None()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const rename = patchHead + `{"op":"replace","path":"displayName","value":"x"}]}`
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		call(gw, "PATCH", "/acme/Groups/1", rename)
+	}()
+	<-entered
+	if got := call(gw, "PATCH", "/globex/Groups/1", rename); got.Code != 200 {
+		t.Errorf("while a call to acme's store hangs, globex gets %d %s", got.Code, got.Body)
+	}
+	close(held)
+	<-done
 }

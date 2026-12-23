@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	scimgateway "github.com/marcelom97/scimgateway/v2"
 	"github.com/marcelom97/scimgateway/v2/examples/sqlish"
@@ -416,6 +417,33 @@ func TestCollidingNamesHaveOneOutcome(t *testing.T) {
 		got := call(gw, "PATCH", "/hr/Users/"+id, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","value":{"name.givenName":"b","name":{"givenName":"a","familyName":"f"}}}]}`)
 		if name := fmt.Sprint(got.body["name"]); name != "map[familyName:f givenName:b]" {
 			t.Fatalf("%s", name)
+		}
+	}
+}
+
+// The time a PUT takes grows with what the body holds, not with its square:
+// a body within the limits can name half a million members
+func TestLargePut(t *testing.T) {
+	list := func(n int, each string) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, ","+each, i)
+		}
+		return b.String()[1:]
+	}
+	for name, c := range map[string]struct {
+		backend          scim.Backend
+		path, seed, body string
+	}{
+		"members of a member store": {sqlish.Open().For("acme"), "/hr/Groups", `{"displayName":"g"}`, `{"displayName":"g","members":[` + list(100_000, `{"value":"m%d"}`) + `]}`},
+		"extensions":                {scimtest.NewMemoryBackend().Backend(), "/hr/Users", `{"userName":"u",` + list(40_000, `"urn:x%d:User":{"a":"b"}`) + `}`, `{"userName":"u",` + list(40_000, `"urn:x%d:User":{"a":"c"}`) + `}`},
+	} {
+		gw := openGateway(t, c.backend, scimgateway.Limits{})
+		id := call(gw, "POST", c.path, c.seed).body["id"].(string)
+		start := time.Now()
+		got := call(gw, "PUT", c.path+"/"+id, c.body)
+		if took := time.Since(start); got.Code != 200 || took > 4*time.Second {
+			t.Errorf("a PUT with many %s: %d after %s", name, got.Code, took)
 		}
 	}
 }

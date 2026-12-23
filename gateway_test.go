@@ -533,8 +533,8 @@ func TestIdentifiersAreEscaped(t *testing.T) {
 // one forgotten escape away from another resource.
 func TestIdentifiersAreOnePathSegment(t *testing.T) {
 	for id, reaches := range map[string]bool{
-		"a": true, "a%2Fb": true, "a%20b": true, "a:b": true, "...": true, "J%C3%B6rg": true,
-		"a/b": false, "../../admin/keys": false, "a//b": false, "a/.search": false, "%00": false, "a%0Ab": false, "%7F": false, "..": false, "%2E%2E": false, ".": false, "%FF": false,
+		"a": true, "a%2Fb": true, "a%2F..b": true, "a%20b": true, "a:b": true, "...": true, "J%C3%B6rg": true,
+		"a/b": false, "../../admin/keys": false, "a//b": false, "a/.search": false, "%00": false, "a%0Ab": false, "%7F": false, "..": false, "%2E%2E": false, ".": false, "..%2F..%2Fadmin%2Fkeys": false, "a%2F..%2Fb": false, "a%2F.": false, "%FF": false,
 	} {
 		seen := false
 		backend := scimtest.NewMemoryBackend().Backend()

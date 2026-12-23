@@ -151,8 +151,8 @@ func TestV1Semantics(t *testing.T) {
 		{"groups in a value is ignored", `{"id":"1","userName":"alice","groups":[{"value":"g1"}]}`, `{"op":"replace","value":{"displayName":"Alice","groups":[]}}`,
 			`{"displayName":"Alice","groups":[{"value":"g1"}]}`},
 
-		// null, [] and {} in a value take away what they name (RFC 7643
-		// section 2.5), wherever they stand
+		// null in a value takes away what it stands for (RFC 7643 section
+		// 2.5), [] a list, and either of them or {} a part of an object
 		{"null in a value", v1Full, `{"op":"replace","value":{"title":null,"nickName":"New"}}`, `{"title":null,"nickName":"New","displayName":"D"}`},
 		{"null in a value, add", v1Full, `{"op":"add","value":{"title":null}}`, `{"title":null}`},
 		{"an empty list in a value", v1Full, `{"op":"replace","value":{"emails":[]}}`, `{"emails":null}`},

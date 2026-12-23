@@ -195,16 +195,19 @@ func DecodeBody(data []byte) (map[string]any, error) {
 
 // ParseID reads the id in a request's path, as it stands there, escaped. A
 // client can put anything there. What no resource is called is no id: more
-// than one path segment, a dot segment, a control character, bytes that are
-// no text. No store is asked for those, since one that builds an upstream
-// URL from an id is one forgotten escape away from another resource.
+// than one path segment, a dot segment, also behind an escaped slash, a
+// control character, bytes that are no text. No store is asked for those,
+// since one that builds an upstream URL from an id is one forgotten escape
+// away from another resource.
 func ParseID(segment string) (string, error) {
 	id, err := url.PathUnescape(segment)
-	if err != nil || strings.Contains(segment, "/") || id == "." || id == ".." || !utf8.ValidString(id) || strings.ContainsFunc(id, unicode.IsControl) {
+	if err != nil || strings.Contains(segment, "/") || slices.ContainsFunc(strings.Split(id, "/"), isDots) || !utf8.ValidString(id) || strings.ContainsFunc(id, unicode.IsControl) {
 		return "", scim.Errorf(scim.ErrNotFound, "no such resource")
 	}
 	return id, nil
 }
+
+func isDots(segment string) bool { return segment == "." || segment == ".." }
 
 // Get returns one resource.
 func (s *Service) Get(ctx context.Context, k *Kind, id string, want scim.Projection) (Result, error) {
@@ -491,8 +494,10 @@ func (s *Service) Replace(ctx context.Context, k *Kind, id string, body map[stri
 	// response is what the store returned plus the members the request set:
 	// a PUT answers with the resource, and nothing is read back for it.
 	var members []scim.MemberRef
+	named := map[string]bool{}
 	for _, m := range doc.ListToMembers(sent["members"]) { // each once, as a store keeps them
-		if !slices.ContainsFunc(members, func(have scim.MemberRef) bool { return have.Value == m.Value }) {
+		if !named[m.Value] {
+			named[m.Value] = true
 			members = append(members, m)
 		}
 	}

@@ -24,23 +24,16 @@ func mergeForPut(cur, sent doc.Doc, body map[string]any, t *scim.ResourceType) (
 	// is the backend's or another client's: a PUT from a client that does
 	// not know an extension does not clear it. One that names it and sends
 	// nothing for it does.
+	named := make(map[string]bool, len(body)) // also when the value is null
+	for key := range body {
+		named[doc.Fold(key)] = true
+	}
 	for key, v := range cur {
-		if !names(body, key) && isURN(key) && t.SchemaFor(key) == nil {
+		if isURN(key) && !named[doc.Fold(key)] && t.SchemaFor(key) == nil {
 			next[key] = v
 		}
 	}
 	return next, settle(cur, next, t)
-}
-
-// names reports whether an object has a member of this name, in any case and
-// also when its value is null
-func names(obj map[string]any, name string) bool {
-	for key := range obj {
-		if strings.EqualFold(key, name) {
-			return true
-		}
-	}
-	return false
 }
 
 // settle puts back into next, the state a request asks for, what a client
