@@ -462,24 +462,55 @@ func Apply(cur doc.Doc, ops []Op, o Options) (doc.Doc, error) {
 	return a.next, nil
 }
 
-// removesNamed reports whether op removes references by value, such as
-// members[value eq "a"], from the list that first removes from, and if so
-// adds the values to a.named. Clients remove many members with an operation
-// each; a run of those reads the list once.
+// removesNamed reports whether op removes references by value, with a filter
+// such as members[value eq "a"] or with a list of them, from the list that
+// first removes from, and if so adds the values to a.named. Clients remove
+// many members with an operation each; a run of those reads the list once.
 func (a *applier) removesNamed(first, op Op) bool {
-	if op.Kind != Remove || op.urn != "" || op.Path.Sub != "" || op.Path.Where == nil || op.Path.Schema != first.Path.Schema || op.Path.Name != first.Path.Name {
+	if op.Kind != Remove || op.urn != "" || op.Path.Sub != "" || op.Path.Schema != first.Path.Schema || op.Path.Name != first.Path.Name {
 		return false
 	}
 	if row, _, _ := a.o.Type.Lookup(op.Path.Schema, op.Path.Name, ""); row == nil || row.Sub("$ref") == nil || row.Sub("value") == nil || !row.Sub("value").CaseExact {
 		return false
 	}
-	values, byValue := valuesEqual(op.Path.Where)
-	if byValue {
-		for _, v := range values {
-			a.named[v] = true
+	var values []string
+	if op.Path.Where != nil {
+		named, byValue := valuesEqual(op.Path.Where)
+		if !byValue {
+			return false
+		}
+		values = named
+	} else {
+		list, isList := op.Value.([]any)
+		if !isList || !a.o.Quirks.Has(quirk.RemoveWithValue) {
+			return false // the whole list
+		}
+		for _, e := range list {
+			obj, _ := e.(map[string]any)
+			value, isText := obj["value"].(string)
+			if !isText {
+				return false
+			}
+			values = append(values, value)
 		}
 	}
-	return byValue
+	for _, v := range values {
+		a.named[v] = true
+	}
+	return true
+}
+
+// removed is the test for the values that the operation at hand removes:
+// those of its whole run, or else what the operation itself says
+func (a *applier) removed(itself func(any) bool) func(any) bool {
+	if a.named == nil {
+		return itself
+	}
+	return func(e any) bool {
+		obj, _ := e.(map[string]any)
+		value, _ := obj["value"].(string)
+		return a.named[value]
+	}
 }
 
 // target settles what a path under an unregistered URN names, now that the
@@ -764,7 +795,7 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 		}
 		switch {
 		case kind == Remove && given: // the values it names, and none when it names none
-			set(slices.DeleteFunc(list, same.among(incoming))) // the list is ours: see own
+			set(slices.DeleteFunc(list, a.removed(same.among(incoming)))) // the list is ours: see own
 			return nil
 		case kind == Remove || kind == Replace && len(incoming) == 0:
 			delete(c, key)
@@ -806,14 +837,7 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 		set(onePrimary(list, winner))
 
 	case p.Sub == "" && (kind == Remove || kind == Replace && doc.Empty(value)): // the selected values themselves
-		set(slices.DeleteFunc(list, func(e any) bool {
-			if a.named != nil {
-				obj, _ := e.(map[string]any)
-				value, _ := obj["value"].(string)
-				return a.named[value]
-			}
-			return eval.MatchElement(p.Where, e)
-		}))
+		set(slices.DeleteFunc(list, a.removed(func(e any) bool { return eval.MatchElement(p.Where, e) })))
 
 	default: // something of the selected values: attr[filter], attr[filter].sub, attr.sub
 		matched, winner := false, -1

@@ -105,11 +105,12 @@ func TestLargeRequests(t *testing.T) {
 		return "{" + b.String()[1:] + "}"
 	}
 	members := make([]any, n)
-	var removes strings.Builder
+	var removes, listed strings.Builder
 	for i := range members {
 		members[i] = map[string]any{"value": fmt.Sprintf("m%d", i)}
 		if i%10 == 0 {
 			fmt.Fprintf(&removes, `,{"op":"remove","path":"members[value eq \"m%d\"]"}`, i)
+			fmt.Fprintf(&listed, `,{"op":"remove","path":"members","value":[{"value":"m%d"}]}`, i)
 		}
 	}
 	nothing := strings.ReplaceAll(object("X%d"), `"v"`, "null")
@@ -132,6 +133,7 @@ func TestLargeRequests(t *testing.T) {
 		{"attributes of many extensions", scim.UserType(), user(), `{"op":"replace","value":` + object("urn:x%d:User:a") + `}`},
 		{"parts of a stored object to take away", scim.UserType(), stored, `{"op":"replace","path":"` + hr + `:box","value":` + nothing + `}`},
 		{"removes of one member each", scim.GroupType(), large, removes.String()[1:]},
+		{"removes of one member each, as a list", scim.GroupType(), large, listed.String()[1:]},
 	} {
 		o := patch.Options{Type: c.typ, Quirks: quirk.Tolerant, MaxOperations: n, MaxValues: n}
 		start := time.Now()

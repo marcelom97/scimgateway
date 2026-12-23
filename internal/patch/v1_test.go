@@ -73,6 +73,7 @@ func TestV1Semantics(t *testing.T) {
 			`{"emails":[{"value":"john@example.com","type":"work","primary":true}]}`},
 		{"remove displayName", v1User, `{"op":"remove","path":"displayName"}`, `{"displayName":null}`},
 		{"remove by a value filter", v1Contacts, `{"op":"remove","path":"emails[type eq \"work\"]"}`, `{"emails":[{"value":"john@home.com","type":"home"}]}`},
+		{"remove two addresses, in another case", v1Contacts, `{"op":"remove","path":"emails[value eq \"JOHN@work.com\"]"},{"op":"remove","path":"emails[value eq \"JOHN@home.com\"]"}`, `{"emails":null}`},
 		{"replace a sub-attribute under a filter", v1Contacts, `{"op":"replace","path":"emails[type eq \"work\"].value","value":"newemail@work.com"}`,
 			`{"emails":[{"value":"newemail@work.com","type":"work","primary":true},{"value":"john@home.com","type":"home"}]}`},
 		{"replace the primary flag under a filter", v1Contacts, `{"op":"replace","path":"emails[type eq \"work\"].primary","value":false}`,

@@ -193,10 +193,11 @@ type Capabilities struct {
 	// for the one that is running: when a call to the store hangs, the
 	// others answer 429 after Limits.WriteTimeout. The writes of two mounts
 	// wait for each other only when Gateway.Mount was given the same store
-	// value for both, one that == can compare. So mount such a backend once,
-	// or with one value: not in two Gateways, two MountPerCaller mounts, or
-	// two values over one database. A store that returns no version without
-	// declaring this gets 500 for every PATCH and PUT.
+	// value for both, one that == can compare. Nothing keeps two writes
+	// apart that come through two Gateways, through a MountPerCaller and
+	// any other mount, or through two values over one database: mount such
+	// a backend once. A store that returns no version without declaring
+	// this gets 500 for every PATCH and PUT.
 	NoVersions bool
 }
 

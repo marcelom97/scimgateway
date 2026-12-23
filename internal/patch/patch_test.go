@@ -521,3 +521,16 @@ func TestApplyChangesNeitherTheResourceNorTheOperations(t *testing.T) {
 		}
 	}
 }
+
+// Without the tolerance a remove has no value (RFC 7644 section 3.5.2.2):
+// members is the whole list, also after a remove by value
+func TestStrictRemoveIgnoresItsValue(t *testing.T) {
+	for _, ops := range []string{
+		`{"op":"remove","path":"members","value":[{"value":"u3"}]}`,
+		`{"op":"remove","path":"members[value eq \"u3\"]"},{"op":"remove","path":"members","value":[{"value":"nobody"}]}`,
+	} {
+		if got, err := apply(scim.GroupType(), quirk.Strict, group(), ops); err != nil || got["members"] != nil {
+			t.Errorf("%s: %v %v", ops, got["members"], err)
+		}
+	}
+}
