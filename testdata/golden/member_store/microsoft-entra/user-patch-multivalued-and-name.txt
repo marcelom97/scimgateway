@@ -1,0 +1,67 @@
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-1}
+{
+  "active": true,
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "Test_User_11bb11bb-cc22-dd33-ee44-55ff55ff55ff@testuser.com"
+    }
+  ],
+  "externalId": "0a21f0f2-8d2a-4f8e-bf98-7363c4aed4ef",
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "name": {
+    "familyName": "familyName",
+    "formatted": "givenName familyName",
+    "givenName": "givenName"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "Test_User_00aa00aa-bb11-cc22-dd33-44ee44ee44ee"
+}
+
+PATCH /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "active": true,
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "updatedEmail@microsoft.com"
+    }
+  ],
+  "externalId": "0a21f0f2-8d2a-4f8e-bf98-7363c4aed4ef",
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "2"
+  },
+  "name": {
+    "familyName": "updatedFamilyName",
+    "formatted": "givenName familyName",
+    "givenName": "givenName"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "Test_User_00aa00aa-bb11-cc22-dd33-44ee44ee44ee"
+}
+

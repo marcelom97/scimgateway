@@ -1,0 +1,26 @@
+GET /hr/Users?startIndex=1&count=100
+200
+Content-Type: application/scim+json
+{
+  "Resources": [],
+  "itemsPerPage": 0,
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+  ],
+  "startIndex": 1,
+  "totalResults": 0
+}
+
+GET /hr/Users?startIndex=101&count=100
+200
+Content-Type: application/scim+json
+{
+  "Resources": [],
+  "itemsPerPage": 0,
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+  ],
+  "startIndex": 101,
+  "totalResults": 0
+}
+

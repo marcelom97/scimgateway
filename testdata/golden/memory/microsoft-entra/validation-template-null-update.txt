@@ -1,0 +1,102 @@
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-1}
+{
+  "active": true,
+  "displayName": "Display userId",
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "userId@example.com"
+}
+
+PATCH /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "active": true,
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "2"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "userId@example.com"
+}
+
+GET /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "active": true,
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "2"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "userId@example.com"
+}
+
+PATCH /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "active": true,
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "2"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "userId@example.com"
+}
+
+GET /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "active": true,
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "2"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "userId@example.com"
+}
+

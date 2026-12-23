@@ -1,0 +1,438 @@
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-1}
+{
+  "active": true,
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "page00@example.com"
+}
+
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-2}
+{
+  "active": true,
+  "id": "{id-2}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-2}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "page01@example.com"
+}
+
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-3}
+{
+  "active": true,
+  "id": "{id-3}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-3}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "page02@example.com"
+}
+
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-4}
+{
+  "active": true,
+  "id": "{id-4}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-4}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "page03@example.com"
+}
+
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-5}
+{
+  "active": true,
+  "id": "{id-5}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-5}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "page04@example.com"
+}
+
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-6}
+{
+  "active": true,
+  "id": "{id-6}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-6}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "page05@example.com"
+}
+
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-7}
+{
+  "active": true,
+  "id": "{id-7}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-7}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "page06@example.com"
+}
+
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-8}
+{
+  "active": true,
+  "id": "{id-8}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-8}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "page07@example.com"
+}
+
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-9}
+{
+  "active": true,
+  "id": "{id-9}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-9}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "page08@example.com"
+}
+
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-10}
+{
+  "active": true,
+  "id": "{id-10}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-10}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "page09@example.com"
+}
+
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-11}
+{
+  "active": true,
+  "id": "{id-11}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-11}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "page10@example.com"
+}
+
+GET /hr/Users?count=1&startIndex=1
+200
+Content-Type: application/scim+json
+{
+  "Resources": [
+    {
+      "active": true,
+      "id": "{id-1}",
+      "meta": {
+        "created": "{time}",
+        "lastModified": "{time}",
+        "location": "https://scim.example.com/hr/Users/{id-1}",
+        "resourceType": "User",
+        "version": "1"
+      },
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User"
+      ],
+      "userName": "page00@example.com"
+    }
+  ],
+  "itemsPerPage": 1,
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+  ],
+  "startIndex": 1,
+  "totalResults": 11
+}
+
+GET /hr/Users?count=5&startIndex=1
+200
+Content-Type: application/scim+json
+{
+  "Resources": [
+    {
+      "active": true,
+      "id": "{id-1}",
+      "meta": {
+        "created": "{time}",
+        "lastModified": "{time}",
+        "location": "https://scim.example.com/hr/Users/{id-1}",
+        "resourceType": "User",
+        "version": "1"
+      },
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User"
+      ],
+      "userName": "page00@example.com"
+    },
+    {
+      "active": true,
+      "id": "{id-2}",
+      "meta": {
+        "created": "{time}",
+        "lastModified": "{time}",
+        "location": "https://scim.example.com/hr/Users/{id-2}",
+        "resourceType": "User",
+        "version": "1"
+      },
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User"
+      ],
+      "userName": "page01@example.com"
+    },
+    {
+      "active": true,
+      "id": "{id-3}",
+      "meta": {
+        "created": "{time}",
+        "lastModified": "{time}",
+        "location": "https://scim.example.com/hr/Users/{id-3}",
+        "resourceType": "User",
+        "version": "1"
+      },
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User"
+      ],
+      "userName": "page02@example.com"
+    },
+    {
+      "active": true,
+      "id": "{id-4}",
+      "meta": {
+        "created": "{time}",
+        "lastModified": "{time}",
+        "location": "https://scim.example.com/hr/Users/{id-4}",
+        "resourceType": "User",
+        "version": "1"
+      },
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User"
+      ],
+      "userName": "page03@example.com"
+    },
+    {
+      "active": true,
+      "id": "{id-5}",
+      "meta": {
+        "created": "{time}",
+        "lastModified": "{time}",
+        "location": "https://scim.example.com/hr/Users/{id-5}",
+        "resourceType": "User",
+        "version": "1"
+      },
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User"
+      ],
+      "userName": "page04@example.com"
+    }
+  ],
+  "itemsPerPage": 5,
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+  ],
+  "startIndex": 1,
+  "totalResults": 11
+}
+
+GET /hr/Users?count=5&startIndex=6
+200
+Content-Type: application/scim+json
+{
+  "Resources": [
+    {
+      "active": true,
+      "id": "{id-6}",
+      "meta": {
+        "created": "{time}",
+        "lastModified": "{time}",
+        "location": "https://scim.example.com/hr/Users/{id-6}",
+        "resourceType": "User",
+        "version": "1"
+      },
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User"
+      ],
+      "userName": "page05@example.com"
+    },
+    {
+      "active": true,
+      "id": "{id-7}",
+      "meta": {
+        "created": "{time}",
+        "lastModified": "{time}",
+        "location": "https://scim.example.com/hr/Users/{id-7}",
+        "resourceType": "User",
+        "version": "1"
+      },
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User"
+      ],
+      "userName": "page06@example.com"
+    },
+    {
+      "active": true,
+      "id": "{id-8}",
+      "meta": {
+        "created": "{time}",
+        "lastModified": "{time}",
+        "location": "https://scim.example.com/hr/Users/{id-8}",
+        "resourceType": "User",
+        "version": "1"
+      },
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User"
+      ],
+      "userName": "page07@example.com"
+    },
+    {
+      "active": true,
+      "id": "{id-9}",
+      "meta": {
+        "created": "{time}",
+        "lastModified": "{time}",
+        "location": "https://scim.example.com/hr/Users/{id-9}",
+        "resourceType": "User",
+        "version": "1"
+      },
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User"
+      ],
+      "userName": "page08@example.com"
+    },
+    {
+      "active": true,
+      "id": "{id-10}",
+      "meta": {
+        "created": "{time}",
+        "lastModified": "{time}",
+        "location": "https://scim.example.com/hr/Users/{id-10}",
+        "resourceType": "User",
+        "version": "1"
+      },
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User"
+      ],
+      "userName": "page09@example.com"
+    }
+  ],
+  "itemsPerPage": 5,
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+  ],
+  "startIndex": 6,
+  "totalResults": 11
+}
+

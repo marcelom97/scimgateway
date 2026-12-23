@@ -1,0 +1,70 @@
+POST /hr/Groups
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Groups/{id-1}
+{
+  "displayName": "displayName",
+  "externalId": "8aa1a0c0-c4c3-4bc0-b4a5-2ef676900159",
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-1}",
+    "resourceType": "Group",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+GET /hr/Groups/{id-1}?excludedAttributes=members
+200
+Content-Type: application/scim+json
+ETag: W/"1"
+{
+  "displayName": "displayName",
+  "externalId": "8aa1a0c0-c4c3-4bc0-b4a5-2ef676900159",
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-1}",
+    "resourceType": "Group",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+GET /hr/Groups?excludedAttributes=members&filter=displayName+eq+%22displayName%22
+200
+Content-Type: application/scim+json
+{
+  "Resources": [
+    {
+      "displayName": "displayName",
+      "externalId": "8aa1a0c0-c4c3-4bc0-b4a5-2ef676900159",
+      "id": "{id-1}",
+      "meta": {
+        "created": "{time}",
+        "lastModified": "{time}",
+        "location": "https://scim.example.com/hr/Groups/{id-1}",
+        "resourceType": "Group",
+        "version": "1"
+      },
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:Group"
+      ]
+    }
+  ],
+  "itemsPerPage": 1,
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+  ],
+  "startIndex": 1,
+  "totalResults": 1
+}
+

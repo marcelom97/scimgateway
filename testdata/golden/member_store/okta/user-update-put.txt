@@ -1,0 +1,115 @@
+GET /hr/Users?filter=userName%20eq%20%22test.user%40okta.local%22&startIndex=1&count=100
+200
+Content-Type: application/scim+json
+{
+  "Resources": [],
+  "itemsPerPage": 0,
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+  ],
+  "startIndex": 1,
+  "totalResults": 0
+}
+
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-1}
+{
+  "active": true,
+  "displayName": "Test User",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.user@okta.local"
+    }
+  ],
+  "externalId": "00ujl29u0le5T6Aj10h7",
+  "id": "{id-1}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "name": {
+    "familyName": "User",
+    "givenName": "Test"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "test.user@okta.local"
+}
+
+GET /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"1"
+{
+  "active": true,
+  "displayName": "Test User",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.user@okta.local"
+    }
+  ],
+  "externalId": "00ujl29u0le5T6Aj10h7",
+  "id": "{id-1}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "name": {
+    "familyName": "User",
+    "givenName": "Test"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "test.user@okta.local"
+}
+
+PUT /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "active": true,
+  "emails": [
+    {
+      "display": "test.user@okta.local",
+      "primary": true,
+      "type": "work",
+      "value": "test.user@okta.local"
+    }
+  ],
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "2"
+  },
+  "name": {
+    "familyName": "User",
+    "givenName": "Another",
+    "middleName": "Excited"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "test.user@okta.local"
+}
+

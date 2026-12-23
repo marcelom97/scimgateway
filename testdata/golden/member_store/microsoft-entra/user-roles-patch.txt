@@ -1,0 +1,133 @@
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-1}
+{
+  "active": true,
+  "displayName": "First Name Last Name",
+  "externalId": "alias",
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "roles": [
+    {
+      "primary": true,
+      "type": "WindowsAzureActiveDirectoryRole",
+      "value": "Admin"
+    }
+  ],
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "alias@contoso.OnMicrosoft.com"
+}
+
+PATCH /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "active": true,
+  "displayName": "First Name Last Name",
+  "externalId": "alias",
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "2"
+  },
+  "roles": [
+    {
+      "primary": true,
+      "type": "WindowsAzureActiveDirectoryRole",
+      "value": "Admin"
+    },
+    {
+      "value": "{\"id\":\"06b07648-ecfe-589f-9d2f-6325724a46ee\",\"value\":\"Admin\",\"displayName\":\"Admin\"}"
+    },
+    {
+      "value": "{\"id\":\"06b07648-ecfe-599f-9d2f-6325724a46ee\",\"value\":\"User\",\"displayName\":\"User\"}"
+    }
+  ],
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "alias@contoso.OnMicrosoft.com"
+}
+
+PATCH /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"3"
+{
+  "active": true,
+  "displayName": "First Name Last Name",
+  "externalId": "alias",
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "3"
+  },
+  "roles": [
+    {
+      "display": "User",
+      "type": "WindowsAzureActiveDirectoryRole",
+      "value": "User"
+    },
+    {
+      "display": "Test",
+      "type": "WindowsAzureActiveDirectoryRole",
+      "value": "Test"
+    }
+  ],
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "alias@contoso.OnMicrosoft.com"
+}
+
+GET /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"3"
+{
+  "active": true,
+  "displayName": "First Name Last Name",
+  "externalId": "alias",
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "3"
+  },
+  "roles": [
+    {
+      "display": "User",
+      "type": "WindowsAzureActiveDirectoryRole",
+      "value": "User"
+    },
+    {
+      "display": "Test",
+      "type": "WindowsAzureActiveDirectoryRole",
+      "value": "Test"
+    }
+  ],
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "alias@contoso.OnMicrosoft.com"
+}
+

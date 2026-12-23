@@ -1,0 +1,956 @@
+GET /hr/Schemas
+200
+Content-Type: application/scim+json
+{
+  "Resources": [
+    {
+      "attributes": [
+        {
+          "caseExact": false,
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "userName",
+          "required": true,
+          "returned": "default",
+          "type": "string",
+          "uniqueness": "server"
+        },
+        {
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "name",
+          "required": false,
+          "returned": "default",
+          "subAttributes": [
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "formatted",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "familyName",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "givenName",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "middleName",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "honorificPrefix",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "honorificSuffix",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            }
+          ],
+          "type": "complex"
+        },
+        {
+          "caseExact": false,
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "displayName",
+          "required": false,
+          "returned": "default",
+          "type": "string",
+          "uniqueness": "none"
+        },
+        {
+          "caseExact": false,
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "nickName",
+          "required": false,
+          "returned": "default",
+          "type": "string",
+          "uniqueness": "none"
+        },
+        {
+          "caseExact": true,
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "profileUrl",
+          "referenceTypes": [
+            "external"
+          ],
+          "required": false,
+          "returned": "default",
+          "type": "reference",
+          "uniqueness": "none"
+        },
+        {
+          "caseExact": false,
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "title",
+          "required": false,
+          "returned": "default",
+          "type": "string",
+          "uniqueness": "none"
+        },
+        {
+          "caseExact": false,
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "userType",
+          "required": false,
+          "returned": "default",
+          "type": "string",
+          "uniqueness": "none"
+        },
+        {
+          "caseExact": false,
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "preferredLanguage",
+          "required": false,
+          "returned": "default",
+          "type": "string",
+          "uniqueness": "none"
+        },
+        {
+          "caseExact": false,
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "locale",
+          "required": false,
+          "returned": "default",
+          "type": "string",
+          "uniqueness": "none"
+        },
+        {
+          "caseExact": false,
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "timezone",
+          "required": false,
+          "returned": "default",
+          "type": "string",
+          "uniqueness": "none"
+        },
+        {
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "active",
+          "required": false,
+          "returned": "default",
+          "type": "boolean"
+        },
+        {
+          "caseExact": true,
+          "description": "",
+          "multiValued": false,
+          "mutability": "writeOnly",
+          "name": "password",
+          "required": false,
+          "returned": "never",
+          "type": "string",
+          "uniqueness": "none"
+        },
+        {
+          "description": "",
+          "multiValued": true,
+          "mutability": "readWrite",
+          "name": "emails",
+          "required": false,
+          "returned": "default",
+          "subAttributes": [
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "value",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "display",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "type",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "primary",
+              "required": false,
+              "returned": "default",
+              "type": "boolean"
+            }
+          ],
+          "type": "complex"
+        },
+        {
+          "description": "",
+          "multiValued": true,
+          "mutability": "readWrite",
+          "name": "phoneNumbers",
+          "required": false,
+          "returned": "default",
+          "subAttributes": [
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "value",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "display",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "type",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "primary",
+              "required": false,
+              "returned": "default",
+              "type": "boolean"
+            }
+          ],
+          "type": "complex"
+        },
+        {
+          "description": "",
+          "multiValued": true,
+          "mutability": "readWrite",
+          "name": "ims",
+          "required": false,
+          "returned": "default",
+          "subAttributes": [
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "value",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "display",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "type",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "primary",
+              "required": false,
+              "returned": "default",
+              "type": "boolean"
+            }
+          ],
+          "type": "complex"
+        },
+        {
+          "description": "",
+          "multiValued": true,
+          "mutability": "readWrite",
+          "name": "photos",
+          "required": false,
+          "returned": "default",
+          "subAttributes": [
+            {
+              "caseExact": true,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "value",
+              "referenceTypes": [
+                "external"
+              ],
+              "required": false,
+              "returned": "default",
+              "type": "reference",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "display",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "type",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "primary",
+              "required": false,
+              "returned": "default",
+              "type": "boolean"
+            }
+          ],
+          "type": "complex"
+        },
+        {
+          "description": "",
+          "multiValued": true,
+          "mutability": "readWrite",
+          "name": "addresses",
+          "required": false,
+          "returned": "default",
+          "subAttributes": [
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "formatted",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "streetAddress",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "locality",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "region",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "postalCode",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "country",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "type",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "primary",
+              "required": false,
+              "returned": "default",
+              "type": "boolean"
+            }
+          ],
+          "type": "complex"
+        },
+        {
+          "description": "",
+          "multiValued": true,
+          "mutability": "readOnly",
+          "name": "groups",
+          "required": false,
+          "returned": "default",
+          "subAttributes": [
+            {
+              "caseExact": true,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readOnly",
+              "name": "value",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": true,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readOnly",
+              "name": "$ref",
+              "referenceTypes": [
+                "Group"
+              ],
+              "required": false,
+              "returned": "default",
+              "type": "reference",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readOnly",
+              "name": "display",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readOnly",
+              "name": "type",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            }
+          ],
+          "type": "complex"
+        },
+        {
+          "description": "",
+          "multiValued": true,
+          "mutability": "readWrite",
+          "name": "entitlements",
+          "required": false,
+          "returned": "default",
+          "subAttributes": [
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "value",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "display",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "type",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "primary",
+              "required": false,
+              "returned": "default",
+              "type": "boolean"
+            }
+          ],
+          "type": "complex"
+        },
+        {
+          "description": "",
+          "multiValued": true,
+          "mutability": "readWrite",
+          "name": "roles",
+          "required": false,
+          "returned": "default",
+          "subAttributes": [
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "value",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "display",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "type",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "primary",
+              "required": false,
+              "returned": "default",
+              "type": "boolean"
+            }
+          ],
+          "type": "complex"
+        },
+        {
+          "description": "",
+          "multiValued": true,
+          "mutability": "readWrite",
+          "name": "x509Certificates",
+          "required": false,
+          "returned": "default",
+          "subAttributes": [
+            {
+              "caseExact": true,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "value",
+              "required": false,
+              "returned": "default",
+              "type": "binary",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "display",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "type",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "primary",
+              "required": false,
+              "returned": "default",
+              "type": "boolean"
+            }
+          ],
+          "type": "complex"
+        }
+      ],
+      "description": "User Account",
+      "id": "urn:ietf:params:scim:schemas:core:2.0:User",
+      "meta": {
+        "location": "https://scim.example.com/hr/Schemas/urn:ietf:params:scim:schemas:core:2.0:User",
+        "resourceType": "Schema"
+      },
+      "name": "User",
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:Schema"
+      ]
+    },
+    {
+      "attributes": [
+        {
+          "caseExact": false,
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "employeeNumber",
+          "required": false,
+          "returned": "default",
+          "type": "string",
+          "uniqueness": "none"
+        },
+        {
+          "caseExact": false,
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "costCenter",
+          "required": false,
+          "returned": "default",
+          "type": "string",
+          "uniqueness": "none"
+        },
+        {
+          "caseExact": false,
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "organization",
+          "required": false,
+          "returned": "default",
+          "type": "string",
+          "uniqueness": "none"
+        },
+        {
+          "caseExact": false,
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "division",
+          "required": false,
+          "returned": "default",
+          "type": "string",
+          "uniqueness": "none"
+        },
+        {
+          "caseExact": false,
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "department",
+          "required": false,
+          "returned": "default",
+          "type": "string",
+          "uniqueness": "none"
+        },
+        {
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "manager",
+          "required": false,
+          "returned": "default",
+          "subAttributes": [
+            {
+              "caseExact": true,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "value",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": true,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "$ref",
+              "referenceTypes": [
+                "User"
+              ],
+              "required": false,
+              "returned": "default",
+              "type": "reference",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readOnly",
+              "name": "displayName",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            }
+          ],
+          "type": "complex"
+        }
+      ],
+      "description": "Enterprise User",
+      "id": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User",
+      "meta": {
+        "location": "https://scim.example.com/hr/Schemas/urn:ietf:params:scim:schemas:extension:enterprise:2.0:User",
+        "resourceType": "Schema"
+      },
+      "name": "EnterpriseUser",
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:Schema"
+      ]
+    },
+    {
+      "attributes": [
+        {
+          "caseExact": false,
+          "description": "",
+          "multiValued": false,
+          "mutability": "readWrite",
+          "name": "displayName",
+          "required": true,
+          "returned": "default",
+          "type": "string",
+          "uniqueness": "none"
+        },
+        {
+          "description": "",
+          "multiValued": true,
+          "mutability": "readWrite",
+          "name": "members",
+          "required": false,
+          "returned": "default",
+          "subAttributes": [
+            {
+              "caseExact": true,
+              "description": "",
+              "multiValued": false,
+              "mutability": "immutable",
+              "name": "value",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": true,
+              "description": "",
+              "multiValued": false,
+              "mutability": "immutable",
+              "name": "$ref",
+              "referenceTypes": [
+                "User",
+                "Group"
+              ],
+              "required": false,
+              "returned": "default",
+              "type": "reference",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "immutable",
+              "name": "type",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            },
+            {
+              "caseExact": false,
+              "description": "",
+              "multiValued": false,
+              "mutability": "readWrite",
+              "name": "display",
+              "required": false,
+              "returned": "default",
+              "type": "string",
+              "uniqueness": "none"
+            }
+          ],
+          "type": "complex"
+        }
+      ],
+      "description": "Group",
+      "id": "urn:ietf:params:scim:schemas:core:2.0:Group",
+      "meta": {
+        "location": "https://scim.example.com/hr/Schemas/urn:ietf:params:scim:schemas:core:2.0:Group",
+        "resourceType": "Schema"
+      },
+      "name": "Group",
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:Schema"
+      ]
+    }
+  ],
+  "itemsPerPage": 3,
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+  ],
+  "startIndex": 1,
+  "totalResults": 3
+}
+

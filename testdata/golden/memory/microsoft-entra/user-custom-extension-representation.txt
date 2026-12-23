@@ -1,0 +1,43 @@
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-1}
+{
+  "active": true,
+  "externalId": "bjensen",
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "name": {
+    "familyName": "Jensen",
+    "formatted": "Ms. Barbara J Jensen III",
+    "givenName": "Barbara"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User",
+    "urn:ietf:params:scim:schemas:extension:CustomExtensionName:2.0:User",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+  ],
+  "urn:ietf:params:scim:schemas:extension:CustomExtensionName:2.0:User": {
+    "CustomAttribute": "701984"
+  },
+  "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+    "costCenter": "4130",
+    "department": "Tour Operations",
+    "division": "Theme Park",
+    "employeeNumber": "701984",
+    "manager": {
+      "$ref": "../Users/26118915-6090-4610-87e4-49d8ca9f808d",
+      "value": "26118915-6090-4610-87e4-49d8ca9f808d"
+    },
+    "organization": "Universal Studios"
+  },
+  "userName": "bjensen"
+}
+

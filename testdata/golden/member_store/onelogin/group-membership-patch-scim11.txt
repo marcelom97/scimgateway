@@ -1,0 +1,44 @@
+POST /hr/Groups
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Groups/{id-1}
+{
+  "displayName": "onelogin group",
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-1}",
+    "resourceType": "Group",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+PATCH /hr/Groups/{id-1}
+400
+Content-Type: application/scim+json
+{
+  "detail": "schemas must hold urn:ietf:params:scim:api:messages:2.0:PatchOp",
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:Error"
+  ],
+  "scimType": "invalidSyntax",
+  "status": "400"
+}
+
+PATCH /hr/Groups/{id-1}
+400
+Content-Type: application/scim+json
+{
+  "detail": "schemas must hold urn:ietf:params:scim:api:messages:2.0:PatchOp",
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:Error"
+  ],
+  "scimType": "invalidSyntax",
+  "status": "400"
+}
+

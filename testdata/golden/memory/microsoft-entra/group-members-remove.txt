@@ -1,0 +1,208 @@
+POST /hr/Groups
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Groups/{id-1}
+{
+  "displayName": "displayName",
+  "externalId": "8aa1a0c0-c4c3-4bc0-b4a5-2ef676900159",
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-1}",
+    "resourceType": "Group",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-2}
+{
+  "active": true,
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "Test_User_11bb11bb-cc22-dd33-ee44-55ff55ff55ff@testuser.com"
+    }
+  ],
+  "externalId": "0a21f0f2-8d2a-4f8e-bf98-7363c4aed4ef",
+  "id": "{id-2}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-2}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "name": {
+    "familyName": "familyName",
+    "formatted": "givenName familyName",
+    "givenName": "givenName"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "Test_User_00aa00aa-bb11-cc22-dd33-44ee44ee44ee"
+}
+
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-3}
+{
+  "active": true,
+  "id": "{id-3}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-3}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "member@example.com"
+}
+
+POST /hr/Groups
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Groups/{id-4}
+{
+  "displayName": "members-remove",
+  "id": "{id-4}",
+  "members": [
+    {
+      "$ref": "https://scim.example.com/hr/Users/{id-3}",
+      "value": "{id-3}"
+    }
+  ],
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-4}",
+    "resourceType": "Group",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+PATCH /hr/Groups/{id-4}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "displayName": "members-remove",
+  "id": "{id-4}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-4}",
+    "resourceType": "Group",
+    "version": "2"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+GET /hr/Groups/{id-4}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "displayName": "members-remove",
+  "id": "{id-4}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-4}",
+    "resourceType": "Group",
+    "version": "2"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+DELETE /hr/Groups/{id-4}
+204
+
+
+POST /hr/Groups
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Groups/{id-5}
+{
+  "displayName": "members-remove",
+  "id": "{id-5}",
+  "members": [
+    {
+      "$ref": "https://scim.example.com/hr/Users/{id-3}",
+      "value": "{id-3}"
+    }
+  ],
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-5}",
+    "resourceType": "Group",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+PATCH /hr/Groups/{id-5}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "displayName": "members-remove",
+  "id": "{id-5}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-5}",
+    "resourceType": "Group",
+    "version": "2"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+GET /hr/Groups/{id-5}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "displayName": "members-remove",
+  "id": "{id-5}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-5}",
+    "resourceType": "Group",
+    "version": "2"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+

@@ -1,0 +1,95 @@
+POST /hr/Groups
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Groups/{id-1}
+{
+  "displayName": "Test SCIMv2",
+  "id": "{id-1}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-1}",
+    "resourceType": "Group",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-2}
+{
+  "active": true,
+  "displayName": "Display addedUserId",
+  "id": "{id-2}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-2}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "addedUserId@example.com"
+}
+
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-3}
+{
+  "active": true,
+  "displayName": "Display removedUserId",
+  "id": "{id-3}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-3}",
+    "resourceType": "User",
+    "version": "1"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "removedUserId@example.com"
+}
+
+PATCH /hr/Groups/{id-1}
+204
+ETag: W/"2"
+
+
+GET /hr/Groups/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "displayName": "Test SCIMv2",
+  "id": "{id-1}",
+  "members": [
+    {
+      "$ref": "https://scim.example.com/hr/Users/{id-2}",
+      "display": "test.user@okta.local",
+      "value": "{id-2}"
+    }
+  ],
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-1}",
+    "resourceType": "Group",
+    "version": "2"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
