@@ -2,6 +2,7 @@ package scimgateway_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -269,4 +270,76 @@ func testStoresDoNotWait(t *testing.T, of func(serial) scim.Store[scim.Group]) {
 	}
 	close(held)
 	<-done
+}
+
+// A version no store gives out is one that does not match. It reaches no
+// store: empty, it would mean that the client has no condition.
+func TestAVersionThatIsNone(t *testing.T) {
+	seen := []string{}
+	b := sqlish.Open().For("acme")
+	b.Users = watchedVersions[scim.User]{b.Users, &seen}
+	b.Groups = watchedVersions[scim.Group]{b.Groups, &seen}
+	b.Members = watchedMembers{b.Members, &seen}
+	h, err := scimgateway.NewHandler(b, auth.None(), scimgateway.Options{BaseURL: "https://id.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := "/Users/" + call(h, "POST", "/Users", `{"userName":"alice"}`).body["id"].(string)
+	group := "/Groups/" + call(h, "POST", "/Groups", `{"displayName":"g"}`).body["id"].(string)
+	const head = `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":`
+	for _, tag := range []string{`W/""`, `""`, "W/\"\xff\"", "W/\"a\x7f\"", `W/"`, `W/"a b"`} {
+		for _, r := range [][3]string{
+			{"PUT", user, `{"userName":"bob"}`},
+			{"PATCH", user, head + `[{"op":"replace","path":"title","value":"x"}]}`},
+			{"PATCH", group, head + `[{"op":"add","path":"members","value":[{"value":"m"}]}]}`},
+			{"DELETE", group, ""},
+			{"DELETE", user, ""},
+		} {
+			got := call(h, r[0], r[1], r[2], func(q *http.Request) { q.Header.Set("If-Match", tag) })
+			if got.Code != 412 {
+				t.Errorf("%s %s with If-Match %q: %d %s", r[0], r[1], tag, got.Code, got.Body)
+			}
+		}
+		body, _ := json.Marshal(tag)
+		bulk := `{"schemas":["urn:ietf:params:scim:api:messages:2.0:BulkRequest"],"Operations":[{"method":"DELETE","path":"` + user + `","version":` + string(body) + `}]}`
+		if got := call(h, "POST", "/Bulk", bulk); !strings.Contains(got.Body.String(), `"412"`) {
+			t.Errorf("bulk DELETE with version %q: %s", tag, got.Body)
+		}
+	}
+	if got := call(h, "DELETE", "/Users/none", "", func(q *http.Request) { q.Header.Set("If-Match", `W/""`) }); got.Code != 404 {
+		t.Errorf("a user who is not there: %d", got.Code)
+	}
+	for _, version := range seen {
+		if version != "1" { // what a PATCH or a PUT read before it compared
+			t.Errorf("a store was given the version %q", version)
+		}
+	}
+	if got := call(h, "GET", user, ""); got.Code != 200 || got.body["userName"] != "alice" {
+		t.Errorf("the user is %d %s", got.Code, got.Body)
+	}
+}
+
+type watchedVersions[T any] struct {
+	scim.Store[T]
+	seen *[]string
+}
+
+func (s watchedVersions[T]) Replace(ctx context.Context, id string, r *T, o scim.ReplaceOptions) (*T, error) {
+	*s.seen = append(*s.seen, o.ExpectedVersion)
+	return s.Store.Replace(ctx, id, r, o)
+}
+
+func (s watchedVersions[T]) Delete(ctx context.Context, id string, o scim.DeleteOptions) error {
+	*s.seen = append(*s.seen, o.ExpectedVersion)
+	return s.Store.Delete(ctx, id, o)
+}
+
+type watchedMembers struct {
+	scim.MemberStore
+	seen *[]string
+}
+
+func (s watchedMembers) ChangeMembers(ctx context.Context, id string, c scim.MemberChange) (*scim.Group, error) {
+	*s.seen = append(*s.seen, c.ExpectedVersion)
+	return s.MemberStore.ChangeMembers(ctx, id, c)
 }

@@ -37,6 +37,11 @@ func FuzzFilter(f *testing.F) {
 	for lines := bufio.NewScanner(corpus); lines.Scan(); {
 		f.Add(lines.Text())
 	}
+	f.Add(`userName pr or (title pr or active pr)`)
+	f.Add(`emails[type pr and (value pr and primary pr)] and (title pr and active pr)`)
+	f.Add(`(userName pr or title pr) and active pr`)
+	f.Add("title co \"\xd2\"")
+	f.Add(`title eq 0e0`)
 	f.Add(`password eq "s3cret-pass"`)
 	f.Add(`not (urn:ietf:params:scim:schemas:core:2.0:User:PassWord sw "s")`)
 	f.Add(`urn:example:params:scim:schemas:2.0:Badge:colours eq "red"`)
@@ -63,8 +68,8 @@ func FuzzFilter(f *testing.F) {
 		if err != nil {
 			t.Fatalf("%q is written %q, which does not parse: %v", text, canonical, err)
 		}
-		if again.String() != canonical {
-			t.Fatalf("%q is written %q, and that %q", text, canonical, again)
+		if !reflect.DeepEqual(again, filter) {
+			t.Fatalf("%q is written %q, which means something else: %q", text, canonical, again)
 		}
 		match := func(f scim.Filter, u *scim.User) bool {
 			ok, err := inmem.Match(f, u)

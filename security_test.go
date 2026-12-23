@@ -384,4 +384,15 @@ func TestReadOnlyAttributeOfAnExtension(t *testing.T) {
 	if x, given := created.body[urn]; created.Code != 201 || given {
 		t.Errorf("POST: %d, and the extension is %v", created.Code, x)
 	}
+	// Nor can a client give one to a user who has none
+	url = "/Users/" + created.body["id"].(string)
+	for _, r := range [][2]string{
+		{"PUT", `{"userName":"bob","` + urn + `":{"grade":"B"}}`},
+		{"PATCH", `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"add","path":"` + urn + `","value":{"grade":"B"}}]}`},
+		{"PATCH", `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"add","value":{"` + urn + `":{"grade":"B"},"title":"z"}}]}`},
+	} {
+		if got := call(h, r[0], url, r[1]); got.Code >= 500 || grade() != nil {
+			t.Errorf("%s %s: %d, and the grade is %v", r[0], r[1], got.Code, grade())
+		}
+	}
 }

@@ -73,6 +73,11 @@ import (
 // A write that fails with ErrVersionMismatch has changed nothing. That is
 // what makes PATCH safe now that the gateway applies it.
 //
+// The expected version need not be one this store gave out: a client writes
+// it into If-Match. It is printable ASCII, and if it is not the stored one
+// that is a mismatch, not an error. So compare as text, as in WHERE
+// version::text = $2, where a number would have to be parsed first.
+//
 // # Concurrency
 //
 // Methods are called from many goroutines. The context is the request's and

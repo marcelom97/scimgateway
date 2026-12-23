@@ -15,6 +15,10 @@ import (
 // column of its own with an index, finds exactly what the gateway would
 // find. The lower function of a database does not: it leaves out letters
 // that are not ASCII, or changes them by the rules of one language.
+//
+// The result follows the Unicode version of the Go release: a letter that a
+// new version gives a second case may fold in another way. That has been
+// letters of rare scripts, and a store that has them writes the column anew.
 func Fold(s string) string {
 	for i := range len(s) {
 		if s[i] >= utf8.RuneSelf {

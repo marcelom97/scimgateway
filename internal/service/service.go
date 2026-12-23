@@ -121,6 +121,16 @@ func (p Precondition) pinned() bool { return len(p.Tags) > 0 && !p.Any }
 // client names a version, and the store has none.
 func (p Precondition) unmet(k *Kind) bool { return k.Caps.NoVersions && p.pinned() }
 
+// one returns the version the client named, when it is one and a store could
+// have given it out. Any other needs a read: an empty version means "no
+// condition" to a store, and text that is no version it may not accept.
+func (p Precondition) one() (string, bool) {
+	if p.pinned() && len(p.Tags) == 1 && p.Tags[0] != "" && validVersion(p.Tags[0]) {
+		return p.Tags[0], true
+	}
+	return "", false
+}
+
 func (p Precondition) allows(version string) bool {
 	if !p.pinned() {
 		return true
@@ -239,13 +249,11 @@ func (s *Service) Create(ctx context.Context, k *Kind, body map[string]any) (Res
 // Delete removes a resource. It does not read it first when the client
 // named at most one version: the store compares it.
 func (s *Service) Delete(ctx context.Context, k *Kind, id string, pre Precondition) error {
-	expected := ""
+	expected, one := pre.one()
 	switch {
 	case pre.unmet(k):
 		return scim.ErrVersionMismatch
-	case pre.pinned() && len(pre.Tags) == 1:
-		expected = pre.Tags[0]
-	case pre.pinned(): // several versions: find out which one holds, then pin it
+	case pre.pinned() && !one: // find out which of them holds, then pin it
 		cur, err := k.Store.Get(ctx, id, scim.Only("id"))
 		if err != nil {
 			return err
@@ -390,20 +398,19 @@ func (s *Service) Patch(ctx context.Context, k *Kind, id string, ops []patch.Op,
 		res.Doc = nil
 		return res, err
 	}
+	version, one := pre.one()
 	switch {
 	case !m.Touched:
 		// Other attributes only. Read the group without its members;
 		// Replace leaves the membership as it is.
 		return noBody(s.update(ctx, k, id, pre, withoutMembers, false, apply(m.Rest), replace))
 
-	case m.Simple && len(m.Rest) == 0 && len(pre.Tags) <= 1:
+	case m.Simple && len(m.Rest) == 0 && (one || !pre.pinned()):
 		// Members only, named by value: one call, no read, no queue. The
 		// change is idempotent and commutes with other such changes, so it
 		// needs no version of its own and there is nothing to retry.
 		change := m.Change
-		if pre.pinned() {
-			change.ExpectedVersion = pre.Tags[0]
-		}
+		change.ExpectedVersion = version
 		g, err := k.Members.ChangeMembers(ctx, id, change)
 		if pre.Any && scimerr.Is(err, scim.ErrNotFound) {
 			err = scim.ErrVersionMismatch

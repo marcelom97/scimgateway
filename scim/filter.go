@@ -2,8 +2,10 @@ package scim
 
 import (
 	"encoding/json"
+	"math"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Conjuncts returns the terms of a filter that are joined by "and", in
@@ -154,17 +156,20 @@ func format(f Filter, inner bool) string {
 		}
 		return p.String()
 	}
-	side := func(g Filter) string {
-		if _, isOr := g.(Or); isOr {
+	// and binds closer than or, and both group to the left
+	side := func(g Filter, parentheses bool) string {
+		if parentheses {
 			return "(" + format(g, inner) + ")"
 		}
 		return format(g, inner)
 	}
+	isAnd := func(g Filter) bool { _, ok := g.(And); return ok }
+	isOr := func(g Filter) bool { _, ok := g.(Or); return ok }
 	switch x := f.(type) {
 	case And:
-		return side(x.Left) + " and " + side(x.Right)
+		return side(x.Left, isOr(x.Left)) + " and " + side(x.Right, isOr(x.Right) || isAnd(x.Right))
 	case Or:
-		return format(x.Left, inner) + " or " + format(x.Right, inner)
+		return side(x.Left, false) + " or " + side(x.Right, isOr(x.Right))
 	case Not:
 		return "not (" + format(x.Term, inner) + ")"
 	case Compare:
@@ -249,7 +254,7 @@ func ParseFilter(s string, o ParseOptions) (Filter, error) {
 	if strings.TrimSpace(s) == "" {
 		return nil, nil
 	}
-	p := &parser{s: s, o: o.withDefaults(), kind: ErrInvalidFilter}
+	p := &parser{s: validText(s), o: o.withDefaults(), kind: ErrInvalidFilter}
 	if len(s) > p.o.MaxBytes {
 		return nil, p.fail("the filter is longer than %d bytes", p.o.MaxBytes)
 	}
@@ -264,10 +269,19 @@ func ParseFilter(s string, o ParseOptions) (Filter, error) {
 	return f, nil
 }
 
+// validText replaces each byte that is not UTF-8 by U+FFFD, as encoding/json
+// does in a body: a filter means the same in a URL and in a search request
+func validText(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	return string([]rune(s))
+}
+
 // ParsePath parses an attribute path with an optional value filter. Errors
 // are ErrInvalidPath, or ErrInvalidFilter for what is inside the brackets.
 func ParsePath(s string, o ParseOptions) (Path, error) {
-	p := &parser{s: strings.TrimSpace(s), o: o.withDefaults(), kind: ErrInvalidPath}
+	p := &parser{s: strings.TrimSpace(validText(s)), o: o.withDefaults(), kind: ErrInvalidPath}
 	if p.s == "" || len(p.s) > p.o.MaxBytes {
 		return Path{}, p.fail("the path is empty or too long")
 	}
@@ -519,6 +533,9 @@ func (p *parser) value() (any, error) {
 	}
 	if f, err := strconv.ParseFloat(text, 64); err == nil && text != "" {
 		p.pos = end
+		if -1<<63 <= f && f < 1<<63 && f == math.Trunc(f) {
+			return int64(f), nil // 5.0 and 5 are one number in JSON
+		}
 		return f, nil
 	}
 	return nil, p.fail("expected a value at offset %d", p.pos)
