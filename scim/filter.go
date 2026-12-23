@@ -215,9 +215,8 @@ type ParseOptions struct {
 	Strict bool
 	// Target says that a path is the target of a write, as the path of a
 	// PATCH operation is. Only then may it name a write-only attribute such
-	// as password. Every other path is read from (a filter, sortBy,
-	// attributes), and an attribute that is never returned cannot be named
-	// there: this is the one place that rule lives.
+	// as password. A filter and sortBy read, and an attribute that is never
+	// returned cannot be named there: this is the one place that rule lives.
 	Target bool
 	// StringBooleans lets a filter compare a boolean attribute with the
 	// strings "true" and "false", as Entra ID writes them. The value is

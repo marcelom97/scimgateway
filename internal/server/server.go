@@ -128,7 +128,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 	}
 	location := s.BaseURL + "/" + m.Name + k.Type.Endpoint + "/"
 	pre := service.ParseIfMatch(r.Header.Get("If-Match"))
-	want, err := s.projection(r.URL.Query())
+	want, err := s.selection(k, r.URL.Query())
 	if err != nil {
 		s.fail(w, r, m, err)
 		return
@@ -143,7 +143,12 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 			s.fail(w, r, m, err)
 			return
 		}
-		s.list(ctx, w, r, m, k, searchQuery(body), location, scim.Projection{})
+		q := searchQuery(body)
+		if want, err = s.selection(k, q); err != nil {
+			s.fail(w, r, m, err)
+			return
+		}
+		s.list(ctx, w, r, m, k, q, location, want)
 	case id == "" && r.Method == http.MethodPost:
 		body, err := s.body(w, r)
 		if err != nil {
@@ -156,7 +161,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 		w.Header().Set("Allow", "GET, HEAD, POST")
 		s.write(w, r, scimerr.Response{Status: http.StatusMethodNotAllowed, Detail: "Method not allowed"}, nil)
 	case read:
-		res, err := s.Service.Get(ctx, k, id, want) // the store may skip what the response will not hold
+		res, err := s.Service.Get(ctx, k, id, want.store) // the store may skip what the response will not hold
 		if err == nil && res.Version != "" && service.ParseIfMatch(r.Header.Get("If-None-Match")).Matches(res.Version) {
 			w.Header().Set("ETag", etag(res.Version))
 			w.WriteHeader(http.StatusNotModified) // decided before anything is encoded
@@ -183,11 +188,11 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 			return
 		}
 		res, err := s.Service.Patch(ctx, k, id, ops, pre)
-		if err == nil && res.Doc == nil && !want.All() {
+		if err == nil && res.Doc == nil && want.named {
 			// RFC 7644 section 3.5.2: with attributes, a PATCH answers 200.
 			// A group behind a member store is read once, with exactly the
 			// projection the client asked for.
-			res, err = s.Service.Get(ctx, k, id, want)
+			res, err = s.Service.Get(ctx, k, id, want.store)
 		}
 		s.respond(w, r, m, k, res, err, http.StatusOK, want, location)
 	case r.Method == http.MethodDelete:
@@ -279,30 +284,6 @@ func (s *Server) body(w http.ResponseWriter, r *http.Request) (map[string]any, e
 	return m, nil
 }
 
-// projection reads attributes and excludedAttributes.
-//
-// TODO(v2 alpha.2): this takes top-level names only. Parse each entry with the
-// path parser, bound to the schema, so that sub-attributes work and a name
-// that is never returned is refused here as it is in a filter.
-func (s *Server) projection(q url.Values) (scim.Projection, error) {
-	split := func(v string) ([]string, error) {
-		names := strings.Split(v, ",")
-		if s.MaxPaths > 0 && len(names) > s.MaxPaths {
-			return nil, scim.Errorf(scimerr.ErrTooLarge, "at most %d attribute paths", s.MaxPaths)
-		}
-		return names, nil
-	}
-	if only := q.Get("attributes"); only != "" {
-		names, err := split(only)
-		return scim.Only(names...), err
-	}
-	if except := q.Get("excludedAttributes"); except != "" {
-		names, err := split(except)
-		return scim.Except(names...), err
-	}
-	return scim.Projection{}, nil
-}
-
 // searchQuery turns the body of POST /.search into the query parameters of
 // a GET, so that both are one code path
 func searchQuery(body map[string]any) url.Values {
@@ -326,15 +307,8 @@ func searchQuery(body map[string]any) url.Values {
 	return q
 }
 
-func (s *Server) list(ctx context.Context, w http.ResponseWriter, r *http.Request, m *Mount, k *service.Kind, q url.Values, location string, want scim.Projection) {
-	if q.Has("attributes") || q.Has("excludedAttributes") {
-		var err error
-		if want, err = s.projection(q); err != nil {
-			s.fail(w, r, m, err)
-			return
-		}
-	}
-	req := service.ListRequest{Attributes: want, Location: location}
+func (s *Server) list(ctx context.Context, w http.ResponseWriter, r *http.Request, m *Mount, k *service.Kind, q url.Values, location string, want selection) {
+	req := service.ListRequest{Attributes: want.store, Location: location}
 	opts := s.Service.ParseOptions(k)
 	opts.MaxBytes, opts.MaxDepth, opts.MaxComparisons = s.MaxFilter.MaxBytes, s.MaxFilter.MaxDepth, s.MaxFilter.MaxComparisons
 	var err error
@@ -389,7 +363,7 @@ func (s *Server) list(ctx context.Context, w http.ResponseWriter, r *http.Reques
 func etag(version string) string { return `W/"` + version + `"` }
 
 // respond writes the result of an operation on one resource
-func (s *Server) respond(w http.ResponseWriter, r *http.Request, m *Mount, k *service.Kind, res service.Result, err error, status int, want scim.Projection, location string) {
+func (s *Server) respond(w http.ResponseWriter, r *http.Request, m *Mount, k *service.Kind, res service.Result, err error, status int, want selection, location string) {
 	if err != nil {
 		s.fail(w, r, m, err)
 		return
@@ -432,19 +406,13 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request, m *Mount, status i
 }
 
 // stamp builds the representation of a resource: what the gateway sets
-// (meta.resourceType, meta.location, every $ref) and what the projection
-// keeps. Nothing that is never returned can be in d: the boundary to the
-// store removed it.
-//
-// TODO(v2 alpha.2): apply attributes and excludedAttributes as bound paths.
-func (s *Server) stamp(d doc.Doc, m *Mount, t *scim.ResourceType, location string, want scim.Projection) map[string]any {
+// (meta.resourceType, meta.location, every $ref), and of the rest what the
+// selection keeps. Nothing that is never returned can be in d: the boundary
+// to the store removed it.
+func (s *Server) stamp(d doc.Doc, m *Mount, t *scim.ResourceType, location string, want selection) map[string]any {
 	out := make(map[string]any, len(d)+1)
 	for key, v := range d {
-		row, _, known := t.Lookup("", key, "")
-		if !want.Wants(key) && (!known || row.Returned != scim.ReturnedAlways) {
-			continue
-		}
-		if known && row.Type == scim.Complex {
+		if row, _, known := t.Lookup("", key, ""); known && row.Type == scim.Complex {
 			v = s.refs(m, row, v)
 		}
 		out[key] = v
@@ -458,7 +426,7 @@ func (s *Server) stamp(d doc.Doc, m *Mount, t *scim.ResourceType, location strin
 	meta["resourceType"] = t.Name
 	meta["location"] = location
 	out["meta"] = meta
-	return out
+	return want.apply(out)
 }
 
 // refs fills $ref in the values of an attribute whose schema has a $ref
