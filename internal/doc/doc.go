@@ -78,12 +78,15 @@ func Copy(v any) any {
 // empty containers disappear from objects. RFC 7643 section 2.5 makes null,
 // an empty array and an absent attribute the same thing, so the engine
 // stores only the last.
-func normalise(v any) any {
+//
+// With empties set, the members of an object that are null or empty stay
+// where they are; see [DecodeChange].
+func normalise(v any, empties bool) any {
 	switch x := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, e := range x {
-			if n := normalise(e); !Empty(n) {
+			if n := normalise(e, empties); empties || !Empty(n) {
 				out[k] = n
 			}
 		}
@@ -91,7 +94,7 @@ func normalise(v any) any {
 	case []any:
 		out := make([]any, 0, len(x))
 		for _, e := range x {
-			if n := normalise(e); n != nil {
+			if n := normalise(e, false); n != nil { // a value of a list is new: there is nothing in it to take away
 				out = append(out, n)
 			}
 		}
@@ -106,6 +109,10 @@ func normalise(v any) any {
 	}
 	return v
 }
+
+// Compact returns a copy of a value without the nulls and empty members that
+// DecodeChange left in it.
+func Compact(v any) any { return normalise(v, false) }
 
 // Empty reports whether a value counts as no value: nil, an empty array or
 // an empty object. An empty string, false and 0 are values.
@@ -216,7 +223,15 @@ func Extension(m map[string]any, urn string) (map[string]any, bool) {
 
 // Decode parses exactly one JSON value into the data model. Anything after
 // the value is an error, as it was in v1.
-func Decode(data []byte) (any, error) {
+func Decode(data []byte) (any, error) { return decode(data, false) }
+
+// DecodeChange is Decode for the value of a PATCH operation. In a resource a
+// null member is one that is not there. In a change it is an instruction: it
+// takes away the value that is stored (RFC 7643 section 2.5). So here the
+// null, [] and {} members of objects stay, for who applies the change.
+func DecodeChange(data []byte) (any, error) { return decode(data, true) }
+
+func decode(data []byte, empties bool) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var v any
@@ -226,7 +241,7 @@ func Decode(data []byte) (any, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, errors.New("unexpected content after the JSON value")
 	}
-	return normalise(v), nil
+	return normalise(v, empties), nil
 }
 
 // ContentVersion returns a version token computed from the content of a

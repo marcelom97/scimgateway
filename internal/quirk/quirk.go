@@ -33,8 +33,6 @@ const (
 	ReadOnlyInValue
 	// UnknownSchemaURN: a URN in "schemas" that names no registered schema
 	UnknownSchemaURN
-	// UnlistedExtension: extension data whose URN is not in "schemas"
-	UnlistedExtension
 	// UnregisteredExtension: data and PATCH paths under an extension URN
 	// that was not registered at mount are kept, untyped
 	UnregisteredExtension
@@ -44,12 +42,14 @@ const (
 	// ReplaceCreatesTarget: replace or add with a value filter that matches
 	// no value creates the value from the filter's equalities
 	ReplaceCreatesTarget
-	// JSONContentType: Content-Type: application/json
-	JSONContentType
 	// ValueForComplex: a plain string where a single-valued complex
 	// attribute with a value sub-attribute is expected is read as that
 	// value: "manager": "<id>"
 	ValueForComplex
+	// NumberAsText: a number for a string attribute of an extension is its
+	// text: "employeeNumber": 701984. For a core attribute it is an error, as
+	// it was in v1.
+	NumberAsText
 
 	// Tolerant is the default: every switch
 	Tolerant Set = 1<<iota - 1
@@ -80,10 +80,9 @@ var Table = []Info{
 	{RemoveWithValue, "RemoveWithValue", `{"op":"Remove","path":"members","value":[{"value":"id"}]}`, "Entra ID", []string{"microsoft-entra/group-members-remove.json"}, "the whole attribute is removed, as RFC 7644 section 3.5.2.2 says"},
 	{ReadOnlyInValue, "ReadOnlyInValue", `{"op":"replace","value":{"id":"...","displayName":"x"}}`, "Okta", []string{"okta/group-rename-patch.json"}, "400 mutability"},
 	{UnknownSchemaURN, "UnknownSchemaURN", `"schemas": [..., "http://schemas.microsoft.com/2006/11/ResourceManagement/ADSCIM/2.0/Group"]`, "Entra ID", []string{"microsoft-entra/group-create.json"}, "400 invalidValue"},
-	{UnlistedExtension, "UnlistedExtension", "extension data without its URN in schemas", "Entra ID", []string{"microsoft-entra/user-custom-extension-representation.json"}, "400 invalidValue"},
 	{UnregisteredExtension, "UnregisteredExtension", "an extension that was not registered at mount", "Entra ID custom extensions", []string{"microsoft-entra/user-custom-extension-representation.json"}, "400 invalidValue"},
 	{UnknownAttribute, "UnknownAttribute", "an attribute no schema describes", "several", nil, "400 invalidValue, or invalidFilter in a filter"},
 	{ReplaceCreatesTarget, "ReplaceCreatesTarget", `replace emails[type eq "work"].value on a user with no work e-mail`, "Entra ID", []string{"microsoft-entra/user-patch-multivalued-and-name.json"}, "400 noTarget"},
-	{JSONContentType, "JSONContentType", "Content-Type: application/json", "Okta", []string{"okta/user-lookup-then-create.json"}, "415"},
 	{ValueForComplex, "ValueForComplex", `{"op":"Add","path":"urn:...:User:manager","value":"<id>"}`, "Entra ID, as server projects report it; v1 stored the string", nil, "400 invalidValue"},
+	{NumberAsText, "NumberAsText", `"employeeNumber": 701984`, "directories that keep the number as one, in extensions; v1 stored it", nil, "400 invalidValue"},
 }

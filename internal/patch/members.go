@@ -1,8 +1,6 @@
 package patch
 
 import (
-	"maps"
-	"slices"
 	"strings"
 
 	"github.com/marcelom97/scimgateway/v2/internal/doc"
@@ -31,65 +29,41 @@ type MemberOps struct {
 // every backend. It knows the five spellings Entra ID and Okta use for a
 // membership change: add with a list, remove with a list, remove with a
 // value filter, replace with the full list, and members inside a value
-// without a path. In v1 every plugin that could not afford to load a large
-// group wrote this function itself.
+// without a path, which Decode has already made one of the others. In v1
+// every plugin that could not afford to load a large group wrote this
+// function itself.
 func SplitMembers(ops []Op) (MemberOps, error) {
 	out := MemberOps{Simple: true}
 	f := folder{add: map[string]scim.MemberRef{}, remove: map[string]bool{}}
 	for _, op := range ops {
-		switch {
-		case op.Path == nil:
-			values, _ := op.Value.(map[string]any)
-			rest := make(map[string]any, len(values))
-			for _, k := range slices.Sorted(maps.Keys(values)) {
-				if !strings.EqualFold(k, "members") {
-					rest[k] = values[k]
-					continue
-				}
-				refs, err := refsOf(values[k])
-				if err != nil {
-					return out, err
-				}
-				if out.Touched = true; op.Kind == Replace {
-					f.replaceAll(refs)
-				} else {
-					f.adds(refs)
-				}
-			}
-			switch {
-			case len(rest) == len(values):
-				out.Rest = append(out.Rest, op)
-			case len(rest) > 0:
-				out.Rest = append(out.Rest, Op{Kind: op.Kind, Value: rest})
-			}
-
-		case op.Path.Schema != "" || !strings.EqualFold(op.Path.Name, "members"):
+		if op.Path.Schema != "" || !strings.EqualFold(op.Path.Name, "members") {
 			out.Rest = append(out.Rest, op)
-
-		case op.Path.Sub != "":
-			out.Touched, out.Simple = true, false
-
+			continue
+		}
+		out.Touched = true
+		switch {
+		case op.Path.Sub != "" || op.Path.Where != nil && op.Kind != Remove:
+			out.Simple = false
 		case op.Path.Where != nil:
-			out.Touched = true
 			ids, byValue := valuesEqual(op.Path.Where)
-			if op.Kind != Remove || !byValue {
+			if !byValue {
 				out.Simple = false
 				continue
 			}
 			f.removes(ids)
-
-		default: // path "members"
+		case op.Kind == Remove && op.Value == nil:
+			f.replaceAll(nil)
+		default:
 			refs, err := refsOf(op.Value)
 			if err != nil {
-				return out, err
+				return out, op.failed(err)
 			}
-			out.Touched = true
-			switch {
-			case op.Kind == Add:
+			switch op.Kind {
+			case Add:
 				f.adds(refs)
-			case op.Kind == Replace || len(refs) == 0:
+			case Replace:
 				f.replaceAll(refs)
-			default: // quirk RemoveWithValue
+			default: // quirk RemoveWithValue: the members of the list, also when it is empty
 				ids := make([]string, len(refs))
 				for i, r := range refs {
 					ids[i] = r.Value

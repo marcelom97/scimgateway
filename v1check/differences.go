@@ -24,8 +24,7 @@ var differences = map[string]struct{ v1, v2, why string }{
 	"remove the password":                          {"200", "400", "an empty password means keep, so a removal could only pretend"},
 	"$ref of a member":                             {"has it false", "has it true", "the gateway fills $ref"},
 	"If-Match: * on a missing user":                {"404", "412", "RFC 9110 section 13.1.1: the condition is false"},
-	"a number for employeeNumber":                  {"201 12345", "400 <nil>", "a request is checked against the schema; what v1 stored like this still reads, and can be patched"},
-	"a boolean for department":                     {"201 true", "400 <nil>", "the same"},
+	"a boolean for department":                     {"201 true", "400 <nil>", "a request is checked against the schema; what v1 stored like this still reads, and can be patched"},
 	"a member the enterprise schema does not have": {"201 red", "201 <nil>", "dropped from a request, as an unknown core attribute is; kept where it is already stored"},
 	"the Group schema lists display":               {"listed false", "listed true", "/Schemas is rendered from the table the engine uses"},
 }

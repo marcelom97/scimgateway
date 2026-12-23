@@ -397,6 +397,12 @@ func TestSplitMembers(t *testing.T) {
 		{"add then remove the same member: it is removed", `{"op":"add","path":"members","value":[{"value":"a"}]},{"op":"remove","path":"members[value eq \"a\"]"}`, "", "a", false, true, 0},
 		{"two members that differ only in case are two members", `{"op":"add","path":"members","value":[{"value":"0015000000Abcde"}]},{"op":"remove","path":"members[value eq \"0015000000aBcde\"]"}`, "0015000000Abcde", "0015000000aBcde", false, true, 0},
 		{"a rename beside a member change", `{"op":"replace","path":"displayName","value":"X"},{"op":"add","path":"members","value":[{"value":"a"}]}`, "a", "", false, true, 1},
+		{"an empty list names nobody to remove", `{"op":"remove","path":"members","value":[]}`, "", "", false, true, 0},
+		{"no members inside a value", `{"op":"replace","value":{"displayName":"X","members":[]}}`, "", "", true, true, 1},
+		{"replace all after an add", `{"op":"add","path":"members","value":[{"value":"d"}]},{"op":"replace","path":"members","value":[{"value":"x"}]}`, "x", "", true, true, 0},
+		{"other than one member needs the list", `{"op":"remove","path":"members[value ne \"a\"]"}`, "", "", false, false, 0},
+		{"a part of every member needs the list", `{"op":"replace","path":"members.display","value":"all"}`, "", "", false, false, 0},
+		{"a part of one member in a value's key needs the list", `{"op":"replace","value":{"members[value eq \"a\"].display":"Ann"}}`, "", "", false, false, 0},
 		{"members by display needs the list", `{"op":"remove","path":"members[display eq \"Bob\"]"}`, "", "", false, false, 0},
 	} {
 		ops, err := patch.Decode(body(c.ops), o)
@@ -413,5 +419,62 @@ func TestSplitMembers(t *testing.T) {
 		if err != nil || !m.Touched || got != want {
 			t.Errorf("%s:\n got  %s\n want %s (%v)", c.name, got, want, err)
 		}
+	}
+}
+
+// Where v2 has a rule of its own
+func TestValuesOfAList(t *testing.T) {
+	const two = `{"id":"1","userName":"a","emails":[{"value":"w@x","type":"work"},{"value":"h@x","type":"home","primary":true}]}`
+	const same = `{"id":"1","userName":"a","emails":[{"value":"a@x","type":"work"},{"value":"b@x","type":"work"},{"value":"c@x","type":"home","primary":true}]}`
+	for _, c := range []struct{ name, resource, ops, want string }{
+		// RFC 7644 section 3.5.2: a new primary takes the flag from the old one
+		{"the flag set through a filter, on an earlier value", two, `{"op":"replace","path":"emails[type eq \"work\"].primary","value":true}`,
+			`[{"value":"w@x","type":"work","primary":true},{"value":"h@x","type":"home"}]`},
+		{"the flag in a value put through a filter", two, `{"op":"replace","path":"emails[type eq \"work\"]","value":{"value":"n@x","type":"work","primary":true}}`,
+			`[{"value":"n@x","type":"work","primary":true},{"value":"h@x","type":"home"}]`},
+		{"the flag merged through a filter", two, `{"op":"add","path":"emails[type eq \"work\"]","value":{"primary":true}}`,
+			`[{"value":"w@x","type":"work","primary":true},{"value":"h@x","type":"home"}]`},
+		{"the flag on a value that is added", two, `{"op":"add","path":"emails","value":[{"value":"o@x","type":"other","primary":true}]}`,
+			`[{"value":"w@x","type":"work"},{"value":"h@x","type":"home"},{"value":"o@x","type":"other","primary":true}]`},
+		{"the flag on a value that is there", two, `{"op":"add","path":"emails","value":[{"value":"w@x","type":"work","primary":true}]}`,
+			`[{"value":"w@x","type":"work","primary":true},{"value":"h@x","type":"home"}]`},
+		{"another change leaves the flag", two, `{"op":"replace","path":"emails[type eq \"work\"].display","value":"W"}`,
+			`[{"value":"w@x","type":"work","display":"W"},{"value":"h@x","type":"home","primary":true}]`},
+		{"one object put into two values: one keeps the flag", same, `{"op":"replace","path":"emails[type eq \"work\"]","value":{"value":"n@x","type":"work","primary":true}}`,
+			`[{"value":"n@x","type":"work"},{"value":"n@x","type":"work","primary":true},{"value":"c@x","type":"home"}]`},
+		{"add completes a value that is there", two, `{"op":"add","path":"emails","value":[{"value":"W@X","type":"Work","display":"W"}]}`,
+			`[{"value":"w@x","type":"work","display":"W"},{"value":"h@x","type":"home","primary":true}]`},
+	} {
+		next, err := apply(scim.UserType(), quirk.Tolerant, decodeDoc(t, c.resource), c.ops)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		want, _ := doc.Decode([]byte(c.want))
+		if got, _ := json.Marshal(next["emails"]); !doc.Equal(next["emails"], want) {
+			t.Errorf("%s:\n got  %s\n want %s", c.name, got, c.want)
+		}
+	}
+	// A member is one member whatever is said about it
+	next, err := apply(scim.GroupType(), quirk.Tolerant, group(), `{"op":"add","path":"members","value":[{"value":"u3","type":"User","display":"new"}]}`)
+	if err != nil || !doc.Equal(next["members"], group()["members"]) {
+		t.Errorf("a member that is there: %v %v", next["members"], err)
+	}
+}
+
+// An error names the operation as the client numbered it
+func TestErrorsNameTheOperation(t *testing.T) {
+	ops := `{"op":"replace","value":{"nickName":"a","title":"b"}},{"op":"add","path":"members","value":[{"display":"no value"}]}`
+	o := patch.Options{Type: scim.GroupType(), Quirks: quirk.Tolerant}
+	decoded, err := patch.Decode(body(ops), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := patch.SplitMembers(decoded); err == nil || !strings.Contains(err.Error(), "operation 2:") {
+		t.Errorf("SplitMembers: %v", err)
+	}
+	_, err = apply(scim.UserType(), quirk.Tolerant, user(), `{"op":"replace","value":{"nickName":"a","title":"b"}},{"op":"replace","path":"active","value":"nope"}`)
+	if err == nil || !strings.Contains(err.Error(), "operation 2:") {
+		t.Errorf("Apply: %v", err)
 	}
 }

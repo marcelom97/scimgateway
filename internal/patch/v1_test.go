@@ -30,7 +30,10 @@ const (
 		"roles":[{"value":"admin","type":"work","primary":true},{"value":"user","type":"app","primary":false}]}`
 	v1Bare       = `{"id":"1","userName":"john.doe"}`
 	v1Enterprise = `{"id":"1","userName":"john.doe","active":true,"` + enterprise + `":{"employeeNumber":"EMP001"}}`
-	v1Group      = `{"id":"g1","displayName":"Admins","members":[{"value":"1"},{"value":"2"},{"value":"3"}]}`
+	v1Full       = `{"id":"1","userName":"full","displayName":"D","title":"T","nickName":"Babs","active":true,"name":{"givenName":"G","familyName":"F"},
+		"emails":[{"value":"w@x","type":"work","primary":true},{"value":"h@x","type":"home"}],"roles":[{"value":"r1"}],
+		"` + enterprise + `":{"department":"Dept","manager":{"value":"m1"}}}`
+	v1Group = `{"id":"g1","displayName":"Admins","members":[{"value":"1"},{"value":"2"},{"value":"3"}]}`
 )
 
 // decodeDoc reads a resource as a store would hand it over: extensions raw
@@ -147,6 +150,60 @@ func TestV1Semantics(t *testing.T) {
 		// patch_groups_test.go
 		{"groups in a value is ignored", `{"id":"1","userName":"alice","groups":[{"value":"g1"}]}`, `{"op":"replace","value":{"displayName":"Alice","groups":[]}}`,
 			`{"displayName":"Alice","groups":[{"value":"g1"}]}`},
+
+		// null, [] and {} in a value take away what they name (RFC 7643
+		// section 2.5), wherever they stand
+		{"null in a value", v1Full, `{"op":"replace","value":{"title":null,"nickName":"New"}}`, `{"title":null,"nickName":"New","displayName":"D"}`},
+		{"null in a value, add", v1Full, `{"op":"add","value":{"title":null}}`, `{"title":null}`},
+		{"an empty list in a value", v1Full, `{"op":"replace","value":{"emails":[]}}`, `{"emails":null}`},
+		{"null for a list in a value", v1Full, `{"op":"replace","value":{"emails":null}}`, `{"emails":null}`},
+		{"adding an empty list adds nothing", v1Full, `{"op":"add","value":{"roles":[]}}`, `{"roles":[{"value":"r1"}]}`},
+		{"null for a sub-attribute in a value", v1Full, `{"op":"replace","value":{"name":{"givenName":null}}}`, `{"name":{"familyName":"F"}}`},
+		{"null for a sub-attribute, any case", v1Full, `{"op":"replace","value":{"name":{"GivenName":null}}}`, `{"name":{"familyName":"F"}}`},
+		{"null under a path as a key", v1Full, `{"op":"replace","value":{"name.givenName":null}}`, `{"name":{"familyName":"F"}}`},
+		{"null inside the value of a path", v1Full, `{"op":"replace","path":"name","value":{"givenName":null,"middleName":"M"}}`, `{"name":{"familyName":"F","middleName":"M"}}`},
+		{"null for the last sub-attributes", v1Full, `{"op":"replace","path":"name","value":{"givenName":null,"familyName":null}}`, `{"name":null}`},
+		{"null for a whole complex attribute", v1Full, `{"op":"replace","value":{"name":null}}`, `{"name":null}`},
+		{"an empty object changes nothing", v1Full, `{"op":"replace","value":{"name":{}}}`, `{"name":{"givenName":"G","familyName":"F"}}`},
+		{"null for an extension attribute", v1Full, `{"op":"replace","value":{"` + enterprise + `:manager":null}}`, `{"` + enterprise + `":{"department":"Dept"}}`},
+		{"null inside an extension", v1Full, `{"op":"replace","value":{"` + enterprise + `":{"department":null}}}`, `{"` + enterprise + `":{"manager":{"value":"m1"}}}`},
+		{"null inside the value of an extension's path", v1Full, `{"op":"replace","path":"` + enterprise + `","value":{"department":null}}`, `{"` + enterprise + `":{"manager":{"value":"m1"}}}`},
+		{"null for a whole extension", v1Full, `{"op":"replace","value":{"` + enterprise + `":null}}`, `{"` + enterprise + `":null}`},
+		{"an empty list of members", v1Group, `{"op":"replace","value":{"members":[]}}`, `{"members":null}`},
+		{"null for members beside a rename", v1Group, `{"op":"replace","value":{"members":null,"displayName":"X"}}`, `{"members":null,"displayName":"X"}`},
+
+		// Through a value filter
+		{"add merges into what matches", v1Full, `{"op":"add","path":"emails[type eq \"work\"]","value":{"display":"Work"}}`,
+			`{"emails":[{"value":"w@x","type":"work","primary":true,"display":"Work"},{"value":"h@x","type":"home"}]}`},
+		{"replace with null removes what matches", v1Full, `{"op":"replace","path":"emails[type eq \"work\"]","value":null}`, `{"emails":[{"value":"h@x","type":"home"}]}`},
+		{"null and no match creates nothing: a sub-attribute", v1Bare, `{"op":"replace","path":"emails[type eq \"work\"].value","value":null}`, `{"emails":null}`},
+		{"no value and no match creates nothing", v1Bare, `{"op":"replace","path":"emails[type eq \"work\"].value"}`, `{"emails":null}`},
+		{"null and no match creates nothing: a value", v1Bare, `{"op":"replace","path":"emails[value eq \"w@x\"]","value":null}`, `{"emails":null}`},
+		// v1 blanked the address here. A name no schema describes changes
+		// nothing, in every spelling.
+		{"a value of unknown names, through a filter", v1Full, `{"op":"replace","path":"emails[type eq \"work\"]","value":{"address":"new@x"}}`,
+			`{"emails":[{"value":"w@x","type":"work","primary":true},{"value":"h@x","type":"home"}]}`},
+		{"a value of unknown names, for the whole list", v1Full, `{"op":"replace","path":"emails","value":[{"address":"new@x"}]}`,
+			`{"emails":[{"value":"w@x","type":"work","primary":true},{"value":"h@x","type":"home"}]}`},
+		{"null for an unknown name, for the whole list", v1Full, `{"op":"replace","path":"emails","value":{"address":null}}`,
+			`{"emails":[{"value":"w@x","type":"work","primary":true},{"value":"h@x","type":"home"}]}`},
+		{"a number for an extension attribute is its text", v1Full, `{"op":"replace","path":"` + enterprise + `:employeeNumber","value":12345}`,
+			`{"` + enterprise + `":{"employeeNumber":"12345","department":"Dept","manager":{"value":"m1"}}}`},
+		{"a filter in the key of a value", v1Full, `{"op":"replace","value":{"emails[type eq \"work\"].value":"n@x","displayName":"D2"}}`,
+			`{"displayName":"D2","emails":[{"value":"n@x","type":"work","primary":true},{"value":"h@x","type":"home"}]}`},
+
+		// What a remove does with its value
+		{"an empty list names nothing to remove", v1Group, `{"op":"remove","path":"members","value":[]}`, `{"members":[{"value":"1"},{"value":"2"},{"value":"3"}]}`},
+		{"null is no list", v1Group, `{"op":"remove","path":"members","value":null}`, `{"members":null}`},
+		{"a value that says nothing is not checked", v1Full, `{"op":"remove","path":"nickName","value":[{"value":"Babs"}]},{"op":"remove","path":"title","value":5}`, `{"nickName":null,"title":null}`},
+		{"nor is it under a filter", v1Full, `{"op":"remove","path":"emails[type eq \"work\"].display","value":{"a":1}},{"op":"remove","path":"emails[type eq \"home\"]","value":5}`,
+			`{"emails":[{"value":"w@x","type":"work","primary":true}]}`},
+		{"a value to remove that names another type is another value", v1Full, `{"op":"remove","path":"emails","value":[{"value":"w@x","type":"home"}]}`,
+			`{"emails":[{"value":"w@x","type":"work","primary":true},{"value":"h@x","type":"home"}]}`},
+
+		// One address under two types is two values
+		{"add a value that is there under another type", v1Full, `{"op":"add","path":"emails","value":[{"value":"w@x","type":"other"}]}`,
+			`{"emails":[{"value":"w@x","type":"work","primary":true},{"value":"h@x","type":"home"},{"value":"w@x","type":"other"}]}`},
 	} {
 		next, err := apply(typeOf(c.resource), quirk.Tolerant, decodeDoc(t, c.resource), c.ops)
 		if err != nil {
@@ -206,6 +263,8 @@ func TestV1Refusals(t *testing.T) {
 		{v1User, `{"op":"add","path":"emails","value":42}`, scim.ErrInvalidValue},
 		{v1User, `{"op":"replace","value":"not-an-object"}`, scim.ErrInvalidValue},
 		{v1User, `{"op":"replace","value":{"active":"nope"}}`, scim.ErrInvalidValue},
+		{v1User, `{"op":"replace","value":{"title":[]}}`, scim.ErrInvalidValue},
+		{v1User, `{"op":"replace","path":"emails[type eq \"work\"]","value":"new@x"}`, scim.ErrInvalidValue},
 	} {
 		// An operation before it, to see that a failed PATCH leaves nothing
 		cur := decodeDoc(t, c.resource)

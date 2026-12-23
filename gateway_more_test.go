@@ -344,9 +344,9 @@ func TestV1StoredUsersCanBeUpdated(t *testing.T) {
 	if got := call(gw2, "GET", "/hr/Users?filter="+url.QueryEscape(ent+`:employeeNumber eq "701984"`), ""); got.body["totalResults"] != float64(1) {
 		t.Errorf("a filter on a number stored for a string attribute: %s", got.Body)
 	}
-	// What a request sends is still checked: v1 accepted this, v2 answers 400
-	if got := call(gw2, "POST", "/hr/Users", `{"userName":"m","`+ent+`":{"employeeNumber":701984}}`); got.Code != 400 {
-		t.Errorf("a number for employeeNumber in a request: %d", got.Code)
+	// A number in a request is accepted, as v1 did, and is text from then on
+	if got := call(gw2, "POST", "/hr/Users", `{"userName":"m","`+ent+`":{"employeeNumber":701984}}`); got.Code != 201 || !strings.Contains(got.Body.String(), `"employeeNumber":"701984"`) {
+		t.Errorf("a number for employeeNumber in a request: %d %s", got.Code, got.Body)
 	}
 }
 

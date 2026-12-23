@@ -9,9 +9,11 @@
 //
 //   - Decode reads the body, counts the operations and their values against
 //     the limits, parses every path with the one path parser and binds it to
-//     the schema. What can be refused without the resource is refused here:
-//     an unknown or read-only target, a malformed path, an add without a
-//     value.
+//     the schema. An operation without a path becomes one operation with a
+//     path for each attribute its value names, so nothing after Decode knows
+//     that there are two ways to write a PATCH. What can be refused without
+//     the resource is refused here: an unknown or read-only target, a
+//     malformed path, an add without a value.
 //   - Apply runs the operations on a copy of the attributes they touch. The
 //     stored document is never changed, so a failing operation leaves
 //     nothing half done.
@@ -50,13 +52,26 @@ const (
 
 // Op is one operation after binding: no text is left in it.
 type Op struct {
-	Kind  Kind
-	Path  *scim.Path // nil for an add or replace without a path
-	Value any        // the document data model; nil when the request has none
+	Kind Kind
+	Path scim.Path // an attribute, or a schema URN alone: an extension
+	// Value is the document data model; nil when the request has none. An
+	// object in it may have null and empty members, which take away what
+	// they name; see [doc.DecodeChange].
+	Value any
 
+	number int // its place in the request, from 1, for messages
 	// urn is the path as the client wrote it, when it is under a URN that no
 	// registered schema claims: what it names can depend on the resource
 	urn string
+}
+
+// failed names the operation in an error, as the client counts them
+func (op Op) failed(err error) error {
+	var e *scim.Error
+	if errors.As(err, &e) && e.Detail != "" {
+		e.Detail = "operation " + strconv.Itoa(op.number) + ": " + e.Detail
+	}
+	return err
 }
 
 // Options are fixed for one resource type of one mounted backend.
@@ -108,60 +123,111 @@ func Decode(body []byte, o Options) ([]Op, error) {
 	if o.MaxOperations > 0 && len(msg.Operations) > o.MaxOperations {
 		return nil, scim.Errorf(scimerr.ErrTooLarge, "a PATCH may hold at most %d operations", o.MaxOperations)
 	}
-	ops := make([]Op, len(msg.Operations))
+	ops := make([]Op, 0, len(msg.Operations))
 	values := 0
 	for i, raw := range msg.Operations {
+		op := Op{number: i + 1}
 		name := raw.Op
 		if o.Quirks.Has(quirk.OpAnyCase) {
 			name = strings.ToLower(name)
 		}
 		switch name {
 		case "add":
-			ops[i].Kind = Add
+			op.Kind = Add
 		case "remove":
-			ops[i].Kind = Remove
+			op.Kind = Remove
 		case "replace":
-			ops[i].Kind = Replace
+			op.Kind = Replace
 		default:
-			return nil, scim.Errorf(scimerr.ErrInvalidSyntax, "operation %d: unknown op %q", i+1, raw.Op)
+			return nil, scim.Errorf(scimerr.ErrInvalidSyntax, "operation %d: unknown op %q", op.number, raw.Op)
 		}
 		if len(raw.Value) > 0 {
-			v, err := doc.Decode(raw.Value)
-			if err != nil {
-				return nil, scim.Errorf(scimerr.ErrInvalidSyntax, "operation %d: the value is not valid JSON", i+1)
+			var err error
+			if op.Value, err = doc.DecodeChange(raw.Value); err != nil {
+				return nil, scim.Errorf(scimerr.ErrInvalidSyntax, "operation %d: the value is not valid JSON", op.number)
 			}
-			ops[i].Value = v
 			// Every value an operation carries is work: each is compared
 			// with the values that are there. Count them, as operations are.
-			if values += count(v); o.MaxValues > 0 && values > o.MaxValues {
+			if values += count(op.Value); o.MaxValues > 0 && values > o.MaxValues {
 				return nil, scim.Errorf(scimerr.ErrTooLarge, "a PATCH may carry at most %d values", o.MaxValues)
 			}
 		}
-		if ops[i].Kind == Add && ops[i].Value == nil {
-			return nil, scim.Errorf(scim.ErrInvalidValue, "operation %d: add needs a value", i+1)
+		if op.Kind == Add && op.Value == nil {
+			return nil, scim.Errorf(scim.ErrInvalidValue, "operation %d: add needs a value", op.number)
 		}
-		var path scim.Path
 		if strings.TrimSpace(raw.Path) != "" {
 			var err error
-			if path, ops[i].urn, err = o.locate(raw.Path, ops[i].Value, false); err != nil {
+			if op.Path, op.urn, err = o.locate(raw.Path, op.Value, false); err != nil {
 				return nil, err
 			}
 		}
-		if path.Schema == "" && path.Name == "" { // no path, or the core schema's URN alone, which says the same
-			if ops[i].Kind == Remove {
-				return nil, scim.Errorf(scimerr.ErrNoTarget, "operation %d: remove needs an attribute in its path", i+1)
+		if op.Path.Schema == "" && op.Path.Name == "" { // no path, or the core schema's URN alone, which says the same
+			named, err := o.named(op)
+			if err != nil {
+				return nil, op.failed(err)
 			}
-			ops[i].Value = o.plain(ops[i].Value)
+			ops = append(ops, named...)
 			continue
 		}
-		if !writable(path.AttrPath) {
-			return nil, scim.Errorf(scimerr.ErrMutability, "operation %d: attribute %s is read-only", i+1, path.AttrPath)
+		if !writable(op.Path.AttrPath) {
+			return nil, scim.Errorf(scimerr.ErrMutability, "operation %d: attribute %s is read-only", op.number, op.Path.AttrPath)
 		}
-		if leaf := path.Leaf(); leaf.Known && (leaf.Mutability == scim.WriteOnly || leaf.Returned == scim.ReturnedNever) && (ops[i].Kind == Remove || doc.Empty(ops[i].Value) || ops[i].Value == "") {
-			// "no password" cannot be stored: an absent one means "keep"
-			return nil, scim.Errorf(scim.ErrInvalidValue, "operation %d: %s cannot be removed; replace it with a new value", i+1, path.AttrPath)
+		if op.clearsHidden() {
+			return nil, scim.Errorf(scim.ErrInvalidValue, "operation %d: %s cannot be removed; replace it with a new value", op.number, op.Path.AttrPath)
 		}
-		ops[i].Path = &path
+		ops = append(ops, op)
+	}
+	return ops, nil
+}
+
+// clearsHidden reports whether an operation takes away a value that is never
+// returned. Nothing can: what the gateway writes has no such value, and the
+// store reads that as "keep".
+func (op Op) clearsHidden() bool {
+	leaf := op.Path.Leaf()
+	return leaf.Known && (leaf.Mutability == scim.WriteOnly || leaf.Returned == scim.ReturnedNever) &&
+		(op.Kind == Remove || doc.Empty(op.Value) || op.Value == "")
+}
+
+// named turns an operation without a path into one operation for each
+// attribute that its value names. The keys go through the same path parser
+// as a path would.
+//
+// A client that has no path often sends the whole resource. So a key that
+// this client may not write, or that asks for nothing that can be done, is
+// left out, where a path that says the same is refused.
+func (o Options) named(op Op) ([]Op, error) {
+	if op.Kind == Remove {
+		return nil, scim.Errorf(scimerr.ErrNoTarget, "remove needs an attribute in its path")
+	}
+	values, ok := op.Value.(map[string]any)
+	if !ok {
+		return nil, scim.Errorf(scim.ErrInvalidValue, "an operation without a path needs an object as its value")
+	}
+	values = o.plain(values)
+	ops := make([]Op, 0, len(values))
+	for _, key := range slices.Sorted(maps.Keys(values)) { // "name" before "name.givenName"
+		next := op
+		next.Value = values[key]
+		var err error
+		if next.Path, next.urn, err = o.locate(key, next.Value, true); err != nil {
+			if o.Quirks.Has(quirk.UnknownAttribute) { // a key that is no path names nothing: ignored, as v1.2.0 settled
+				continue
+			}
+			return nil, err
+		}
+		p := next.Path
+		switch {
+		case p.Name == "" && p.Schema == "":
+			return nil, scim.Errorf(scim.ErrInvalidValue, "%s needs an object as its value", key)
+		case (p.Where != nil || p.Sub != "" || p.Schema != "" && p.Name != "") && !o.Quirks.Has(quirk.PathKeysInValue):
+			return nil, scim.Errorf(scim.ErrInvalidPath, "%q is a path, not an attribute name", key)
+		case !writable(p.AttrPath) && !o.Quirks.Has(quirk.ReadOnlyInValue):
+			return nil, scim.Errorf(scimerr.ErrMutability, "attribute %s is read-only", key)
+		case !writable(p.AttrPath) || next.clearsHidden():
+			continue
+		}
+		ops = append(ops, next)
 	}
 	return ops, nil
 }
@@ -170,17 +236,33 @@ func Decode(body []byte, o Options) ([]Op, error) {
 // through f; see [schema.MapReferences].
 func MapReferences(ops []Op, t *scim.ResourceType, f func(string) string) {
 	for i, op := range ops {
-		values, isObject := op.Value.(map[string]any)
-		switch {
-		case op.Path == nil && isObject:
-			ops[i].Value = schema.MapReferences(values, t, f)
-		case op.Path == nil:
-		case op.Path.Name == "" && isObject: // a whole extension
+		if values, isObject := op.Value.(map[string]any); isObject && op.Path.Name == "" { // a whole extension
 			ops[i].Value = schema.MapReferences(map[string]any{op.Path.Schema: values}, t, f)[op.Path.Schema]
-		default:
-			ops[i].Value = schema.MapReference(t, op.Path.Schema, op.Path.Name, op.Path.Sub, op.Value, f)
+			continue
 		}
+		reference := func(sub string, v any) any {
+			return schema.MapReference(t, op.Path.Schema, op.Path.Name, sub, v, f)
+		}
+		ops[i].Value = reference(op.Path.Sub, op.Value)
+		ops[i].Path.Where = mapFilter(op.Path.Where, reference)
 	}
+}
+
+// mapFilter returns a value filter with what its terms compare with passed
+// through f, under the name of the sub-attribute
+func mapFilter(filter scim.Filter, f func(sub string, v any) any) scim.Filter {
+	switch x := filter.(type) {
+	case scim.And:
+		return scim.And{Left: mapFilter(x.Left, f), Right: mapFilter(x.Right, f)}
+	case scim.Or:
+		return scim.Or{Left: mapFilter(x.Left, f), Right: mapFilter(x.Right, f)}
+	case scim.Not:
+		return scim.Not{Term: mapFilter(x.Term, f)}
+	case scim.Compare:
+		x.Value = f(x.Path.Sub, x.Value)
+		return x
+	}
+	return filter
 }
 
 // locate resolves the path of an operation, or with key set a key of a value
@@ -233,13 +315,8 @@ func (o Options) claimed(text string) bool {
 
 // plain spells the keys of a value without a path as attribute names: with
 // the spaces a path may have around it removed, and the core schema's URN,
-// in front of a key or as an object around it, however often. SplitMembers,
-// MapReferences and Apply then see one spelling.
-func (o Options) plain(value any) any {
-	values, ok := value.(map[string]any)
-	if !ok {
-		return value
-	}
+// in front of a key or as an object around it, however often.
+func (o Options) plain(values map[string]any) map[string]any {
 	id := o.Type.Schema.ID
 	isCore := func(key string) bool { return len(key) >= len(id) && strings.EqualFold(key[:len(id)], id) }
 	out, core := make(map[string]any, len(values)), map[string]any{}
@@ -252,7 +329,7 @@ func (o Options) plain(value any) any {
 		inner, isObject := v.(map[string]any)
 		switch {
 		case isCore(name) && len(name) == len(id) && isObject:
-			for k, e := range o.plain(inner).(map[string]any) {
+			for k, e := range o.plain(inner) {
 				put(core, k, e)
 			}
 		case under:
@@ -313,31 +390,17 @@ func writable(p scim.AttrPath) bool {
 // Apply returns the document that results from the operations. cur is not
 // changed. An error means nothing was applied.
 func Apply(cur doc.Doc, ops []Op, o Options) (doc.Doc, error) {
-	a := &applier{o: o, next: make(doc.Doc, len(cur)), owned: map[string]bool{}}
+	a := &applier{o: o, next: make(doc.Doc, len(cur)), owned: map[string]bool{}, indexes: map[string]map[string]int{}}
 	for k, v := range cur {
 		a.next[k] = v
 	}
-	for i, op := range ops {
-		var err error
-		if op.Path == nil {
-			err = a.pathless(op)
-		} else {
-			err = a.at(op.Kind, a.target(*op.Path, op.urn), op.Value)
-		}
-		if err != nil {
-			return nil, withOp(err, i)
+	for _, op := range ops {
+		if err := a.at(op.Kind, a.target(op.Path, op.urn), op.Value); err != nil {
+			return nil, op.failed(err)
 		}
 	}
 	schema.SetSchemas(a.next, o.Type)
 	return a.next, nil
-}
-
-func withOp(err error, i int) error {
-	var e *scim.Error
-	if errors.As(err, &e) && e.Detail != "" {
-		e.Detail = "operation " + strconv.Itoa(i+1) + ": " + e.Detail
-	}
-	return err
 }
 
 // target settles what a path under an unregistered URN names, now that the
@@ -370,6 +433,10 @@ type applier struct {
 	o     Options
 	next  doc.Doc
 	owned map[string]bool // attributes already copied for this request
+	// indexes are the values of lists by identity, for lists that only adds
+	// have touched since: many operations that each add one value to a long
+	// list then read the list once
+	indexes map[string]map[string]int
 }
 
 // container returns the object that holds the attributes of a schema: the
@@ -380,12 +447,7 @@ func (a *applier) container(schemaURN string, create bool) map[string]any {
 	if schemaURN == "" {
 		return a.next
 	}
-	key := schemaURN
-	for k := range a.next {
-		if strings.EqualFold(k, schemaURN) {
-			key = k
-		}
-	}
+	key := spelled(a.next, schemaURN)
 	var ext map[string]any
 	switch v := a.next[key].(type) {
 	case json.RawMessage:
@@ -428,67 +490,37 @@ func (a *applier) drop(schemaURN string) {
 
 // own returns the value of an attribute, deep-copied the first time one
 // request touches it, so that the stored document is never written to
-func (a *applier) own(c map[string]any, schemaURN, name string) (key string, value any) {
-	key = name
-	if _, ok := c[name]; !ok {
-		for k := range c {
-			if strings.EqualFold(k, name) {
-				key = k
-			}
-		}
-	}
-	id := schemaURN + "\x00" + strings.ToLower(key)
+func (a *applier) own(c map[string]any, schemaURN, name string) (id, key string, value any) {
+	key = spelled(c, name)
+	id = strings.ToLower(schemaURN + "\x00" + key)
 	value = c[key]
 	if !a.owned[id] && value != nil {
 		value = doc.Copy(value)
 		c[key] = value
 	}
 	a.owned[id] = true
-	return key, value
+	return id, key, value
 }
 
-// pathless applies an add or replace whose value is an object of
-// attributes. Its keys go through the same path parser as a path would.
-func (a *applier) pathless(op Op) error {
-	values, ok := op.Value.(map[string]any)
-	if !ok {
-		return scim.Errorf(scim.ErrInvalidValue, "an operation without a path needs an object as its value")
-	}
-	tolerant := a.o.Quirks.Has(quirk.UnknownAttribute)
-	for _, key := range slices.Sorted(maps.Keys(values)) { // "name" before "name.givenName"
-		v := values[key]
-		path, urn, err := a.o.locate(key, v, true)
-		if err != nil {
-			if tolerant { // a key that is no path names nothing: ignored, as v1.2.0 settled
-				continue
+// spelled is the key under which m holds a name, or the name itself
+func spelled(m map[string]any, name string) string {
+	if _, has := m[name]; !has {
+		for k := range m {
+			if strings.EqualFold(k, name) {
+				return k
 			}
-			return err
-		}
-		if path.Where != nil || (path.Sub != "" || path.Schema != "" && path.Name != "") && !a.o.Quirks.Has(quirk.PathKeysInValue) {
-			return scim.Errorf(scim.ErrInvalidPath, "%q is a path, not an attribute name", key)
-		}
-		if !writable(path.AttrPath) {
-			if a.o.Quirks.Has(quirk.ReadOnlyInValue) {
-				continue
-			}
-			return scim.Errorf(scimerr.ErrMutability, "attribute %s is read-only", key)
-		}
-		if err := a.at(op.Kind, a.target(path, urn), v); err != nil {
-			return err
 		}
 	}
-	return nil
+	return name
 }
 
+// at applies one operation. A null value takes away what the path names
+// (RFC 7643 section 2.5), whatever the kind of the operation.
 func (a *applier) at(kind Kind, p scim.Path, value any) error {
 	t := a.o.Type
 	if p.Name == "" { // a schema URN alone: the whole extension
 		if kind == Remove || value == nil {
-			for k := range a.next {
-				if strings.EqualFold(k, p.Schema) {
-					delete(a.next, k)
-				}
-			}
+			delete(a.next, spelled(a.next, p.Schema))
 			return nil
 		}
 		members, ok := value.(map[string]any)
@@ -520,18 +552,28 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 		return scim.Errorf(scim.ErrInvalidPath, "schema %s is not registered", p.Schema)
 	}
 	row, subRow, _ := t.Lookup(p.Schema, p.Name, p.Sub)
+	whole := p.Where == nil && p.Sub == ""
+	if kind == Remove && !(whole && (row == nil || row.MultiValued) && a.o.Quirks.Has(quirk.RemoveWithValue)) {
+		value = nil // RFC 7644 gives remove no value; only a list of what to remove means something
+	}
+	gone, sent := cleared(row, value), value
 	value, err := a.coerce(row, subRow, p, value)
 	if err != nil {
 		return err
+	}
+	if doc.Empty(value) && !doc.Empty(sent) && len(gone) == 0 {
+		return nil // it holds only names no schema describes: nothing happens, and what is stored is not lost for it
 	}
 	c := a.container(p.Schema, kind != Remove && value != nil)
 	if c == nil {
 		return nil
 	}
 	defer a.drop(p.Schema)
-	key, cur := a.own(c, p.Schema, p.Name)
+	id, key, cur := a.own(c, p.Schema, p.Name)
 	list, isList := cur.([]any)
 	multi := isList || p.Attr.Known && p.Attr.MultiValued
+	present := a.indexes[id]
+	delete(a.indexes, id)
 	set := func(v any) {
 		if doc.Empty(v) {
 			delete(c, key)
@@ -546,17 +588,33 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 		}
 		return nil
 	}
+	// merge adds the value, an object, to one that is stored: the
+	// sub-attributes it does not name stay
+	merge := func(into map[string]any) map[string]any {
+		if into == nil {
+			into = map[string]any{}
+		}
+		for _, name := range gone {
+			delete(into, spelled(into, name))
+		}
+		obj, _ := doc.Compact(value).(map[string]any)
+		for k, v := range obj {
+			into[k] = v
+		}
+		return into
+	}
+	object, isObject := value.(map[string]any)
 
 	switch {
 	case !multi && p.Where != nil:
 		return scim.Errorf(scim.ErrInvalidPath, "%s is not multi-valued", p.Name)
 
-	case !multi && p.Sub == "": // a single-valued attribute
+	case !multi && whole: // a single-valued attribute
 		if kind == Remove || value == nil {
 			if p.Attr.Known && p.Attr.Required {
 				return scim.Errorf(scimerr.ErrMutability, "attribute %s is required", p.Name)
 			}
-			if err := fixed(cur); err != nil && cur != nil {
+			if err := fixed(cur); err != nil {
 				return err
 			}
 			delete(c, key)
@@ -565,17 +623,12 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 		if err := fixed(cur); err != nil {
 			return err
 		}
-		if obj, ok := value.(map[string]any); ok { // complex: sub-attributes not named stay
-			merged, _ := cur.(map[string]any)
-			if merged == nil {
-				merged = map[string]any{}
-			}
-			for k, v := range obj {
-				merged[k] = v
-			}
-			value = merged
+		if isObject {
+			stored, _ := cur.(map[string]any)
+			set(merge(stored))
+			return nil
 		}
-		set(value)
+		set(doc.Compact(value))
 
 	case !multi: // a sub-attribute of a single-valued complex attribute
 		obj, _ := cur.(map[string]any)
@@ -588,54 +641,81 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 		if kind == Remove || value == nil {
 			delete(obj, p.Sub)
 		} else {
-			obj[p.Sub] = value
+			obj[p.Sub] = doc.Compact(value)
 		}
 		set(obj)
 
-	case p.Where == nil && p.Sub == "": // a whole multi-valued attribute
-		incoming, _ := value.([]any)
-		if value != nil && incoming == nil {
-			incoming = []any{value}
+	case whole: // a whole multi-valued attribute
+		incoming, given := value.([]any)
+		if value != nil && !given {
+			incoming, given = []any{value}, true
 		}
-		exact := true
-		if _, sub, ok := t.Lookup(p.Schema, p.Name, "value"); ok {
-			exact = sub.CaseExact
+		same := identity{exact: true}
+		if row != nil {
+			if sub := row.Sub("value"); sub != nil {
+				same.exact = sub.CaseExact
+			}
+			same.reference = row.Sub("$ref") != nil
 		}
 		switch {
-		case kind == Remove && len(incoming) > 0 && a.o.Quirks.Has(quirk.RemoveWithValue):
-			gone := index(incoming, exact)
-			set(without(list, gone.has))
+		case kind == Remove && given: // the values it names, and none when it names none
+			set(without(list, same.among(incoming)))
+			return nil
 		case kind == Remove || kind == Replace && len(incoming) == 0:
 			delete(c, key)
+			return nil
 		case kind == Replace:
-			set(exclusivePrimary(incoming, 0))
-		default: // add: values that are there already are not added again
-			fresh := len(list)
-			present := index(list, exact) // built once: adding n values to m costs n+m, not n*m
-			for _, e := range incoming {
-				if !present.has(e) {
-					list = append(list, e)
-					present.add(e)
+			list, present = nil, map[string]int{}
+		case present == nil: // built once: adding n values to m costs n+m, not n*m
+			present = make(map[string]int, len(list)+len(incoming))
+			for i, e := range list {
+				present[same.key(e)] = i
+			}
+		}
+		winner := -1
+		for _, e := range incoming {
+			e = doc.Compact(e)
+			k := same.key(e)
+			i, there := present[k]
+			switch {
+			case !there:
+				i = len(list)
+				list = append(list, e)
+				present[k] = i
+			case same.reference:
+				continue // a member is one member, whatever is said about it
+			default: // a value that is there is completed with what is said about it
+				stored, _ := list[i].(map[string]any)
+				sent, _ := e.(map[string]any)
+				for name, v := range sent {
+					if stored != nil && name != "value" && name != "type" { // these are the same, but perhaps for case
+						stored[name] = v
+					}
 				}
 			}
-			set(exclusivePrimary(list, fresh))
+			if isPrimary(e) {
+				winner = i
+			}
 		}
+		a.indexes[id] = present
+		set(onePrimary(list, winner))
 
-	default: // selected values: attr[filter], attr[filter].sub, attr.sub
-		matched := 0
-		if kind == Remove && p.Sub == "" {
-			set(without(list, func(e any) bool { return eval.MatchElement(p.Where, e) }))
-			return nil
-		}
+	case p.Sub == "" && (kind == Remove || kind == Replace && doc.Empty(value)): // the selected values themselves
+		set(without(list, func(e any) bool { return eval.MatchElement(p.Where, e) }))
+
+	default: // something of the selected values: attr[filter], attr[filter].sub, attr.sub
+		matched, winner := false, -1
 		for i, e := range list {
 			if !eval.MatchElement(p.Where, e) {
 				continue
 			}
-			matched++
+			matched = true
 			obj, _ := e.(map[string]any)
 			switch {
-			case p.Sub == "": // replace or add the selected value itself
-				list[i] = value
+			case p.Sub == "" && kind == Add && isObject && obj != nil:
+				merge(obj)
+			case p.Sub == "":
+				list[i] = doc.Compact(value) // each match gets its own
 			case obj == nil:
 			default:
 				if err := fixed(obj[p.Sub]); err != nil {
@@ -644,28 +724,53 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 				if kind == Remove || value == nil {
 					delete(obj, p.Sub)
 				} else {
-					obj[p.Sub] = value
+					obj[p.Sub] = doc.Compact(value)
 				}
 			}
+			if kind != Remove && isPrimary(list[i]) {
+				winner = i
+			}
 		}
-		if matched == 0 && kind != Remove {
+		if !matched && kind != Remove && !doc.Empty(value) {
 			if !a.o.Quirks.Has(quirk.ReplaceCreatesTarget) || p.Where == nil {
 				return scim.Errorf(scimerr.ErrNoTarget, "no value of %s matches", p.Name)
 			}
 			created := map[string]any{}
 			equalities(p.Where, created)
-			if obj, ok := value.(map[string]any); ok && p.Sub == "" {
-				for k, v := range obj {
-					created[k] = v
-				}
-			} else if p.Sub != "" {
-				created[p.Sub] = value
+			switch {
+			case p.Sub != "":
+				created[p.Sub] = doc.Compact(value)
+			case object != nil:
+				merge(created)
+			}
+			if isPrimary(created) {
+				winner = len(list)
 			}
 			list = append(list, created)
 		}
-		set(exclusivePrimary(list, -1))
+		set(onePrimary(list, winner))
 	}
 	return nil
+}
+
+// cleared are the sub-attributes that an object, the value of a complex
+// attribute, takes away with null, [] or {}
+func cleared(row *scim.Attribute, value any) (names []string) {
+	obj, _ := value.(map[string]any)
+	for name, v := range obj {
+		if !doc.Empty(v) {
+			continue
+		}
+		if row != nil {
+			sub := row.Sub(name)
+			if sub == nil || sub.Mutability == scim.ReadOnly {
+				continue
+			}
+			name = sub.Name
+		}
+		names = append(names, name)
+	}
+	return names
 }
 
 // bind resolves the name of an attribute under a schema, as the path parser
@@ -701,6 +806,9 @@ func (a *applier) coerce(row, subRow *scim.Attribute, p scim.Path, value any) (a
 	case p.Where != nil || !row.MultiValued:
 		single := *row
 		single.MultiValued = false
+		if p.Where != nil {
+			o.Quirks &^= quirk.ValueForComplex // that is for one manager, not for one e-mail address of several
+		}
 		return o.Value(&single, value, p.AttrPath.String())
 	}
 	if _, isList := value.([]any); !isList {
@@ -719,67 +827,74 @@ func without(list []any, drop func(any) bool) []any {
 	return out
 }
 
-// values is an index of the values of a multi-valued attribute: by "value"
-// where the elements have one, compared with the case the schema gives that
-// sub-attribute, and by full equality otherwise
-type values struct {
-	exact bool
-	keyed map[string]bool
-	rest  []any
+// identity says when two values of a multi-valued attribute are the same
+// value (RFC 7643 section 2.4). A reference to a resource, such as a member,
+// is its "value". Any other object with a "value" is that and its "type": one
+// address may be there for work and for home. Everything else is the same
+// when all of it is.
+type identity struct {
+	exact     bool // whether "value" compares with case
+	reference bool
 }
 
-func index(list []any, exact bool) *values {
-	v := &values{exact: exact, keyed: make(map[string]bool, len(list))}
-	for _, e := range list {
-		v.add(e)
-	}
-	return v
+func (d identity) key(e any) string {
+	key, typed := d.parts(e)
+	return key + typed
 }
 
-func (v *values) key(e any) (string, bool) {
+// parts returns the identity in two: by the value, and by the type
+func (d identity) parts(e any) (key, typed string) {
 	s, ok := e.(string)
-	if m, isObject := e.(map[string]any); isObject {
-		s, ok = m["value"].(string)
+	obj, isObject := e.(map[string]any)
+	if isObject {
+		s, ok = obj["value"].(string)
 	}
-	if ok && !v.exact {
+	if !ok {
+		data, _ := json.Marshal(e)
+		return "json " + string(data), ""
+	}
+	if !d.exact {
 		s = strings.ToLower(s)
 	}
-	return s, ok
+	if kind, has := obj["type"].(string); has && !d.reference {
+		typed = "\x00" + strings.ToLower(kind)
+	}
+	return "value " + s, typed
 }
 
-func (v *values) add(e any) {
-	if k, ok := v.key(e); ok {
-		v.keyed[k] = true
-	} else {
-		v.rest = append(v.rest, e)
+// among returns the test for the values that a remove names. One that is
+// named without a type is named whatever its type.
+func (d identity) among(named []any) func(any) bool {
+	keys := make(map[string]bool, len(named))
+	for _, e := range named {
+		keys[d.key(e)] = true
+	}
+	return func(e any) bool {
+		key, typed := d.parts(e)
+		return keys[key] || keys[key+typed]
 	}
 }
 
-func (v *values) has(e any) bool {
-	if k, ok := v.key(e); ok {
-		return v.keyed[k]
+// isPrimary reports whether a value that an operation has just written is
+// primary. A flag that is false says the same as none, and is removed.
+func isPrimary(e any) bool {
+	obj, _ := e.(map[string]any)
+	if obj["primary"] == false {
+		delete(obj, "primary")
 	}
-	for _, x := range v.rest {
-		if doc.Equal(x, e) {
-			return true
-		}
-	}
-	return false
+	return obj["primary"] == true
 }
 
-// exclusivePrimary keeps at most one value primary (RFC 7644 section
-// 3.5.2): when a value at or after from is primary, every other value loses
-// the flag. from < 0 means the last primary value wins.
-func exclusivePrimary(list []any, from int) []any {
-	winner := -1
+// onePrimary takes the flag from every value but the one an operation has
+// just made primary (RFC 7644 section 3.5.2). When it made none primary,
+// winner is -1 and the flags stay as they are.
+func onePrimary(list []any, winner int) []any {
+	if winner < 0 {
+		return list
+	}
 	for i, e := range list {
-		if m, ok := e.(map[string]any); ok && m["primary"] == true && (i >= from || winner < 0) {
-			winner = i
-		}
-	}
-	for i, e := range list {
-		if m, ok := e.(map[string]any); ok && i != winner {
-			delete(m, "primary")
+		if obj, ok := e.(map[string]any); ok && i != winner {
+			delete(obj, "primary")
 		}
 	}
 	return list

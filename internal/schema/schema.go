@@ -233,6 +233,9 @@ func (o Options) single(row *scim.Attribute, v any, path string) (any, error) {
 		return nil, invalid("%s must be a number", path)
 	}
 	s, ok := v.(string)
+	if _, isBool := v.(bool); !ok && !isBool && row.Type == scim.String && isURN(path) && o.Quirks.Has(quirk.NumberAsText) {
+		s, ok = textOf(v)
+	}
 	if !ok {
 		return nil, invalid("%s must be a string", path)
 	}
