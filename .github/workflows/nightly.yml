@@ -30,7 +30,7 @@ jobs:
         env:
           LINE: ${{ matrix.line }}
         run: |
-          cp -r tools "$RUNNER_TEMP/tools"
+          cp -R tools "$RUNNER_TEMP/tools"
           tag=$(git tag --list "$LINE" --sort=-version:refname | head -n 1)
           [ -n "$tag" ] || { echo "nothing released"; exit 0; }
           git checkout -q "$tag"
