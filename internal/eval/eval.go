@@ -17,6 +17,7 @@ package eval
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -163,8 +164,10 @@ func Values(p scim.AttrPath, root, elem map[string]any, whole bool) []any {
 	return out
 }
 
-// compare tests the values of a path against a value that is not null
+// compare tests the values of a path against a value that is not null. An
+// empty string is no value, as it is none for pr.
 func compare(c scim.Compare, values []any) bool {
+	values = slices.DeleteFunc(values, func(v any) bool { return v == "" })
 	leaf := c.Path.Leaf()
 	exact := leaf.Known && leaf.CaseExact
 	isTime := leaf.Known && leaf.Type == scim.DateTime

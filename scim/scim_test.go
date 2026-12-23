@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/marcelom97/scimgateway/v2/scim"
+	"github.com/marcelom97/scimgateway/v2/scim/inmem"
 )
 
 func lines(t *testing.T, file string) []string {
@@ -444,5 +445,32 @@ func TestEnterpriseRoundTripKeepsUnknownManagerMembers(t *testing.T) {
 	_ = json.Unmarshal([]byte(strings.Replace(stored, `"badge":7`, `"badge":7,"department":"Sales"`, 1)), &want)
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("after a round trip %v, want %v", got, want)
+	}
+}
+
+// An empty string is no value, for every operator: a field of a Go struct
+// and a column that is ” cannot tell it from one that was never set
+func TestAnEmptyStringIsNoValue(t *testing.T) {
+	u := &scim.User{UserName: "zoë", Extensions: map[string]json.RawMessage{
+		scim.SchemaEnterpriseUser: json.RawMessage(`{"department":"","costCenter":"7"}`),
+		"urn:example:x":           json.RawMessage(`{"plain":"","list":["","a"]}`),
+	}}
+	department, plain, list := scim.SchemaEnterpriseUser+":department", "urn:example:x:plain", "urn:example:x:list"
+	for filter, want := range map[string]bool{
+		department + ` pr`: false, department + ` eq null`: true, department + ` ne null`: false,
+		department + ` eq ""`: false, department + ` ne ""`: true, department + ` ne "a"`: true,
+		department + ` co ""`: false, department + ` sw ""`: false, department + ` ew ""`: false,
+		department + ` lt "a"`: false, department + ` le "a"`: false, department + ` ge ""`: false,
+		plain + ` eq ""`: false, plain + ` lt "a"`: false, plain + ` ne ""`: true,
+		list + ` eq ""`: false, list + ` lt "a"`: false, list + ` eq "a"`: true, list + ` co ""`: true,
+		`displayName eq ""`: false, `displayName lt "a"`: false,
+	} {
+		f, err := scim.ParseFilter(filter, scim.ParseOptions{Type: scim.UserType()})
+		if err != nil {
+			t.Fatalf("%s: %v", filter, err)
+		}
+		if got, err := inmem.Match(f, u); err != nil || got != want {
+			t.Errorf("%s: %v, want %v (%v)", filter, got, want, err)
+		}
 	}
 }
