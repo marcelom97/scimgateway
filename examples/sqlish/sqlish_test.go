@@ -26,7 +26,10 @@ import (
 // gateway's write path over it, and replays the client fixtures, whose
 // group PATCH requests are then answered 204.
 func TestContract(t *testing.T) {
-	scimtest.TestBackend(t, func(*testing.T) scim.Backend { return sqlish.Open().For("acme") })
+	var store *sqlish.Store
+	scimtest.TestBackend(t,
+		func(*testing.T) scim.Backend { store = sqlish.Open(); return store.For("acme") },
+		scimtest.VerifyPassword(func(id, password string) bool { return store.CheckPassword("acme", id, password) }))
 }
 
 func gateway(t *testing.T, store *sqlish.Store) http.Handler {

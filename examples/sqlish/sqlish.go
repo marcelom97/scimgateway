@@ -93,6 +93,15 @@ func (s *Store) Stats() Stats {
 	return out
 }
 
+// CheckPassword reports whether password is the one a user of the tenant
+// has: what a sign-in would do, and what scimtest.VerifyPassword needs.
+func (s *Store) CheckPassword(tenant, id, password string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row, ok := s.users[(&view{s, tenant}).key(id)]
+	return ok && row.password == password
+}
+
 // For returns the backend of one tenant. It is a few pointers, so building
 // one per request costs nothing.
 func (s *Store) For(tenant string) scim.Backend {

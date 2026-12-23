@@ -20,8 +20,9 @@ import (
 //
 // # Who sets what
 //
-// The store sets id, meta.created, meta.lastModified and meta.version, and
-// a user's groups. The gateway sets schemas, meta.resourceType,
+// The store sets id, meta.created, meta.lastModified and meta.version. It
+// may set a user's groups, which are read-only for clients; without them a
+// client reads memberships from the groups. The gateway sets schemas, meta.resourceType,
 // meta.location and every $ref, and has already removed what the client may
 // not write and what the store's schema does not hold.
 //
@@ -112,8 +113,9 @@ type Store[T any] interface {
 	Replace(ctx context.Context, id string, r *T, o ReplaceOptions) (*T, error)
 
 	// Delete removes the resource, or returns ErrNotFound. With an expected
-	// version it behaves as Replace does. A store that keeps references to
-	// the resource, such as group memberships of a user, removes them.
+	// version it behaves as Replace does. A store may remove references to
+	// the resource, such as the memberships of a deleted user; a database
+	// does it with a foreign key.
 	Delete(ctx context.Context, id string, o DeleteOptions) error
 
 	// Capabilities says what the store can do. It is constant for the life
@@ -218,7 +220,12 @@ func names(f Filter, attr string) bool {
 	return false
 }
 
-// Sort is the order of a list.
+// Sort is the order of a list. Strings compare as the attribute's row says
+// (By.Attr.CaseExact, or By.SubAttr.CaseExact under a sub-attribute), a
+// multi-valued attribute by its primary value or else its first, and a
+// resource without a value comes last ascending and first descending (RFC
+// 7644 section 3.4.2.3). Ties are the store's to break, always in the same
+// way.
 type Sort struct {
 	By         AttrPath
 	Descending bool

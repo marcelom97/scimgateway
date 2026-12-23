@@ -3,6 +3,9 @@ package scimtest_test
 import (
 	"context"
 	"encoding/json"
+	"math/rand/v2"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -48,6 +51,9 @@ func (m twoSteps[T]) Replace(ctx context.Context, id string, r *T, o scim.Replac
 		if m.version(cur) != o.ExpectedVersion {
 			return nil, scim.ErrVersionMismatch
 		}
+		// A real store waits for its database here, so others run. This one
+		// never waits, and with one CPU nothing would come in between.
+		runtime.Gosched()
 	}
 	return m.Store.Replace(ctx, id, r, scim.ReplaceOptions{})
 }
@@ -220,7 +226,99 @@ func newUserTable(keep, hide bool, unique bool) *memstore.Table[scim.User] {
 	return memstore.NewTable(cfg)
 }
 
+// changesItsArgument has no column for extensions and says so by clearing
+// them on the user it was handed. The argument is the store's to keep, so
+// what the kit handed over cannot tell what was asked for.
+type changesItsArgument struct{ users }
+
+func (m changesItsArgument) Create(ctx context.Context, u *scim.User) (*scim.User, error) {
+	u.Extensions = nil
+	return m.users.Create(ctx, u)
+}
+func (m changesItsArgument) Replace(ctx context.Context, id string, u *scim.User, o scim.ReplaceOptions) (*scim.User, error) {
+	u.Extensions = nil
+	return m.users.Replace(ctx, id, u, o)
+}
+
+// changesOnReplace alters what a Replace stores and leaves Create alone
+type changesOnReplace struct {
+	users
+	change func(stored, next *scim.User)
+}
+
+func (m changesOnReplace) Replace(ctx context.Context, id string, u *scim.User, o scim.ReplaceOptions) (*scim.User, error) {
+	stored, err := m.Get(ctx, id, scim.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	next := *u
+	m.change(stored, &next)
+	return m.users.Replace(ctx, id, &next, o)
+}
+
+// rewritesSort declares Sort and sorts by something else
+type rewritesSort struct {
+	users
+	rewrite func(*scim.Sort) *scim.Sort
+}
+
+func (m rewritesSort) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
+	if q.Sort != nil {
+		q.Sort = m.rewrite(q.Sort)
+	}
+	return m.users.List(ctx, q)
+}
+
+// putsMissingValuesFirst sorts as SQLite and MySQL do: a resource without
+// the value comes first when ascending
+type putsMissingValuesFirst struct{ users }
+
+func (m putsMissingValuesFirst) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
+	page, err := m.users.List(ctx, q)
+	if err == nil && q.Sort != nil {
+		slices.SortStableFunc(page.Resources, func(a, b *scim.User) int {
+			rank := func(u *scim.User) int {
+				if (u.DisplayName == "") != q.Sort.Descending {
+					return 0
+				}
+				return 1
+			}
+			return rank(a) - rank(b)
+		})
+	}
+	return page, err
+}
+
+// hasNoOrder returns its resources in another order on every call, as a
+// query without ORDER BY may
+type hasNoOrder struct{ users }
+
+func (m hasNoOrder) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
+	if q.Sort != nil {
+		return m.users.List(ctx, q)
+	}
+	all, err := m.users.List(ctx, scim.Query{Filter: q.Filter, StartIndex: 1, Count: 1000})
+	if err != nil {
+		return all, err
+	}
+	rand.Shuffle(len(all.Resources), func(i, j int) { all.Resources[i], all.Resources[j] = all.Resources[j], all.Resources[i] })
+	start := min(q.StartIndex-1, len(all.Resources))
+	all.Resources = all.Resources[start:min(start+q.Count, len(all.Resources))]
+	return all, nil
+}
+
 // ---- groups and members ----
+
+// dropsGroupExtensions has a JSON column for users and none for groups
+type dropsGroupExtensions struct{ groups }
+
+func (m dropsGroupExtensions) Get(ctx context.Context, id string, o scim.GetOptions) (*scim.Group, error) {
+	g, err := m.groups.Get(ctx, id, o)
+	if g != nil {
+		g.Extensions = nil
+	}
+	return g, err
+}
 
 // forgetsMembersOnCreate stores a new group without the members it came with
 type forgetsMembersOnCreate struct{ groups }
@@ -300,7 +398,7 @@ func TestTheKitPassesTheReferenceBackends(t *testing.T) {
 		scimtest.VerifyPassword(func(id, password string) bool { return b.CheckPassword(id, password) })); len(findings) != 0 {
 		t.Errorf("the memory backend breaks the contract: %v", findings)
 	}
-	if findings := scimtest.Check(func() scim.Backend { return sqlish.Open().For("acme") }); len(findings) != 0 {
+	if findings := scimtest.Check(func() scim.Backend { return sqlish.Open().For("acme") }, scimtest.WithoutPasswordCheck()); len(findings) != 0 {
 		t.Errorf("the SQL-shaped backend breaks the contract: %v", findings)
 	}
 }
@@ -376,6 +474,34 @@ func TestTheKitCatchesEveryMutant(t *testing.T) {
 		{"a full read leaves out a stored attribute", usersOf(func(b users) users {
 			return dropsOnRead{b, func(u *scim.User) { u.Emails = nil }}
 		}), "User/a full read returns what was stored", nil},
+		{"drops extension data from the object it is handed", usersOf(func(b users) users { return changesItsArgument{b} }), "User/a full read returns what was stored", nil},
+		{"Replace drops extension data", usersOf(func(b users) users {
+			return changesOnReplace{b, func(_, next *scim.User) { next.Extensions = nil }}
+		}), "User/a Replace stores the whole new state", nil},
+		{"Replace keeps what the new state leaves out: COALESCE($2, title)", usersOf(func(b users) users {
+			return changesOnReplace{b, func(stored, next *scim.User) {
+				if next.Title == "" {
+					next.Title = stored.Title
+				}
+			}}
+		}), "User/a Replace stores the whole new state", nil},
+		{"declares Sort and ignores it", usersOf(func(b users) users {
+			return rewritesSort{b, func(*scim.Sort) *scim.Sort { return nil }}
+		}), "User/a declared sort is honoured", nil},
+		{"ignores the direction of a sort", usersOf(func(b users) users {
+			return rewritesSort{b, func(s *scim.Sort) *scim.Sort { return &scim.Sort{By: s.By} }}
+		}), "User/a declared sort is honoured", nil},
+		{"sorts with case what compares without", usersOf(func(b users) users {
+			return rewritesSort{b, func(s *scim.Sort) *scim.Sort {
+				withCase := *s
+				withCase.By.Attr.CaseExact = true
+				return &withCase
+			}}
+		}), "User/a declared sort is honoured", nil},
+		{"sorts a missing value to the wrong end", usersOf(func(b users) users { return putsMissingValuesFirst{b} }), "User/a declared sort is honoured", nil},
+		{"returns another order on every call", usersOf(func(b users) users { return hasNoOrder{b} }), "User/the order is the same on every call", nil},
+		{"keeps passwords and cannot show it", wipes, "User/a password can be tried", nil},
+		{"groups: drops extension data", groupsOf(func(b groups) groups { return dropsGroupExtensions{b} }), "Group/a full read returns what was stored", nil},
 		{"a new group loses the members it came with", groupsOf(func(b groups) groups { return forgetsMembersOnCreate{b} }), "Group/create stores the members a group arrives with", nil},
 		{"skips the members and then filters on them", groupsOf(func(b groups) groups { return filtersWithoutMembers{b} }), "Group/a filter sees attributes the response leaves out", nil},
 		{"member store: removes a member that differs only in case", membersOf("folds case"), "Members/member values compare with case", nil},

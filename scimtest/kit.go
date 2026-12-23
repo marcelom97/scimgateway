@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -38,9 +39,10 @@ import (
 type Option func(*config)
 
 type config struct {
-	settle   func()
-	password func(userID, password string) bool
-	fixtures bool
+	settle     func()
+	password   func(userID, password string) bool
+	noPassword bool
+	fixtures   bool
 }
 
 // Settle makes the kit call wait after every write and before the read
@@ -49,13 +51,22 @@ type config struct {
 func Settle(wait func()) Option { return func(c *config) { c.settle = wait } }
 
 // VerifyPassword gives the kit a way to try a user's password, as a
-// sign-in would. A store never returns a password, so without this the kit
-// can check that none leaks and cannot check that one is kept: that a
-// Replace without a password leaves the stored one in place, and that a
-// Replace with one sets it.
+// sign-in would. A store never returns a password, so only this shows that
+// one is kept: that a Replace without a password leaves the stored one in
+// place, and that a Replace with one sets it. A store that gets it wrong
+// locks out every user the identity provider updates.
+//
+// A backend whose user type has a password needs this option or
+// [WithoutPasswordCheck]; without either the kit fails.
 func VerifyPassword(check func(userID, password string) bool) Option {
 	return func(c *config) { c.password = check }
 }
+
+// WithoutPasswordCheck says, on purpose, that the test has no way to try a
+// password, as with a directory that is not reachable for a sign-in. A
+// backend that does not store passwords removes the attribute from its
+// UserType instead, and then needs neither option.
+func WithoutPasswordCheck() Option { return func(c *config) { c.noPassword = true } }
 
 // WithoutClientFixtures leaves the replay of the client fixtures out, for
 // a backend that cannot serve them: one without groups, or one that
@@ -82,9 +93,6 @@ func TestBackend(t *testing.T, newBackend func(t *testing.T) scim.Backend, opts 
 		t.Errorf("%s", f)
 	}
 	b := newBackend(t)
-	if b.Users != nil && c.password == nil {
-		t.Log("scimtest: no VerifyPassword option: the kit checked that no password is returned, and could not check that one is kept")
-	}
 	if !c.fixtures || b.Users == nil || b.Groups == nil || b.UserType != nil || b.GroupType != nil {
 		t.Log("scimtest: the client fixtures were not replayed: they need users and groups with the built-in schemas")
 		return
@@ -122,11 +130,13 @@ func Check(newBackend func() scim.Backend, opts ...Option) []Finding {
 		s := userSubject(b)
 		out = append(out, checkStore(c, s)...)
 		out = append(out, checkCollision(c, userSubject(newBackend()))...)
+		out = append(out, checkSort(c, userSubject(newBackend()))...)
 		out = append(out, checkUsers(c, newBackend())...)
 	}
 	if b.Groups != nil {
 		out = append(out, checkStore(c, groupSubject(b))...)
 		out = append(out, checkCollision(c, groupSubject(newBackend()))...)
+		out = append(out, checkSort(c, groupSubject(newBackend()))...)
 		out = append(out, checkGroups(c, newBackend())...)
 		out = append(out, checkWritePath(c, newBackend())...)
 	}
@@ -293,10 +303,14 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 
 	// Replace compares the expected version. Two writers read the same
 	// version; the second must lose, and its write must leave no trace.
-	first, second := s.make(1), s.make(1)
-	s.relabel(first, "kit first writer")
-	s.relabel(second, "kit second writer")
-	replaced, err := s.store.Replace(ctx, id, first, scim.ReplaceOptions{ExpectedVersion: meta.Version})
+	// Each call gets a value of its own: what a store is handed is its to
+	// change.
+	labelled := func(label string) *T {
+		r := s.make(1)
+		s.relabel(r, label)
+		return r
+	}
+	replaced, err := s.store.Replace(ctx, id, labelled("kit first writer"), scim.ReplaceOptions{ExpectedVersion: meta.Version})
 	if err != nil || replaced == nil {
 		fail("replace", "Replace with the current version: %v", err)
 		return out
@@ -309,7 +323,7 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 		if version(replaced) == "" || version(replaced) == meta.Version {
 			fail("a write changes the version", "version %q before, %q after", meta.Version, version(replaced))
 		}
-		if _, err := s.store.Replace(ctx, id, second, scim.ReplaceOptions{ExpectedVersion: meta.Version}); !errors.Is(err, scim.ErrVersionMismatch) {
+		if _, err := s.store.Replace(ctx, id, labelled("kit second writer"), scim.ReplaceOptions{ExpectedVersion: meta.Version}); !errors.Is(err, scim.ErrVersionMismatch) {
 			fail("replace compares the version", "a Replace with a stale version returned %v; a PATCH applied by the gateway would lose updates", err)
 		}
 		if now, _ := s.store.Get(ctx, id, scim.GetOptions{}); now == nil || s.label(now) != "kit first writer" || version(now) != version(replaced) {
@@ -323,14 +337,14 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 	// Uniqueness, on create and on a rename
 	if s.unique != "" {
 		duplicate := s.make(1)
-		s.clash(duplicate, first) // the value the stored resource has now
+		s.clash(duplicate, labelled("kit first writer")) // the value the stored resource has now
 		if _, err := s.store.Create(ctx, duplicate); !errors.Is(err, scim.ErrUniqueness) {
 			fail(s.unique+" is unique", "a second Create returned %v", err)
 		}
 		other, err := s.store.Create(ctx, s.make(2))
 		if err == nil {
 			otherID, _ := s.head(other)
-			s.clash(other, first)
+			s.clash(other, labelled("kit first writer"))
 			if _, err := s.store.Replace(ctx, otherID, other, scim.ReplaceOptions{}); !errors.Is(err, scim.ErrUniqueness) {
 				fail(s.unique+" is unique", "a Replace that takes another resource's value returned %v", err)
 			}
@@ -353,6 +367,15 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 	if err != nil || all.Total != 5 || len(all.Resources) != min(5, limit) {
 		fail("list returns every resource", "5 resources stored; List returned %d with total %d (%v)", len(all.Resources), all.Total, err)
 		return out
+	}
+	// Without an order of its own a query may come back in any order, and
+	// often does not: ask a few times
+	for range 5 {
+		repeated, err := s.store.List(ctx, scim.Query{StartIndex: 1, Count: limit})
+		if err != nil || !slices.Equal(s.ids(repeated.Resources), s.ids(all.Resources)) {
+			fail("the order is the same on every call", "two calls of List with one query returned %v and %v (%v); a client that reads page after page then misses resources", s.ids(all.Resources), s.ids(repeated.Resources), err)
+			break
+		}
 	}
 	seen := map[string]bool{}
 	for start := 1; start <= 5; start += 2 {
@@ -410,6 +433,104 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 	if _, err := s.store.Get(ctx, id, scim.GetOptions{}); !errors.Is(err, scim.ErrNotFound) {
 		fail("a deleted resource is gone", "Get returned %v", err)
 	}
+	return out
+}
+
+// ids are the ids of resources, in order
+func (s subject[T]) ids(list []*T) []string {
+	out := make([]string, len(list))
+	for i, r := range list {
+		out[i], _ = s.head(r)
+	}
+	return out
+}
+
+// checkSort checks the order of a store that declares Capabilities.Sort,
+// in both directions and across pages. The expected order is the gateway's
+// own engine over the full list. A store that declares Sort and returns its
+// default order looks right to everyone but the client.
+func checkSort[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
+	if !s.store.Capabilities().Sort {
+		return nil
+	}
+	ctx := context.Background()
+	fail := func(format string, args ...any) {
+		out = append(out, Finding{s.name + "/a declared sort is honoured", fmt.Sprintf(format, args...)})
+	}
+	row, _, ok := s.typ.Lookup("", s.text, "")
+	path, err := scim.ParsePath(s.text, scim.ParseOptions{Type: s.typ})
+	if !ok || err != nil {
+		fail("the kit's own sort by %s: %v", s.text, err)
+		return out
+	}
+	// Created in an order that is neither direction. "b" and "C" change
+	// places when case counts, and the last has no value.
+	labels := []string{"kit b", "Kit C", "Kit A", ""}
+	if row.Required {
+		labels = labels[:3]
+	}
+	for i, label := range labels {
+		r := s.make(i + 1)
+		s.relabel(r, label)
+		if _, err := s.store.Create(ctx, r); err != nil {
+			return []Finding{{s.name + "/create", fmt.Sprintf("%s %q: %v", s.text, label, err)}}
+		}
+	}
+	c.settle()
+	const perPage = 2
+	read := func(by *scim.Sort) (list []*T, err error) {
+		size := perPage
+		if maxCount := s.store.Capabilities().MaxCount; maxCount > 0 {
+			size = min(size, maxCount)
+		}
+		for len(list) < len(labels) {
+			page, err := s.store.List(ctx, scim.Query{Sort: by, StartIndex: len(list) + 1, Count: size})
+			if err != nil || len(page.Resources) == 0 {
+				return list, err
+			}
+			list = append(list, page.Resources...)
+		}
+		return list, nil
+	}
+	all, err := read(nil)
+	if err != nil || len(all) != len(labels) {
+		return []Finding{{s.name + "/list returns every resource", fmt.Sprintf("%d resources stored, the pages hold %d (%v)", len(labels), len(all), err)}}
+	}
+	values := func(list []*T) []string {
+		out := make([]string, len(list))
+		for i, r := range list {
+			out[i] = s.label(r)
+		}
+		return out
+	}
+	for _, descending := range []bool{false, true} {
+		by := &scim.Sort{By: path.AttrPath, Descending: descending}
+		want, _ := inmem.List(all, scim.Query{Sort: by, StartIndex: 1, Count: len(all)})
+		got, err := read(by)
+		if errors.Is(err, scim.ErrInvalidValue) {
+			continue // refusing an attribute is allowed
+		}
+		if err != nil || !slices.Equal(s.ids(got), s.ids(want.Resources)) {
+			fail("sortBy %s, descending %v: %q, want %q (%v); the bound path says CaseExact=%v, and a resource without a value comes last ascending and first descending", s.text, descending, values(got), values(want.Resources), err, row.CaseExact)
+		}
+	}
+	return out
+}
+
+// missing compares what a read returned with what was given to the store.
+// It names the attributes and extensions that are not the same.
+func missing(want, have doc.Doc) (out []string) {
+	for key, v := range want {
+		switch {
+		case key == "id" || key == "meta" || key == "schemas":
+		case doc.Equal(v, have[key]):
+		case strings.HasPrefix(key, "urn:"):
+			out = append(out, "extension "+key)
+		default:
+			out = append(out, "attribute "+key)
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 
@@ -477,8 +598,10 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 	if typ == nil {
 		typ = scim.UserType()
 	}
+	// What a store is handed is its to change, so what the kit expects comes
+	// from a second copy
 	sent := fullUser(typ)
-	created, err := b.Users.Create(ctx, sent)
+	created, err := b.Users.Create(ctx, fullUser(typ))
 	if err != nil || created == nil {
 		fail("create", "a user with every attribute the type holds: %v", err)
 		return out
@@ -491,7 +614,7 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 	}
 
 	// Passwords
-	if typ.Schema.Attr("password") != nil {
+	if row := typ.Schema.Attr("password"); row != nil && row.Mutability != scim.ReadOnly {
 		page, _ := b.Users.List(ctx, scim.Query{StartIndex: 1, Count: 10})
 		leaked := created.Password != "" || got.Password != ""
 		for _, u := range page.Resources {
@@ -499,6 +622,9 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 		}
 		if leaked {
 			fail("a store returns no password", "Create, Get or List returned the password; the gateway discards it, and a hash returned here is one that a careless caller could store again")
+		}
+		if c.password == nil && !c.noPassword {
+			fail("a password can be tried", "the user type has a password and the kit has no way to try one, so it cannot see whether a Replace without a password wipes the stored one: pass VerifyPassword, remove the attribute from the UserType if the backend stores none, or say WithoutPasswordCheck")
 		}
 		if c.password != nil {
 			if !c.password(created.ID, sent.Password) {
@@ -529,15 +655,60 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 		fail("get", "the returned user cannot be read: %v", err)
 		return out
 	}
-	for key, v := range want {
-		switch {
-		case key == "id" || key == "meta" || key == "schemas":
-		case !doc.Equal(v, have[key]):
-			what := "attribute " + key
-			if strings.HasPrefix(key, "urn:") {
-				what = "extension " + key
+	const advice = "(a store with columns needs one JSON column for scim.User.Extensions; a type that does not keep such data says so with DropUnregistered or by removing the attribute)"
+	for _, what := range missing(want, have) {
+		fail("a full read returns what was stored", "%s was given to Create and is not in what Get returns %s", what, advice)
+	}
+
+	// The same for Replace, on a user that has none of it yet; and then the
+	// other way: what the new state leaves out is gone. A PATCH that removes
+	// a title reaches the store as a user without one.
+	optional := func(key string) bool {
+		if strings.HasPrefix(key, "urn:") {
+			return !slices.ContainsFunc(typ.Extensions, func(e scim.SchemaExtension) bool { return e.Required && strings.EqualFold(e.Schema.ID, key) })
+		}
+		row, _, ok := typ.Lookup("", key, "")
+		// A store may have a default for active, where no value means true
+		return ok && !row.Required && row.Mutability == scim.ReadWrite && key != "active"
+	}
+	state := func(full bool) *scim.User {
+		d, _ := doc.Users.From(sent)
+		d["userName"] = "kit.replaced@example.com"
+		for key := range d {
+			if !full && optional(key) {
+				delete(d, key)
 			}
-			fail("a full read returns what was stored", "%s was given to Create and is not in what Get returns (a store with columns needs one JSON column for scim.User.Extensions; a type that does not keep such data says so with DropUnregistered or by removing the attribute)", what)
+		}
+		u, _ := doc.Users.To(d)
+		return u
+	}
+	if other, err := b.Users.Create(ctx, state(false)); err != nil {
+		fail("create", "a user with only what the type requires: %v", err)
+	} else {
+		for _, full := range []bool{true, false} {
+			if _, err := b.Users.Replace(ctx, other.ID, state(full), scim.ReplaceOptions{}); err != nil {
+				fail("replace", "%v", err)
+				break
+			}
+			c.settle()
+			got, err := b.Users.Get(ctx, other.ID, scim.GetOptions{})
+			if err != nil || got == nil {
+				fail("get", "%v", err)
+				break
+			}
+			have, _ := doc.Users.From(got)
+			if full {
+				want, _ := doc.Users.From(state(true))
+				for _, what := range missing(want, have) {
+					fail("a Replace stores the whole new state", "%s was given to Replace and is not in what Get returns %s", what, advice)
+				}
+				continue
+			}
+			for key := range have {
+				if key != "groups" && optional(key) {
+					fail("a Replace stores the whole new state", "%s is still there after a Replace with a user that has none: Replace takes the whole new state, not a change", key)
+				}
+			}
 		}
 	}
 
@@ -625,8 +796,40 @@ func checkGroups(c *config, b scim.Backend) (out []Finding) {
 	if typ == nil {
 		typ = scim.GroupType()
 	}
+	if !typ.DropUnregistered {
+		const urn = "urn:scimtest:params:scim:schemas:extension:kit:2.0:Group"
+		state := func(name, data string) *scim.Group {
+			g := &scim.Group{DisplayName: name}
+			_ = scim.SetExtension(&g.Extensions, urn, json.RawMessage(data))
+			return g
+		}
+		compare := func(check, id string, sent *scim.Group) {
+			c.settle()
+			got, err := b.Groups.Get(ctx, id, scim.GetOptions{})
+			if err != nil || got == nil {
+				fail("get", "%v", err)
+				return
+			}
+			want, _ := doc.Groups.From(sent)
+			have, _ := doc.Groups.From(got)
+			for _, what := range missing(want, have) {
+				fail(check, "%s was given to the store and is not in what Get returns (a store with columns needs one JSON column for scim.Group.Extensions; a type that does not keep such data says so with DropUnregistered)", what)
+			}
+		}
+		created, err := b.Groups.Create(ctx, state("Kit Extension", `{"cost":9007199254740993}`))
+		if err != nil || created == nil {
+			fail("create", "a group with an extension: %v", err)
+			return out
+		}
+		compare("a full read returns what was stored", created.ID, state("Kit Extension", `{"cost":9007199254740993}`))
+		if _, err := b.Groups.Replace(ctx, created.ID, state("Kit Extension Again", `{"cost":1}`), scim.ReplaceOptions{}); err != nil {
+			fail("replace", "%v", err)
+		} else {
+			compare("a Replace stores the whole new state", created.ID, state("Kit Extension Again", `{"cost":1}`))
+		}
+	}
 	if !writable(typ, "members") {
-		return nil
+		return out
 	}
 	created, err := b.Groups.Create(ctx, &scim.Group{DisplayName: "Kit With Members", Members: []scim.MemberRef{{Value: "kit-m1", Display: "One"}, {Value: "kit-m2"}}})
 	if err != nil {

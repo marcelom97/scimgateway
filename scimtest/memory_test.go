@@ -20,5 +20,8 @@ func TestTheMemoryBackendKeepsTheContract(t *testing.T) {
 // A users-only backend is a Backend without Groups: no stubs, and the kit
 // checks only what is there.
 func TestAUsersOnlyBackendKeepsTheContract(t *testing.T) {
-	scimtest.TestBackend(t, func(*testing.T) scim.Backend { return scim.Backend{Users: scimtest.NewMemoryBackend().Users} })
+	var b *scimtest.MemoryBackend
+	scimtest.TestBackend(t,
+		func(*testing.T) scim.Backend { b = scimtest.NewMemoryBackend(); return scim.Backend{Users: b.Users} },
+		scimtest.VerifyPassword(func(id, password string) bool { return b.CheckPassword(id, password) }))
 }
