@@ -39,14 +39,11 @@ func valued(valueType AttrType, valueMods ...mod) mod {
 	)
 }
 
-// externalId and schemas compare without case, as in v1. RFC 7643 makes
-// externalId case-exact; v1.4.1 made only id and the values of member and
-// group references exact, and a lookup by externalId that stops matching
-// makes a client create a duplicate. The deviation is deliberate and is
-// listed in the compliance document.
+// id and externalId are case-exact (RFC 7643 section 3.1). v1 compared
+// externalId without case. schemas compares without case, as URNs do.
 var commonSchema = &Schema{Attributes: []*Attribute{
 	attr("id", String, exact, readOnly, always, unique),
-	attr("externalId", String),
+	attr("externalId", String, exact),
 	attr("schemas", String, multi, always),
 	attr("meta", Complex, readOnly, always, sub(
 		attr("resourceType", String, exact, readOnly),

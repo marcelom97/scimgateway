@@ -542,15 +542,18 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 	}
 
 	// A lookup compares as the schema's row says, and the row travels with
-	// the filter (Compare.Path.Attr.CaseExact). userName and externalId
-	// compare without case. A store that pushes the lookup down with its
+	// the filter (Compare.Path.Attr.CaseExact): userName compares without
+	// case, externalId with it. A store that looks a userName up with its
 	// database's exact comparison answers "no such user", and the identity
 	// provider creates a duplicate.
-	for _, lookup := range []struct{ attr, value string }{{"externalId", sent.ExternalID}, {"userName", sent.UserName}} {
+	for _, lookup := range []struct{ attr, value string }{
+		{"externalId", sent.ExternalID}, {"externalId", strings.ToUpper(sent.ExternalID)},
+		{"userName", sent.UserName}, {"userName", strings.ToUpper(sent.UserName)},
+	} {
 		if lookup.value == "" {
 			continue
 		}
-		f, err := scim.ParseFilter(lookup.attr+` eq "`+strings.ToUpper(lookup.value)+`"`, scim.ParseOptions{Type: typ})
+		f, err := scim.ParseFilter(lookup.attr+` eq "`+lookup.value+`"`, scim.ParseOptions{Type: typ})
 		if err != nil {
 			fail("list", "the kit's own filter: %v", err)
 			continue

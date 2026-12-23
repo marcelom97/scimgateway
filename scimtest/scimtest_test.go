@@ -104,12 +104,34 @@ func (m ignoresFilter) List(ctx context.Context, q scim.Query) (scim.Page[scim.U
 	return m.users.List(ctx, q)
 }
 
-// pushesDownWithCase narrows a lookup by externalId with an exact
-// comparison, as a WHERE external_id = $1 does, before the exact filter
-// runs. The first version of the SQL-shaped example did this.
+// pushesDownWithCase answers a lookup by userName from an index that
+// compares with case, as WHERE user_name = $1 does
 type pushesDownWithCase struct{ users }
 
 func (m pushesDownWithCase) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
+	c, ok := q.Filter.(scim.Compare)
+	value, isString := c.Value.(string)
+	if !ok || !isString || c.Op != scim.OpEq || c.Path.Name != "userName" {
+		return m.users.List(ctx, q)
+	}
+	all, err := m.users.List(ctx, scim.Query{StartIndex: 1, Count: 1000})
+	if err != nil {
+		return all, err
+	}
+	var narrowed []*scim.User
+	for _, u := range all.Resources {
+		if u.UserName == value {
+			narrowed = append(narrowed, u)
+		}
+	}
+	return inmem.List(narrowed, q)
+}
+
+// pushesDownWithoutCase answers a lookup by externalId from an index that
+// ignores case, as WHERE lower(external_id) = lower($1) does
+type pushesDownWithoutCase struct{ users }
+
+func (m pushesDownWithoutCase) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
 	c, ok := q.Filter.(scim.Compare)
 	value, isString := c.Value.(string)
 	if !ok || !isString || c.Op != scim.OpEq || c.Path.Name != "externalId" {
@@ -119,13 +141,13 @@ func (m pushesDownWithCase) List(ctx context.Context, q scim.Query) (scim.Page[s
 	if err != nil {
 		return all, err
 	}
-	var narrowed []*scim.User
+	var found []*scim.User
 	for _, u := range all.Resources {
-		if u.ExternalID == value {
-			narrowed = append(narrowed, u)
+		if strings.EqualFold(u.ExternalID, value) {
+			found = append(found, u)
 		}
 	}
-	return inmem.List(narrowed, q)
+	return scim.Page[scim.User]{Resources: found, Total: len(found)}, nil
 }
 
 // countsThePage reports the size of the page as the total
@@ -327,7 +349,8 @@ func TestTheKitCatchesEveryMutant(t *testing.T) {
 		{"a missing resource is nil, nil", usersOf(func(b users) users { return nilForMissing{b} }), "User/a missing resource is ErrNotFound", nil},
 		{"returns its stored pointers", usersOf(func(b users) users { return sharesPointers{b, &sync.Mutex{}, map[string]*scim.User{}} }), "User/a store returns copies", nil},
 		{"ignores filters it does not know", usersOf(func(b users) users { return ignoresFilter{b} }), "User/a filter is answered exactly or refused", nil},
-		{"pushes a lookup down with the wrong case rule", usersOf(func(b users) users { return pushesDownWithCase{b} }), "User/a lookup compares as the schema says", nil},
+		{"looks a userName up with case", usersOf(func(b users) users { return pushesDownWithCase{b} }), "User/a lookup compares as the schema says", nil},
+		{"looks an externalId up without case", usersOf(func(b users) users { return pushesDownWithoutCase{b} }), "User/a lookup compares as the schema says", nil},
 		{"reports the page size as the total", usersOf(func(b users) users { return countsThePage{b} }), "User/list pages exactly", nil},
 		{"ignores startIndex and count", usersOf(func(b users) users { return ignoresPaging{b} }), "User/list pages exactly", nil},
 		{"sets no version", usersOf(func(b users) users {

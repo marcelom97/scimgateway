@@ -6,6 +6,7 @@ package v1check
 // entry here stops being true.
 var differences = map[string]struct{ v1, v2, why string }{
 	"the ETag":                                     {"a hash of the response", "the store's version", "every ETag changes once at migration"},
+	"externalId in another case":                   {"total 1", "total 0", "RFC 7643 section 3.1: externalId is case-exact"},
 	"a PATCH that changes nothing":                 {"same ETag false, same lastModified false", "same ETag true, same lastModified true", "no write is made"},
 	"a second primary e-mail":                      {"2 primary", "1 primary", "RFC 7644 section 3.5.2: the new primary value takes the flag"},
 	"remove a group's displayName":                 {"200", "400", "a required attribute cannot be removed, for any type (mutability)"},

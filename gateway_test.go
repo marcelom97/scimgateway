@@ -424,7 +424,8 @@ func TestRequestsAsV1ReadThem(t *testing.T) {
 	}
 	filter := func(f string) string { return "filter=" + url.QueryEscape(f) }
 	for query, want := range map[string]any{
-		filter(`externalId eq "abc-1"`):          float64(1), // v1.4.1: externalId compares without case
+		filter(`externalId eq "AbC-1"`):          float64(1),
+		filter(`externalId eq "abc-1"`):          float64(0), // RFC 7643 section 3.1: case-exact; v1 compared without case
 		filter(`userName eq "corp\jdoe"`):        float64(1), // v1.3.0: a backslash that starts no escape is kept
 		filter(`userName eq "CORP\\jdoe"`):       float64(1),
 		filter(`userName Eq "corp\\JDOE"`):       float64(1),

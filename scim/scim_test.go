@@ -252,8 +252,8 @@ func TestFilters(t *testing.T) {
 	// Paths are bound: a translator reads type and case from a copy of the row
 	f, _ := scim.ParseFilter(`id eq "A" and userName eq "A" and externalId eq "A"`, user)
 	terms := scim.Conjuncts(f)
-	if len(terms) != 3 || !terms[0].(scim.Compare).Path.Attr.CaseExact || terms[1].(scim.Compare).Path.Attr.CaseExact || terms[2].(scim.Compare).Path.Attr.CaseExact {
-		t.Error("id compares with case; userName and, as in v1, externalId without; the bound rows must say so")
+	if len(terms) != 3 || !terms[0].(scim.Compare).Path.Attr.CaseExact || terms[1].(scim.Compare).Path.Attr.CaseExact || !terms[2].(scim.Compare).Path.Attr.CaseExact {
+		t.Error("id and externalId compare with case (RFC 7643 section 3.1), userName without; the bound rows must say so")
 	}
 	for _, text := range []string{
 		`password eq "x"`, `PASSWORD pr`, `urn:ietf:params:scim:schemas:core:2.0:User:password sw "a"`, // never returned

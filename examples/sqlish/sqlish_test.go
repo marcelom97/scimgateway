@@ -366,10 +366,9 @@ func TestAPerCallerRequestCopiesNoSchema(t *testing.T) {
 
 // TestLookupsArePushedDownAsTheSchemaSays: the store gives one term of a
 // filter to its index and leaves the rest to inmem.List, and compares as
-// the bound path says. The first version compared externalId exactly,
-// while the gateway's rule, v1's, is without case: a lookup in another case
-// found nobody, which is how an identity provider comes to create a
-// duplicate. The kit now has a check for it.
+// the bound path says: userName without case, externalId with it. A lookup
+// that is narrower than the rule finds nobody, which is how an identity
+// provider comes to create a duplicate.
 func TestLookupsArePushedDownAsTheSchemaSays(t *testing.T) {
 	store := sqlish.Open()
 	h := gateway(t, store)
@@ -381,7 +380,8 @@ func TestLookupsArePushedDownAsTheSchemaSays(t *testing.T) {
 		filter      string
 		total, rows int
 	}{
-		"externalId in another case":         {`externalId eq "EXT-7"`, 1, 1},
+		"externalId":                         {`externalId eq "Ext-7"`, 1, 1},
+		"externalId in another case":         {`externalId eq "EXT-7"`, 0, 0},
 		"userName in another case":           {`userName eq "USER7@EXAMPLE.COM"`, 1, 1},
 		"one term of two":                    {`userName eq "user7@example.com" and active eq false`, 1, 1},
 		"one term of two, the other refuses": {`active eq true and userName eq "user7@example.com"`, 0, 1},

@@ -23,6 +23,7 @@ http.Handle("/scim/", http.StripPrefix("/scim", gw)) // /scim/hr/Users, /scim/hr
 - **An unknown backend error is 500,** never 404.
 - **No open mounts by omission:** `Mount` refuses a missing authenticator and empty credentials.
 - **Schema extensions are kept,** registered or not.
+- **`externalId` compares with case,** as RFC 7643 section 3.1 says.
 - **No `config` or `plugin` package,** no `Initialize`, no built-in server.
 
 `v1check/differences.go` lists the answers that differ from v1.4.1 and why; a test keeps the list true.
