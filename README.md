@@ -40,7 +40,7 @@ http.Handle("/scim/", http.StripPrefix("/scim", gw)) // /scim/hr/Users, /scim/hr
 
 ## Not there yet
 
-`/Bulk` and the root `/.search` answer 501; `attributes` takes top-level names only; `Limits.BodyReadTimeout` is not enforced. `TODO(v2 ...)` comments mark the places.
+The examples of v1 are not ported yet (`examples/sqlish` is the only one), and neither are `CHANGELOG.md`, `COMPATIBILITY.md`, `SECURITY.md` and the release workflow, which still describe v1.
 
 ## Development
 
