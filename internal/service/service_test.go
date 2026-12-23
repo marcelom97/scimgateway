@@ -701,3 +701,49 @@ func TestManyReplicasStayLive(t *testing.T) {
 		t.Logf("%2d replicas, %d writers: %.1f rounds per write, most by one writer %d, %v in all", c.replicas, c.writers, float64(attempts)/float64(c.writers), worst, took.Round(time.Millisecond))
 	}
 }
+
+// slowWrites is a store without versions whose Replace takes a while
+type slowWrites struct {
+	scim.Store[scim.Group]
+	latency time.Duration
+}
+
+func (s slowWrites) Capabilities() scim.Capabilities {
+	c := s.Store.Capabilities()
+	c.NoVersions = true
+	return c
+}
+
+func (s slowWrites) Replace(ctx context.Context, id string, g *scim.Group, _ scim.ReplaceOptions) (*scim.Group, error) {
+	time.Sleep(s.latency)
+	return s.Store.Replace(ctx, id, g, scim.ReplaceOptions{})
+}
+
+// A store without versions has only the queue to protect it: a turn that
+// passed on while its holder still writes would lose one of the two writes.
+// So there a turn lasts as long as its request does, and a request that
+// waits too long is told to try again.
+func TestWithoutVersionsATurnIsNotPassedOn(t *testing.T) {
+	backend := scimtest.NewMemoryBackend()
+	k := groupKind(slowWrites{backend.Groups, 60 * time.Millisecond})
+	svc := service.New(service.Options{WriteTimeout: 300 * time.Millisecond}) // a turn is 30 ms where it has a limit
+	id := newGroup(t, svc, k)
+	_, errs := patchAll([]*service.Service{svc}, []*service.Kind{k}, id, 3)
+	if ok, first := succeeded(errs); ok != 3 {
+		t.Errorf("%d of 3 requests succeeded: %v", ok, first)
+	}
+	if members := membersOf(t, backend.Groups, id); len(members) != 3 {
+		t.Errorf("3 requests answered success and the group has %d of 3 members", len(members))
+	}
+
+	// More than fit into the time: some are refused, none is lost
+	if err := backend.Groups.Delete(context.Background(), id, scim.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	id = newGroup(t, svc, k)
+	_, errs = patchAll([]*service.Service{svc}, []*service.Kind{k}, id, 8)
+	ok, first := succeeded(errs)
+	if members := membersOf(t, backend.Groups, id); len(members) != ok || ok == 8 || !errors.Is(first, scimerr.ErrContention) {
+		t.Errorf("%d requests answered success and the group has %d members; the others: %v", ok, len(members), first)
+	}
+}

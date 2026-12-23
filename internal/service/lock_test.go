@@ -30,7 +30,7 @@ func waitFor(t *testing.T, q *queues, key string, n int) {
 
 func TestQueueServesInArrivalOrder(t *testing.T) {
 	q := &queues{limit: time.Minute}
-	first, err := q.acquire(context.Background(), "a")
+	first, err := q.acquire(context.Background(), "a", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestQueueServesInArrivalOrder(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			release, err := q.acquire(context.Background(), "a")
+			release, err := q.acquire(context.Background(), "a", true)
 			if err != nil {
 				t.Error(err)
 				return
@@ -54,7 +54,7 @@ func TestQueueServesInArrivalOrder(t *testing.T) {
 		waitFor(t, q, "a", i+1)
 	}
 	// another resource has a queue of its own
-	other, err := q.acquire(context.Background(), "b")
+	other, err := q.acquire(context.Background(), "b", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,9 +74,9 @@ func TestQueueServesInArrivalOrder(t *testing.T) {
 // time, and the late release of the first one ends nobody else's turn.
 func TestATurnHasATimeLimit(t *testing.T) {
 	q := &queues{limit: 20 * time.Millisecond}
-	stuck, _ := q.acquire(context.Background(), "a")
+	stuck, _ := q.acquire(context.Background(), "a", true)
 
-	second, err := q.acquire(context.Background(), "a")
+	second, err := q.acquire(context.Background(), "a", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,10 +99,10 @@ func TestATurnHasATimeLimit(t *testing.T) {
 
 func TestAWaitingRequestCanGiveUp(t *testing.T) {
 	q := &queues{limit: time.Minute}
-	release, _ := q.acquire(context.Background(), "a")
+	release, _ := q.acquire(context.Background(), "a", true)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
-	if _, err := q.acquire(ctx, "a"); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := q.acquire(ctx, "a", true); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("got %v, want the context's error", err)
 	}
 	waitFor(t, q, "a", 0) // it left the line

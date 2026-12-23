@@ -442,8 +442,9 @@ func (s *Service) Replace(ctx context.Context, k *Kind, id string, body map[stri
 //
 //  0. Wait for this resource's turn in this process (see queues). A turn is
 //     one round, and has a time limit, so a call to the store that hangs
-//     does not hold up the requests behind it. The whole loop, the waits
-//     included, has Limits.WriteTimeout to finish.
+//     does not hold up the requests behind it; only without versions, when
+//     nothing would refuse its late write, a turn lasts until it is done.
+//     The whole loop, the waits included, has Limits.WriteTimeout to finish.
 //  1. Read the resource. Its meta.version is the version of this round.
 //  2. If the client named versions (If-Match) and none is this one: 412,
 //     before any work.
@@ -485,7 +486,7 @@ func (s *Service) update(
 	}
 	round := func(attempt int) (Result, error) {
 		waiting, stop := context.WithDeadline(ctx, deadline)
-		release, err := s.queues.acquire(waiting, k.Scope+"\x00"+k.Type.Name+"\x00"+id)
+		release, err := s.queues.acquire(waiting, k.Scope+"\x00"+k.Type.Name+"\x00"+id, !k.Caps.NoVersions)
 		stop()
 		if err != nil {
 			if ctx.Err() == nil {

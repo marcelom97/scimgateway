@@ -27,6 +27,11 @@ import (
 // goes on without its turn, and if the resource has changed by the time it
 // writes, the store refuses the write and it reads again.
 //
+// A store without versions cannot refuse it (scim.Capabilities.NoVersions).
+// There the queue is all there is, inside one process, so a turn has no
+// time limit: a call that hangs holds up the writes of its one resource,
+// and those that wait too long answer 429.
+//
 // The state is transient: an entry exists while some request holds a turn or
 // waits for one.
 type queues struct {
@@ -44,14 +49,16 @@ type queue struct {
 // turn is one request's place in a queue. ready is closed when it holds the
 // queue.
 type turn struct {
-	ready chan struct{}
-	timer *time.Timer
+	ready   chan struct{}
+	limited bool
+	timer   *time.Timer // nil when not limited
 }
 
 // acquire waits for the resource's turn, or for the context to end. The
-// caller calls release when it is done; more than once does no harm.
-func (q *queues) acquire(ctx context.Context, key string) (release func(), err error) {
-	t := &turn{ready: make(chan struct{})}
+// caller calls release when it is done; more than once does no harm. A
+// limited turn passes on when it lasts too long.
+func (q *queues) acquire(ctx context.Context, key string, limited bool) (release func(), err error) {
+	t := &turn{ready: make(chan struct{}), limited: limited}
 	q.mu.Lock()
 	if q.entries == nil {
 		q.entries = map[string]*queue{}
@@ -79,7 +86,9 @@ func (q *queues) acquire(ctx context.Context, key string) (release func(), err e
 // grant gives the turn to t and starts its time limit. q.mu is held.
 func (q *queues) grant(key string, e *queue, t *turn) {
 	e.holder = t
-	t.timer = time.AfterFunc(q.limit, func() { q.leave(key, e, t) })
+	if t.limited {
+		t.timer = time.AfterFunc(q.limit, func() { q.leave(key, e, t) })
+	}
 	close(t.ready)
 }
 
@@ -95,7 +104,9 @@ func (q *queues) leave(key string, e *queue, t *turn) {
 		}
 		return
 	}
-	t.timer.Stop()
+	if t.timer != nil {
+		t.timer.Stop()
+	}
 	if len(e.waiting) == 0 {
 		e.holder = nil
 		delete(q.entries, key)
