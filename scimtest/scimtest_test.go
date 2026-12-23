@@ -3,12 +3,14 @@ package scimtest_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math/rand/v2"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/marcelom97/scimgateway/v2/examples/sqlish"
 	"github.com/marcelom97/scimgateway/v2/internal/memstore"
@@ -214,10 +216,11 @@ func newUserTable(keep, hide bool, unique bool) *memstore.Table[scim.User] {
 		cfg.Unique = func(u *scim.User) string { return strings.ToLower(u.UserName) }
 	}
 	if keep {
-		cfg.Keep = func(stored, next *scim.User) {
+		cfg.Keep = func(stored, next *scim.User) error {
 			if next.Password == "" {
 				next.Password = stored.Password
 			}
+			return nil
 		}
 	}
 	if hide {
@@ -539,4 +542,342 @@ func TestTheKitFollowsTheBackendsOwnSchema(t *testing.T) {
 	if findings := scimtest.Check(narrow); len(findings) != 0 {
 		t.Errorf("a users-only backend with a narrowed schema: %v", findings)
 	}
+}
+
+// hooked is a user store with a few things changed. A nil hook changes
+// nothing.
+type hooked struct {
+	users
+	caps  func(*scim.Capabilities)
+	write func(id string, u *scim.User) error // before Create (id "") and Replace
+	list  func(q scim.Query) error
+	out   func(*scim.User) // everything returned
+}
+
+func (h hooked) Capabilities() scim.Capabilities {
+	c := h.users.Capabilities()
+	if h.caps != nil {
+		h.caps(&c)
+	}
+	return c
+}
+func (h hooked) give(u *scim.User, err error) (*scim.User, error) {
+	if u != nil && h.out != nil {
+		h.out(u)
+	}
+	return u, err
+}
+func (h hooked) Get(ctx context.Context, id string, o scim.GetOptions) (*scim.User, error) {
+	return h.give(h.users.Get(ctx, id, o))
+}
+func (h hooked) Create(ctx context.Context, u *scim.User) (*scim.User, error) {
+	if h.write != nil {
+		if err := h.write("", u); err != nil {
+			return nil, err
+		}
+	}
+	return h.give(h.users.Create(ctx, u))
+}
+func (h hooked) Replace(ctx context.Context, id string, u *scim.User, o scim.ReplaceOptions) (*scim.User, error) {
+	if _, err := h.users.Get(ctx, id, scim.GetOptions{}); err == nil && h.write != nil {
+		if err := h.write(id, u); err != nil {
+			return nil, err
+		}
+	}
+	return h.give(h.users.Replace(ctx, id, u, o))
+}
+func (h hooked) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
+	if h.list != nil {
+		if err := h.list(q); err != nil {
+			return scim.Page[scim.User]{}, err
+		}
+	}
+	page, err := h.users.List(ctx, q)
+	for _, u := range page.Resources {
+		_, _ = h.give(u, nil)
+	}
+	return page, err
+}
+
+// unversioned is a store that has no versions and says so
+type unversioned[T inmem.Resource] struct {
+	scim.Store[T]
+	meta    func(*T) *scim.Meta
+	latency time.Duration
+}
+
+func (s unversioned[T]) Capabilities() scim.Capabilities {
+	c := s.Store.Capabilities()
+	c.NoVersions = true
+	return c
+}
+func (s unversioned[T]) blank(r *T, err error) (*T, error) {
+	time.Sleep(s.latency)
+	if r != nil {
+		s.meta(r).Version = ""
+	}
+	return r, err
+}
+func (s unversioned[T]) Get(ctx context.Context, id string, o scim.GetOptions) (*T, error) {
+	return s.blank(s.Store.Get(ctx, id, o))
+}
+func (s unversioned[T]) Create(ctx context.Context, r *T) (*T, error) {
+	return s.blank(s.Store.Create(ctx, r))
+}
+func (s unversioned[T]) Replace(ctx context.Context, id string, r *T, _ scim.ReplaceOptions) (*T, error) {
+	return s.blank(s.Store.Replace(ctx, id, r, scim.ReplaceOptions{}))
+}
+func (s unversioned[T]) Delete(ctx context.Context, id string, _ scim.DeleteOptions) error {
+	return s.Store.Delete(ctx, id, scim.DeleteOptions{})
+}
+func (s unversioned[T]) List(ctx context.Context, q scim.Query) (scim.Page[T], error) {
+	page, err := s.Store.List(ctx, q)
+	for _, r := range page.Resources {
+		s.meta(r).Version = ""
+	}
+	return page, err
+}
+
+type unversionedMembers struct{ scim.MemberStore }
+
+func (m unversionedMembers) ChangeMembers(ctx context.Context, id string, c scim.MemberChange) (*scim.Group, error) {
+	c.ExpectedVersion = ""
+	g, err := m.MemberStore.ChangeMembers(ctx, id, c)
+	if g != nil {
+		g.Meta.Version = ""
+	}
+	return g, err
+}
+
+func userMeta(u *scim.User) *scim.Meta   { return u.Meta }
+func groupMeta(g *scim.Group) *scim.Meta { return g.Meta }
+
+// The kit accuses no backend that keeps the contract in a way of its own
+func TestTheKitPassesCorrectBackends(t *testing.T) {
+	usersOf := func(typ *scim.ResourceType, wrap func(users) users) func() scim.Backend {
+		return func() scim.Backend {
+			b := scimtest.NewMemoryBackend()
+			b.UserType = typ
+			return scim.Backend{Users: wrap(b.Users), UserType: typ}
+		}
+	}
+	// a unique index on a value, beside the one on userName
+	index := func(key func(*scim.User) string) func() scim.Backend {
+		return usersOf(nil, func(b users) users {
+			var mu sync.Mutex
+			return hooked{users: b, write: func(id string, u *scim.User) error {
+				mu.Lock()
+				defer mu.Unlock()
+				page, _ := b.List(context.Background(), scim.Query{StartIndex: 1, Count: 1000})
+				for _, other := range page.Resources {
+					if other.ID != id && key(u) != "" && key(other) == key(u) {
+						return scim.Errorf(scim.ErrUniqueness, "%s is taken", key(u))
+					}
+				}
+				return nil
+			}}
+		})
+	}
+	required := func(name string, has func(*scim.User) bool) func() scim.Backend {
+		typ := scim.UserType()
+		typ.Attr(name).Required = true
+		return usersOf(typ, func(b users) users {
+			return hooked{users: b, write: func(_ string, u *scim.User) error {
+				if !has(u) {
+					return scim.Errorf(scim.ErrInvalidValue, "%s is required", name)
+				}
+				return nil
+			}}
+		})
+	}
+	noRename := func(typ *scim.ResourceType) func() scim.Backend {
+		return usersOf(typ, func(b users) users {
+			return hooked{users: b, write: func(id string, u *scim.User) error {
+				if cur, err := b.Get(context.Background(), id, scim.GetOptions{}); err == nil && !strings.EqualFold(cur.UserName, u.UserName) {
+					return scim.Errorf(scim.ErrInvalidValue, "userName cannot change")
+				}
+				return nil
+			}}
+		})
+	}
+	immutable := scim.UserType()
+	immutable.Attr("userName").Mutability = scim.Immutable
+
+	backends := map[string]func() scim.Backend{
+		"a unique index on the first e-mail address": index(func(u *scim.User) string {
+			if len(u.Emails) == 0 {
+				return ""
+			}
+			return strings.ToLower(u.Emails[0].Value)
+		}),
+		"a unique index on externalId":   index(func(u *scim.User) string { return u.ExternalID }),
+		"emails is required":             required("emails", func(u *scim.User) bool { return len(u.Emails) > 0 }),
+		"name is required":               required("name", func(u *scim.User) bool { return u.Name != nil }),
+		"userName cannot change":         noRename(nil),
+		"userName is immutable":          noRename(immutable),
+		"values that are never returned": usersOf(typeWithSecret(), func(b users) users { return b }),
+		"no versions, users":             usersOf(nil, func(b users) users { return unversioned[scim.User]{b, userMeta, 0} }),
+		"no versions, groups over a network": func() scim.Backend {
+			return scim.Backend{Groups: unversioned[scim.Group]{scimtest.NewMemoryBackend().Groups, groupMeta, time.Millisecond}}
+		},
+		"no versions, with a member store": func() scim.Backend {
+			b := sqlish.Open().For("acme")
+			return scim.Backend{Groups: unversioned[scim.Group]{b.Groups, groupMeta, 0}, Members: unversionedMembers{b.Members}}
+		},
+		"no sort, and a default for active": usersOf(nil, func(b users) users {
+			return hooked{users: b, caps: func(c *scim.Capabilities) { c.Sort = false }, write: func(_ string, u *scim.User) error {
+				if u.Active == nil {
+					u.Active = scim.Bool(true)
+				}
+				return nil
+			}}
+		}),
+	}
+	for _, most := range []int{1, 2, 3, 5, 8} {
+		backends[fmt.Sprintf("pages of at most %d", most)] = usersOf(nil, func(b users) users {
+			return hooked{users: b, caps: func(c *scim.Capabilities) { c.MaxCount = most }, list: func(q scim.Query) error {
+				if q.Count > most {
+					return fmt.Errorf("the kit asked for %d resources; Capabilities says at most %d", q.Count, most)
+				}
+				return nil
+			}}
+		})
+	}
+	for name, backend := range backends {
+		t.Run(name, func(t *testing.T) {
+			for _, f := range scimtest.Check(backend, scimtest.WithoutPasswordCheck()) {
+				t.Errorf("%s", f)
+			}
+		})
+	}
+}
+
+const secretURN = "urn:acme:params:scim:schemas:extension:secret:2.0:User"
+
+func typeWithSecret() *scim.ResourceType {
+	t := scim.UserType()
+	t.Extensions = append(t.Extensions, scim.SchemaExtension{Schema: &scim.Schema{ID: secretURN, Name: "Secret", Attributes: []*scim.Attribute{
+		{Name: "hint", Type: scim.String}, {Name: "level", Type: scim.Integer},
+		{Name: "apiKey", Type: scim.String, Mutability: scim.WriteOnly, Returned: scim.ReturnedNever},
+	}}})
+	return t
+}
+
+// versionsWithout computes the version of a user from a part of it
+type versionsWithout struct {
+	users
+	mu    *sync.Mutex
+	strip func(*scim.User)
+}
+
+func (m versionsWithout) stamp(u *scim.User, err error) (*scim.User, error) {
+	if u != nil {
+		part := *u
+		part.Meta = &scim.Meta{Created: u.Meta.Created}
+		m.strip(&part)
+		u.Meta.Version = inmem.ContentVersion(&part)
+	}
+	return u, err
+}
+func (m versionsWithout) Get(ctx context.Context, id string, o scim.GetOptions) (*scim.User, error) {
+	return m.stamp(m.users.Get(ctx, id, o))
+}
+func (m versionsWithout) Create(ctx context.Context, u *scim.User) (*scim.User, error) {
+	return m.stamp(m.users.Create(ctx, u))
+}
+func (m versionsWithout) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
+	page, err := m.users.List(ctx, q)
+	for _, u := range page.Resources {
+		_, _ = m.stamp(u, nil)
+	}
+	return page, err
+}
+func (m versionsWithout) Replace(ctx context.Context, id string, u *scim.User, o scim.ReplaceOptions) (*scim.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cur, err := m.Get(ctx, id, scim.GetOptions{}); err == nil && o.ExpectedVersion != "" && cur.Meta.Version != o.ExpectedVersion {
+		return nil, scim.ErrVersionMismatch
+	}
+	return m.stamp(m.users.Replace(ctx, id, u, scim.ReplaceOptions{}))
+}
+func (m versionsWithout) Delete(ctx context.Context, id string, o scim.DeleteOptions) error {
+	if cur, err := m.Get(ctx, id, scim.GetOptions{}); err == nil && o.ExpectedVersion != "" && cur.Meta.Version != o.ExpectedVersion {
+		return scim.ErrVersionMismatch
+	}
+	return m.users.Delete(ctx, id, scim.DeleteOptions{})
+}
+
+// mergesOnReplace keeps what a new state leaves out
+type mergesOnReplace struct {
+	groups
+	merge func(stored, next *scim.Group)
+}
+
+func (m mergesOnReplace) Replace(ctx context.Context, id string, g *scim.Group, o scim.ReplaceOptions) (*scim.Group, error) {
+	if stored, err := m.Get(ctx, id, scim.GetOptions{}); err == nil {
+		m.merge(stored, g)
+	}
+	return m.groups.Replace(ctx, id, g, o)
+}
+
+// The kit reports a broken store. It does not end with a panic.
+func TestTheKitCatchesTheReviewsMutants(t *testing.T) {
+	usersOf := func(wrap func(users) users) func() scim.Backend {
+		return func() scim.Backend { return scim.Backend{Users: wrap(scimtest.NewMemoryBackend().Users)} }
+	}
+	groupsOf := func(merge func(stored, next *scim.Group)) func() scim.Backend {
+		return func() scim.Backend {
+			return scim.Backend{Groups: mergesOnReplace{scimtest.NewMemoryBackend().Groups, merge}}
+		}
+	}
+	noMeta := func(u *scim.User) { u.Meta = nil }
+	for _, m := range []struct {
+		name    string
+		backend func() scim.Backend
+		caught  string
+	}{
+		{"the version leaves extension data out", usersOf(func(b users) users {
+			return versionsWithout{b, &sync.Mutex{}, func(u *scim.User) { u.Extensions = nil }}
+		}), "User/a write changes the version"},
+		{"the version leaves the e-mail addresses out", usersOf(func(b users) users {
+			return versionsWithout{b, &sync.Mutex{}, func(u *scim.User) { u.Emails = nil }}
+		}), "User/a write changes the version"},
+		{"Replace never removes a member", groupsOf(func(stored, next *scim.Group) { next.Members = append(next.Members, stored.Members...) }), "Group/a Replace stores the whole new state"},
+		{"Replace keeps an externalId", groupsOf(func(stored, next *scim.Group) {
+			if next.ExternalID == "" {
+				next.ExternalID = stored.ExternalID
+			}
+		}), "Group/a Replace stores the whole new state"},
+		{"nothing has meta", usersOf(func(b users) users { return hooked{users: b, out: noMeta} }), "User/create sets id and meta"},
+		{"Replace returns no meta", usersOf(func(b users) users {
+			return replaceReturns{b, func(u *scim.User) *scim.User { u.Meta = nil; return u }}
+		}), "User/replace keeps meta.created"},
+		{"Replace returns nothing", usersOf(func(b users) users { return replaceReturns{b, func(*scim.User) *scim.User { return nil }} }), "User/replace"},
+		{"loses a value that is never returned", func() scim.Backend { // the table does not know the type
+			return scim.Backend{Users: scimtest.NewMemoryBackend().Users, UserType: typeWithSecret()}
+		}, "User/a Replace keeps what is never returned"},
+	} {
+		t.Run(m.name, func(t *testing.T) {
+			var checks []string
+			for _, f := range scimtest.Check(m.backend, scimtest.WithoutPasswordCheck()) {
+				checks = append(checks, f.Check)
+			}
+			if !slices.Contains(checks, m.caught) {
+				t.Errorf("not caught by %q; the findings: %q", m.caught, checks)
+			}
+		})
+	}
+}
+
+type replaceReturns struct {
+	users
+	out func(*scim.User) *scim.User
+}
+
+func (m replaceReturns) Replace(ctx context.Context, id string, u *scim.User, o scim.ReplaceOptions) (*scim.User, error) {
+	stored, err := m.users.Replace(ctx, id, u, o)
+	if err != nil {
+		return nil, err
+	}
+	return m.out(stored), nil
 }

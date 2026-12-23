@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -30,6 +31,8 @@ import (
 	"github.com/marcelom97/scimgateway/v2/auth"
 	"github.com/marcelom97/scimgateway/v2/internal/doc"
 	"github.com/marcelom97/scimgateway/v2/internal/patch"
+	"github.com/marcelom97/scimgateway/v2/internal/schema"
+	"github.com/marcelom97/scimgateway/v2/internal/scimerr"
 	"github.com/marcelom97/scimgateway/v2/internal/service"
 	"github.com/marcelom97/scimgateway/v2/scim"
 	"github.com/marcelom97/scimgateway/v2/scim/inmem"
@@ -131,12 +134,16 @@ func Check(newBackend func() scim.Backend, opts ...Option) []Finding {
 		out = append(out, checkStore(c, s)...)
 		out = append(out, checkCollision(c, userSubject(newBackend()))...)
 		out = append(out, checkSort(c, userSubject(newBackend()))...)
+		out = append(out, checkState(c, userSubject(newBackend()))...)
+		out = append(out, checkNever(c, userSubject(newBackend()))...)
 		out = append(out, checkUsers(c, newBackend())...)
 	}
 	if b.Groups != nil {
 		out = append(out, checkStore(c, groupSubject(b))...)
 		out = append(out, checkCollision(c, groupSubject(newBackend()))...)
 		out = append(out, checkSort(c, groupSubject(newBackend()))...)
+		out = append(out, checkState(c, groupSubject(newBackend()))...)
+		out = append(out, checkNever(c, groupSubject(newBackend()))...)
 		out = append(out, checkGroups(c, newBackend())...)
 		out = append(out, checkWritePath(c, newBackend())...)
 	}
@@ -146,12 +153,16 @@ func Check(newBackend func() scim.Backend, opts ...Option) []Finding {
 	return out
 }
 
-// subject is one store and the few things the kit must know about its type
+// subject is one store and the few things the kit must know about its type.
+// A store under test may return nothing where it should not, so what reads a
+// resource takes nil.
 type subject[T inmem.Resource] struct {
 	name    string
 	store   scim.Store[T]
 	typ     *scim.ResourceType
-	make    func(n int) *T // a valid new resource; different n, different unique values
+	codec   doc.Codec[T]
+	make    func(n int) *T // a new resource with what the type requires; different n, different values
+	full    func(n int) doc.Doc
 	head    func(*T) (id string, meta *scim.Meta)
 	label   func(*T) string    // a value the kit changes and reads back
 	relabel func(*T, string)   // sets it
@@ -159,6 +170,156 @@ type subject[T inmem.Resource] struct {
 	unique  string             // the attribute that must be unique, or ""
 	filter  func(n int) string // a filter that matches exactly make(n)
 	clash   func(r *T, with *T)
+}
+
+func (s subject[T]) version(r *T) string {
+	if _, meta := s.head(r); meta != nil {
+		return meta.Version
+	}
+	return ""
+}
+
+// ids are the ids of resources, in order
+func (s subject[T]) ids(list []*T) []string {
+	out := make([]string, len(list))
+	for i, r := range list {
+		out[i], _ = s.head(r)
+	}
+	return out
+}
+
+// size is a page size the store may be asked for: the gateway never asks
+// for more than Capabilities.MaxCount
+func (s subject[T]) size(n int) int { return pageSize(s.store, n) }
+
+func pageSize[T any](s scim.Store[T], n int) int {
+	if most := s.Capabilities().MaxCount; most > 0 {
+		return min(n, most)
+	}
+	return n
+}
+
+// read returns every resource the store lists, page by page, and the total
+// it reports
+func (s subject[T]) read(ctx context.Context) (list []*T, total int, err error) {
+	for {
+		page, err := s.store.List(ctx, scim.Query{StartIndex: len(list) + 1, Count: s.size(100)})
+		list, total = append(list, page.Resources...), page.Total
+		if err != nil || len(page.Resources) == 0 || len(list) >= total {
+			return list, total, err
+		}
+	}
+}
+
+// full is a resource with a value for every attribute the type lets a
+// client write, those of the registered extensions included, and an
+// extension nobody registered unless the type drops such data. Different n,
+// different values: a store may have a unique index on any of them.
+func full(t *scim.ResourceType, n int) doc.Doc {
+	d := doc.Doc{}
+	for _, a := range append(t.Common(), t.Schema.Attributes...) {
+		if v := sample(a, a.Name, n); v != nil && a.Name != "schemas" {
+			d[a.Name] = v
+		}
+	}
+	for _, e := range t.Extensions {
+		inside := map[string]any{}
+		for _, a := range e.Schema.Attributes {
+			if v := sample(a, a.Name, n); v != nil {
+				inside[a.Name] = v
+			}
+		}
+		if len(inside) > 0 {
+			d[e.Schema.ID] = inside
+		}
+	}
+	if !t.DropUnregistered {
+		d["urn:scimtest:params:scim:schemas:extension:kit:2.0:"+t.Name] = json.RawMessage(`{"badge":9007199254740993}`)
+	}
+	return d
+}
+
+// samples are values of a form a store may check. %d is the number of the
+// resource.
+var samples = map[string]string{
+	"userName": "kit.full%d@example.com", "emails.value": "kit.full%d@example.com", "phoneNumbers.value": "+30 210 00000%02d",
+	"profileUrl": "https://example.com/kit/%d", "photos.value": "https://example.com/kit/%d.jpg",
+	"locale": "en-US", "preferredLanguage": "en", "timezone": "Europe/Athens", "addresses.country": "GR",
+}
+
+func sample(a *scim.Attribute, path string, n int) any {
+	var v any
+	switch {
+	case a.Mutability == scim.ReadOnly || a.Name == "$ref": // the gateway's
+		return nil
+	case a.Type == scim.Complex:
+		object := map[string]any{}
+		for _, s := range a.SubAttributes {
+			if inside := sample(s, path+"."+s.Name, n); inside != nil {
+				object[s.Name] = inside
+			}
+		}
+		if len(object) == 0 {
+			return nil
+		}
+		v = object
+	case a.Type == scim.Boolean:
+		v = path != "active"
+	case a.Type == scim.Integer:
+		v = int64(n)
+	case a.Type == scim.Decimal:
+		v = json.Number(fmt.Sprintf("%d.5", n))
+	case a.Type == scim.DateTime:
+		v = fmt.Sprintf("2024-01-02T03:04:%02dZ", n)
+	case a.Type == scim.Binary:
+		v = "a2l0"
+	case samples[path] != "":
+		if v = samples[path]; strings.Contains(samples[path], "%") {
+			v = fmt.Sprintf(samples[path], n)
+		}
+	case len(a.CanonicalValues) > 0:
+		v = a.CanonicalValues[0]
+	case a.Type == scim.Reference:
+		v = fmt.Sprintf("https://example.com/kit/%d", n)
+	default:
+		v = fmt.Sprintf("kit %s %d", path, n)
+	}
+	if a.MultiValued {
+		return []any{v}
+	}
+	return v
+}
+
+// required reports whether the type requires an attribute, or an extension
+// by its URN
+func required(t *scim.ResourceType, key string) bool {
+	if strings.HasPrefix(key, "urn:") {
+		return slices.ContainsFunc(t.Extensions, func(e scim.SchemaExtension) bool { return e.Required && strings.EqualFold(e.Schema.ID, key) })
+	}
+	row, _, ok := t.Lookup("", key, "")
+	return ok && row.Required
+}
+
+// optional reports whether a client may leave an attribute or extension
+// out of a new state, so that a store no longer returns it
+func optional(t *scim.ResourceType, key string) bool {
+	if strings.HasPrefix(key, "urn:") {
+		return !required(t, key)
+	}
+	row, _, ok := t.Lookup("", key, "")
+	// A store may have a default for active, where no value means true
+	return ok && !row.Required && row.Mutability == scim.ReadWrite && key != "active"
+}
+
+// minimal is full with only what the type requires
+func minimal(t *scim.ResourceType, n int) doc.Doc {
+	d := full(t, n)
+	for key := range d {
+		if !required(t, key) {
+			delete(d, key)
+		}
+	}
+	return d
 }
 
 // userLabels are the optional string attributes of a user the kit can
@@ -195,16 +356,28 @@ func userSubject(b scim.Backend) subject[scim.User] {
 		}
 	}
 	return subject[scim.User]{
-		name: "User", store: b.Users, typ: typ, text: field.name, unique: "userName",
+		name: "User", store: b.Users, typ: typ, codec: doc.Users, text: field.name, unique: "userName",
+		full: func(n int) doc.Doc { return full(typ, n) },
 		make: func(n int) *scim.User {
-			u := &scim.User{UserName: fmt.Sprintf("kit.user%d@example.com", n)}
+			u, _ := doc.Users.To(minimal(typ, n))
+			u.UserName = fmt.Sprintf("kit.user%d@example.com", n)
 			if field.name != "userName" {
 				*field.get(u) = fmt.Sprintf("Kit User %d", n)
 			}
 			return u
 		},
-		head:    func(u *scim.User) (string, *scim.Meta) { return u.ID, u.Meta },
-		label:   func(u *scim.User) string { return *field.get(u) },
+		head: func(u *scim.User) (string, *scim.Meta) {
+			if u == nil {
+				return "", nil
+			}
+			return u.ID, u.Meta
+		},
+		label: func(u *scim.User) string {
+			if u == nil {
+				return ""
+			}
+			return *field.get(u)
+		},
 		relabel: func(u *scim.User, v string) { *field.get(u) = v },
 		filter:  func(n int) string { return fmt.Sprintf(`userName eq "KIT.USER%d@example.com"`, n) }, // userName compares without case
 		clash:   func(u, with *scim.User) { u.UserName = with.UserName },
@@ -217,19 +390,51 @@ func groupSubject(b scim.Backend) subject[scim.Group] {
 		typ = scim.GroupType()
 	}
 	s := subject[scim.Group]{
-		name: "Group", store: b.Groups, typ: typ, text: "displayName",
-		make:    func(n int) *scim.Group { return &scim.Group{DisplayName: fmt.Sprintf("Kit Group %d", n)} },
-		head:    func(g *scim.Group) (string, *scim.Meta) { return g.ID, g.Meta },
-		label:   func(g *scim.Group) string { return g.DisplayName },
+		name: "Group", store: b.Groups, typ: typ, codec: doc.Groups, text: "displayName",
+		full: func(n int) doc.Doc {
+			d := full(typ, n)
+			if d["members"] != nil {
+				d["members"] = []any{map[string]any{"value": "kit-m1"}, map[string]any{"value": "kit-m2"}}
+			}
+			if b.Members != nil {
+				delete(d, "members") // Replace leaves them alone
+			}
+			return d
+		},
+		make: func(n int) *scim.Group {
+			g, _ := doc.Groups.To(minimal(typ, n))
+			g.DisplayName = fmt.Sprintf("Kit Group %d", n)
+			return g
+		},
+		head: func(g *scim.Group) (string, *scim.Meta) {
+			if g == nil {
+				return "", nil
+			}
+			return g.ID, g.Meta
+		},
+		label: func(g *scim.Group) string {
+			if g == nil {
+				return ""
+			}
+			return g.DisplayName
+		},
 		relabel: func(g *scim.Group, v string) { g.DisplayName = v },
 		filter:  func(n int) string { return fmt.Sprintf(`displayName eq "Kit Group %d"`, n) },
 	}
 	if writable(typ, "externalId") {
+		plain := s.make
 		s.text = "externalId"
 		s.make = func(n int) *scim.Group {
-			return &scim.Group{DisplayName: fmt.Sprintf("Kit Group %d", n), ExternalID: fmt.Sprintf("kit-%d", n)}
+			g := plain(n)
+			g.ExternalID = fmt.Sprintf("kit-%d", n)
+			return g
 		}
-		s.label = func(g *scim.Group) string { return g.ExternalID }
+		s.label = func(g *scim.Group) string {
+			if g == nil {
+				return ""
+			}
+			return g.ExternalID
+		}
 		s.relabel = func(g *scim.Group, v string) { g.ExternalID = v }
 	}
 	return s
@@ -240,15 +445,7 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 	fail := func(check, format string, args ...any) {
 		out = append(out, Finding{s.name + "/" + check, fmt.Sprintf(format, args...)})
 	}
-	version := func(r *T) string {
-		if r == nil {
-			return ""
-		}
-		if _, m := s.head(r); m != nil {
-			return m.Version
-		}
-		return ""
-	}
+	version := s.version
 	versions := !s.store.Capabilities().NoVersions
 
 	// A missing resource is ErrNotFound, never a nil resource
@@ -342,14 +539,17 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 			fail(s.unique+" is unique", "a second Create returned %v", err)
 		}
 		other, err := s.store.Create(ctx, s.make(2))
-		if err == nil {
-			otherID, _ := s.head(other)
-			s.clash(other, labelled("kit first writer"))
-			if _, err := s.store.Replace(ctx, otherID, other, scim.ReplaceOptions{}); !errors.Is(err, scim.ErrUniqueness) {
-				fail(s.unique+" is unique", "a Replace that takes another resource's value returned %v", err)
-			}
-			_ = s.store.Delete(ctx, otherID, scim.DeleteOptions{})
+		if err != nil || other == nil {
+			fail("create", "Create returned (%v, %v)", other != nil, err)
+			return out
 		}
+		otherID, _ := s.head(other)
+		s.clash(other, labelled("kit first writer"))
+		// A store may refuse to change the value at all, for a reason of its own
+		if _, err := s.store.Replace(ctx, otherID, other, scim.ReplaceOptions{}); writable(s.typ, s.unique) && (err == nil || scimerr.Classify(err).Status/100 != 4) {
+			fail(s.unique+" is unique", "a Replace that takes another resource's value returned %v", err)
+		}
+		_ = s.store.Delete(ctx, otherID, scim.DeleteOptions{})
 	}
 
 	// Lists: exact pages, an exact total, an exact filter
@@ -359,29 +559,24 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 		}
 	}
 	c.settle()
-	limit := 100
-	if maxCount := s.store.Capabilities().MaxCount; maxCount > 0 {
-		limit = min(limit, maxCount)
-	}
-	all, err := s.store.List(ctx, scim.Query{StartIndex: 1, Count: limit})
-	if err != nil || all.Total != 5 || len(all.Resources) != min(5, limit) {
-		fail("list returns every resource", "5 resources stored; List returned %d with total %d (%v)", len(all.Resources), all.Total, err)
-		return out
+	all, total, err := s.read(ctx)
+	if err != nil || total != 5 || len(all) != 5 {
+		fail("list returns every resource", "5 resources stored; List returned %d with total %d (%v)", len(all), total, err)
 	}
 	// Without an order of its own a query may come back in any order, and
 	// often does not: ask a few times
 	for range 5 {
-		repeated, err := s.store.List(ctx, scim.Query{StartIndex: 1, Count: limit})
-		if err != nil || !slices.Equal(s.ids(repeated.Resources), s.ids(all.Resources)) {
-			fail("the order is the same on every call", "two calls of List with one query returned %v and %v (%v); a client that reads page after page then misses resources", s.ids(all.Resources), s.ids(repeated.Resources), err)
+		repeated, _, err := s.read(ctx)
+		if err != nil || !slices.Equal(s.ids(repeated), s.ids(all)) {
+			fail("the order is the same on every call", "two calls of List with one query returned %v and %v (%v); a client that reads page after page then misses resources", s.ids(all), s.ids(repeated), err)
 			break
 		}
 	}
-	seen := map[string]bool{}
-	for start := 1; start <= 5; start += 2 {
-		page, err := s.store.List(ctx, scim.Query{StartIndex: start, Count: 2})
-		if err != nil || page.Total != 5 || len(page.Resources) != min(2, 6-start) {
-			fail("list pages exactly", "startIndex %d count 2: %d resources, total %d (%v)", start, len(page.Resources), page.Total, err)
+	seen, perPage := map[string]bool{}, s.size(2)
+	for start := 1; start <= 5; start += perPage {
+		page, err := s.store.List(ctx, scim.Query{StartIndex: start, Count: perPage})
+		if err != nil || page.Total != 5 || len(page.Resources) != min(perPage, 6-start) {
+			fail("list pages exactly", "startIndex %d count %d: %d resources, total %d (%v)", start, perPage, len(page.Resources), page.Total, err)
 		}
 		for _, r := range page.Resources {
 			rid, _ := s.head(r)
@@ -392,14 +587,14 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 		}
 	}
 	if len(seen) != 5 {
-		fail("pages cover the list", "three pages of two hold %d of 5 resources", len(seen))
+		fail("pages cover the list", "the pages of %d hold %d of 5 resources", perPage, len(seen))
 	}
 	if page, err := s.store.List(ctx, scim.Query{StartIndex: 1, Count: 0}); err != nil || page.Total != 5 || len(page.Resources) != 0 {
 		fail("count 0 returns the total alone", "%d resources, total %d (%v)", len(page.Resources), page.Total, err)
 	}
 	// Every filter is answered exactly or refused, never with a superset.
 	// The expected answer is the gateway's own engine over the full list.
-	if len(all.Resources) == 5 {
+	if len(all) == 5 {
 		filters := []string{
 			s.filter(4),
 			s.text + ` eq "kit-no-such-value"`,
@@ -413,8 +608,8 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 				fail("list", "the kit's own filter %q: %v", text, err)
 				continue
 			}
-			q := scim.Query{Filter: f, StartIndex: 1, Count: limit}
-			want, _ := inmem.List(all.Resources, q)
+			q := scim.Query{Filter: f, StartIndex: 1, Count: s.size(100)}
+			want, _ := inmem.List(all, q)
 			page, err := s.store.List(ctx, q)
 			if errors.Is(err, scim.ErrInvalidFilter) {
 				continue // refusing a filter is allowed
@@ -432,15 +627,6 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 	c.settle()
 	if _, err := s.store.Get(ctx, id, scim.GetOptions{}); !errors.Is(err, scim.ErrNotFound) {
 		fail("a deleted resource is gone", "Get returned %v", err)
-	}
-	return out
-}
-
-// ids are the ids of resources, in order
-func (s subject[T]) ids(list []*T) []string {
-	out := make([]string, len(list))
-	for i, r := range list {
-		out[i], _ = s.head(r)
 	}
 	return out
 }
@@ -479,12 +665,8 @@ func checkSort[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 	c.settle()
 	const perPage = 2
 	read := func(by *scim.Sort) (list []*T, err error) {
-		size := perPage
-		if maxCount := s.store.Capabilities().MaxCount; maxCount > 0 {
-			size = min(size, maxCount)
-		}
 		for len(list) < len(labels) {
-			page, err := s.store.List(ctx, scim.Query{Sort: by, StartIndex: len(list) + 1, Count: size})
+			page, err := s.store.List(ctx, scim.Query{Sort: by, StartIndex: len(list) + 1, Count: s.size(perPage)})
 			if err != nil || len(page.Resources) == 0 {
 				return list, err
 			}
@@ -523,6 +705,10 @@ func missing(want, have doc.Doc) (out []string) {
 	for key, v := range want {
 		switch {
 		case key == "id" || key == "meta" || key == "schemas":
+		case key == "members": // a set: the store decides the order, and may know more of a member
+			if !slices.Equal(memberIDs(v), memberIDs(have[key])) {
+				out = append(out, "attribute "+key)
+			}
 		case doc.Equal(v, have[key]):
 		case strings.HasPrefix(key, "urn:"):
 			out = append(out, "extension "+key)
@@ -532,6 +718,193 @@ func missing(want, have doc.Doc) (out []string) {
 	}
 	slices.Sort(out)
 	return out
+}
+
+func memberIDs(list any) []string {
+	var out []string
+	for _, m := range doc.ListToMembers(list) {
+		out = append(out, m.Value)
+	}
+	slices.Sort(out)
+	return out
+}
+
+const advice = "(a store with columns needs one JSON column for Extensions; a type that does not keep such data says so with DropUnregistered or by removing the attribute)"
+
+// checkState checks that what a store is given is what it stores. A read
+// with an empty projection returns everything the store was given and the
+// type holds, because the gateway writes back what it read: a store that
+// drops an attribute loses it at the next PATCH. A Replace is a whole new
+// state: what it leaves out is gone, as a PATCH that removes a title reaches
+// the store as a user without one. And each part of it moves the version,
+// or two clients that change that part both pass the version check.
+func checkState[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
+	ctx := context.Background()
+	fail := func(check, format string, args ...any) {
+		out = append(out, Finding{s.name + "/" + check, fmt.Sprintf(format, args...)})
+	}
+	// What a store is handed is its to change, so what the kit expects comes
+	// from a second copy
+	state := func(d doc.Doc) *T { r, _ := s.codec.To(d.Clone()); return r }
+	read := func(id string) (doc.Doc, string) {
+		c.settle()
+		got, err := s.store.Get(ctx, id, scim.GetOptions{})
+		if err != nil || got == nil {
+			fail("get", "(%v, %v)", got != nil, err)
+			return nil, ""
+		}
+		d, err := s.codec.From(got)
+		if err != nil {
+			fail("get", "the returned resource cannot be read: %v", err)
+			return nil, ""
+		}
+		schema.StripNever(d, s.typ)
+		return d, s.version(got)
+	}
+	expect := func(check, how string, sent, have doc.Doc) {
+		want, _ := s.codec.From(state(sent))
+		schema.StripNever(want, s.typ)
+		for _, what := range missing(want, have) {
+			fail(check, "%s was given to %s and is not in what Get returns %s", what, how, advice)
+		}
+	}
+
+	everything := s.full(1)
+	created, err := s.store.Create(ctx, state(everything))
+	if errors.Is(err, scim.ErrInvalidValue) {
+		// The values of an extension the kit does not know are made up, and a
+		// store may have rules for them
+		for _, e := range s.typ.Extensions {
+			if !e.Required && e.Schema.ID != scim.SchemaEnterpriseUser {
+				delete(everything, e.Schema.ID)
+			}
+		}
+		created, err = s.store.Create(ctx, state(everything))
+	}
+	id, _ := s.head(created)
+	if err != nil || id == "" {
+		fail("create", "a resource with every attribute the type holds: %v", err)
+		return out
+	}
+	have, _ := read(id)
+	if have == nil {
+		return out
+	}
+	expect("a full read returns what was stored", "Create", everything, have)
+
+	// The same for Replace, on a resource that has none of it yet
+	small := s.full(2)
+	for key := range small {
+		if optional(s.typ, key) {
+			delete(small, key)
+		}
+	}
+	created, err = s.store.Create(ctx, state(small))
+	id, _ = s.head(created)
+	if err != nil || id == "" {
+		fail("create", "a resource with only what the type requires: %v", err)
+		return out
+	}
+	now := s.full(2)
+	for key := range now {
+		if everything[key] == nil {
+			delete(now, key)
+		}
+	}
+	if _, err := s.store.Replace(ctx, id, state(now), scim.ReplaceOptions{}); err != nil {
+		fail("replace", "%v", err)
+		return out
+	}
+	have, before := read(id)
+	if have == nil {
+		return out
+	}
+	expect("a Replace stores the whole new state", "Replace", now, have)
+
+	// And then the other way, one attribute after the other
+	for _, key := range slices.Sorted(maps.Keys(now)) {
+		if _, held := have[key]; !held || !optional(s.typ, key) {
+			continue
+		}
+		delete(now, key)
+		if _, err := s.store.Replace(ctx, id, state(now), scim.ReplaceOptions{}); err != nil {
+			fail("replace", "without %s: %v", key, err)
+			return out
+		}
+		after, version := read(id)
+		if after == nil {
+			return out
+		}
+		if _, still := after[key]; still {
+			fail("a Replace stores the whole new state", "%s is still there after a Replace with a state that has none: Replace takes the whole new state, not a change", key)
+		} else if version == before && !s.store.Capabilities().NoVersions {
+			fail("a write changes the version", "the version stayed %q when %s changed: two clients that change it both pass the version check, and one change is lost", version, key)
+		}
+		before = version
+	}
+	return out
+}
+
+// checkNever checks that a store keeps what it never gets back: an
+// attribute of an extension that is never returned (see
+// [scim.KeepNeverReturned]). The kit sees it only in a store that returns
+// such a value, which the gateway then removes. A store that returns none
+// has to test this itself.
+func checkNever[T inmem.Resource](c *config, s subject[T]) []Finding {
+	ctx := context.Background()
+	hidden := func(id string) (secret, plain doc.Doc) {
+		c.settle()
+		got, err := s.store.Get(ctx, id, scim.GetOptions{})
+		if err != nil || got == nil {
+			return nil, nil
+		}
+		all, _ := s.codec.From(got)
+		plain = all.Clone()
+		schema.StripNever(plain, s.typ)
+		secret = doc.Doc{}
+		for _, e := range s.typ.Extensions {
+			with, _ := doc.Extension(all, e.Schema.ID)
+			without, _ := doc.Extension(plain, e.Schema.ID)
+			for name, v := range with {
+				if !doc.Equal(v, without[name]) {
+					secret[e.Schema.ID+":"+name] = v
+				}
+			}
+		}
+		return secret, plain
+	}
+	first, err := s.codec.To(s.full(1))
+	if err != nil {
+		return nil
+	}
+	created, err := s.store.Create(ctx, first)
+	id, _ := s.head(created)
+	if err != nil || id == "" {
+		return nil // checkState has reported it
+	}
+	stored, plain := hidden(id)
+	if len(stored) == 0 {
+		return nil
+	}
+	// What the gateway writes back lacks them; so does a PUT from a client
+	// that does not know the extension
+	bare := plain.Clone()
+	for _, e := range s.typ.Extensions {
+		delete(bare, e.Schema.ID)
+	}
+	for _, d := range []doc.Doc{plain, bare} {
+		next, _ := s.codec.To(d)
+		if _, err := s.store.Replace(ctx, id, next, scim.ReplaceOptions{}); err != nil {
+			return []Finding{{s.name + "/replace", err.Error()}}
+		}
+		now, _ := hidden(id)
+		for _, name := range slices.Sorted(maps.Keys(stored)) {
+			if now[name] == nil {
+				return []Finding{{s.name + "/a Replace keeps what is never returned", name + " is gone after a Replace that did not have it. The gateway never sees such a value, so an absent one means \"keep what is stored\", as with the password: see scim.KeepNeverReturned"}}
+			}
+		}
+	}
+	return nil
 }
 
 // checkCollision checks that the comparison of the version and the write
@@ -546,17 +919,16 @@ func checkCollision[T inmem.Resource](c *config, s subject[T]) []Finding {
 	}
 	ctx := context.Background()
 	created, err := s.store.Create(ctx, s.make(1))
-	if err != nil {
-		return []Finding{{s.name + "/create", err.Error()}}
+	id, version := "", s.version(created)
+	if id, _ = s.head(created); err != nil || id == "" || version == "" {
+		return nil // checkStore has reported it
 	}
-	id, meta := s.head(created)
-	version := meta.Version
 	const writers, rounds = 8, 25
 	for round := range rounds {
 		c.settle()
 		var wg sync.WaitGroup
 		start := make(chan struct{})
-		won := make([]string, writers)
+		won, versions := make([]bool, writers), make([]string, writers)
 		for i := range writers {
 			wg.Add(1)
 			go func() {
@@ -565,24 +937,25 @@ func checkCollision[T inmem.Resource](c *config, s subject[T]) []Finding {
 				s.relabel(next, fmt.Sprintf("kit round %d writer %d", round, i))
 				<-start
 				if stored, err := s.store.Replace(ctx, id, next, scim.ReplaceOptions{ExpectedVersion: version}); err == nil {
-					_, m := s.head(stored)
-					won[i] = m.Version
+					won[i], versions[i] = true, s.version(stored)
 				}
 			}()
 		}
 		close(start)
 		wg.Wait()
 		winners, next := 0, ""
-		for _, v := range won {
-			if v != "" {
-				winners, next = winners+1, v
+		for i, yes := range won {
+			if yes {
+				winners, next = winners+1, versions[i]
 			}
 		}
 		if winners != 1 {
 			return []Finding{{s.name + "/the version check and the write are one step",
 				fmt.Sprintf("%d writers called Replace with the same expected version at once and %d succeeded, want exactly 1: the store compares and then writes, and a write can slip in between", writers, winners)}}
 		}
-		version = next
+		if version = next; version == "" {
+			return nil // checkStore has reported it
+		}
 	}
 	return nil
 }
@@ -598,13 +971,20 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 	if typ == nil {
 		typ = scim.UserType()
 	}
-	// What a store is handed is its to change, so what the kit expects comes
-	// from a second copy
-	sent := fullUser(typ)
-	created, err := b.Users.Create(ctx, fullUser(typ))
+	user := func() *scim.User { // without an extension: checkState has them
+		d := full(typ, 1)
+		for key := range d {
+			if strings.HasPrefix(key, "urn:") && !required(typ, key) {
+				delete(d, key)
+			}
+		}
+		u, _ := doc.Users.To(d)
+		return u
+	}
+	sent := user()
+	created, err := b.Users.Create(ctx, user())
 	if err != nil || created == nil {
-		fail("create", "a user with every attribute the type holds: %v", err)
-		return out
+		return nil // checkState has reported it
 	}
 	c.settle()
 	got, err := b.Users.Get(ctx, created.ID, scim.GetOptions{})
@@ -615,10 +995,10 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 
 	// Passwords
 	if row := typ.Schema.Attr("password"); row != nil && row.Mutability != scim.ReadOnly {
-		page, _ := b.Users.List(ctx, scim.Query{StartIndex: 1, Count: 10})
+		page, _ := b.Users.List(ctx, scim.Query{StartIndex: 1, Count: pageSize(b.Users, 10)})
 		leaked := created.Password != "" || got.Password != ""
 		for _, u := range page.Resources {
-			leaked = leaked || u.Password != ""
+			leaked = leaked || u != nil && u.Password != ""
 		}
 		if leaked {
 			fail("a store returns no password", "Create, Get or List returned the password; the gateway discards it, and a hash returned here is one that a careless caller could store again")
@@ -646,72 +1026,6 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 		}
 	}
 
-	// A read with an empty projection returns everything the store was
-	// given and the type holds: the gateway writes back what it read, so a
-	// store that drops an attribute on read loses it at the next PATCH.
-	want, _ := doc.Users.From(sent)
-	have, err := doc.Users.From(got)
-	if err != nil {
-		fail("get", "the returned user cannot be read: %v", err)
-		return out
-	}
-	const advice = "(a store with columns needs one JSON column for scim.User.Extensions; a type that does not keep such data says so with DropUnregistered or by removing the attribute)"
-	for _, what := range missing(want, have) {
-		fail("a full read returns what was stored", "%s was given to Create and is not in what Get returns %s", what, advice)
-	}
-
-	// The same for Replace, on a user that has none of it yet; and then the
-	// other way: what the new state leaves out is gone. A PATCH that removes
-	// a title reaches the store as a user without one.
-	optional := func(key string) bool {
-		if strings.HasPrefix(key, "urn:") {
-			return !slices.ContainsFunc(typ.Extensions, func(e scim.SchemaExtension) bool { return e.Required && strings.EqualFold(e.Schema.ID, key) })
-		}
-		row, _, ok := typ.Lookup("", key, "")
-		// A store may have a default for active, where no value means true
-		return ok && !row.Required && row.Mutability == scim.ReadWrite && key != "active"
-	}
-	state := func(full bool) *scim.User {
-		d, _ := doc.Users.From(sent)
-		d["userName"] = "kit.replaced@example.com"
-		for key := range d {
-			if !full && optional(key) {
-				delete(d, key)
-			}
-		}
-		u, _ := doc.Users.To(d)
-		return u
-	}
-	if other, err := b.Users.Create(ctx, state(false)); err != nil {
-		fail("create", "a user with only what the type requires: %v", err)
-	} else {
-		for _, full := range []bool{true, false} {
-			if _, err := b.Users.Replace(ctx, other.ID, state(full), scim.ReplaceOptions{}); err != nil {
-				fail("replace", "%v", err)
-				break
-			}
-			c.settle()
-			got, err := b.Users.Get(ctx, other.ID, scim.GetOptions{})
-			if err != nil || got == nil {
-				fail("get", "%v", err)
-				break
-			}
-			have, _ := doc.Users.From(got)
-			if full {
-				want, _ := doc.Users.From(state(true))
-				for _, what := range missing(want, have) {
-					fail("a Replace stores the whole new state", "%s was given to Replace and is not in what Get returns %s", what, advice)
-				}
-				continue
-			}
-			for key := range have {
-				if key != "groups" && optional(key) {
-					fail("a Replace stores the whole new state", "%s is still there after a Replace with a user that has none: Replace takes the whole new state, not a change", key)
-				}
-			}
-		}
-	}
-
 	// A lookup compares as the schema's row says, and the row travels with
 	// the filter (Compare.Path.Attr.CaseExact): userName compares without
 	// case, externalId with it. A store that looks a userName up with its
@@ -729,7 +1043,7 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 			fail("list", "the kit's own filter: %v", err)
 			continue
 		}
-		q := scim.Query{Filter: f, StartIndex: 1, Count: 10}
+		q := scim.Query{Filter: f, StartIndex: 1, Count: pageSize(b.Users, 10)}
 		want, _ := inmem.List([]*scim.User{got}, q)
 		page, err := b.Users.List(ctx, q)
 		if errors.Is(err, scim.ErrInvalidFilter) {
@@ -740,48 +1054,6 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 		}
 	}
 	return out
-}
-
-// fullUser builds a user with a value for every attribute the type holds
-// as read-write, the registered enterprise extension, and, unless the type
-// drops such data, an extension nobody registered.
-func fullUser(t *scim.ResourceType) *scim.User {
-	u := &scim.User{UserName: "kit.full@example.com"}
-	text := map[string]*string{
-		"displayName": &u.DisplayName, "nickName": &u.NickName, "profileUrl": &u.ProfileURL, "title": &u.Title,
-		"userType": &u.UserType, "preferredLanguage": &u.PreferredLanguage, "locale": &u.Locale, "timezone": &u.Timezone,
-		"externalId": &u.ExternalID, "password": &u.Password,
-	}
-	for name, field := range text {
-		if row, _, ok := t.Lookup("", name, ""); ok && row.Mutability != scim.ReadOnly {
-			*field = "kit " + name
-		}
-	}
-	if writable(t, "active") {
-		u.Active = scim.Bool(false)
-	}
-	if writable(t, "name") {
-		u.Name = &scim.Name{GivenName: "Kit", FamilyName: "Full"}
-	}
-	if writable(t, "emails") {
-		u.Emails = []scim.Email{{Value: "kit.full@example.com", Type: "work", Primary: true}, {Value: "kit@home.example", Type: "home"}}
-	}
-	if writable(t, "phoneNumbers") {
-		u.PhoneNumbers = []scim.PhoneNumber{{Value: "+30 210 0000000", Type: "work"}}
-	}
-	if writable(t, "addresses") {
-		u.Addresses = []scim.Address{{Locality: "Athens", Country: "GR", Type: "work", Primary: true}}
-	}
-	if writable(t, "roles") {
-		u.Roles = []scim.Role{{Value: "kit-role"}}
-	}
-	if t.SchemaFor(scim.SchemaEnterpriseUser) != nil {
-		_ = u.SetEnterprise(&scim.EnterpriseUser{Department: "Kit", EmployeeNumber: "701984", Manager: &scim.Manager{Value: "kit-manager"}})
-	}
-	if !t.DropUnregistered {
-		_ = scim.SetExtension(&u.Extensions, "urn:scimtest:params:scim:schemas:extension:kit:2.0:User", json.RawMessage(`{"badge":9007199254740993}`))
-	}
-	return u
 }
 
 // checkGroups checks what only groups have when membership is part of the
@@ -796,53 +1068,23 @@ func checkGroups(c *config, b scim.Backend) (out []Finding) {
 	if typ == nil {
 		typ = scim.GroupType()
 	}
-	if !typ.DropUnregistered {
-		const urn = "urn:scimtest:params:scim:schemas:extension:kit:2.0:Group"
-		state := func(name, data string) *scim.Group {
-			g := &scim.Group{DisplayName: name}
-			_ = scim.SetExtension(&g.Extensions, urn, json.RawMessage(data))
-			return g
-		}
-		compare := func(check, id string, sent *scim.Group) {
-			c.settle()
-			got, err := b.Groups.Get(ctx, id, scim.GetOptions{})
-			if err != nil || got == nil {
-				fail("get", "%v", err)
-				return
-			}
-			want, _ := doc.Groups.From(sent)
-			have, _ := doc.Groups.From(got)
-			for _, what := range missing(want, have) {
-				fail(check, "%s was given to the store and is not in what Get returns (a store with columns needs one JSON column for scim.Group.Extensions; a type that does not keep such data says so with DropUnregistered)", what)
-			}
-		}
-		created, err := b.Groups.Create(ctx, state("Kit Extension", `{"cost":9007199254740993}`))
-		if err != nil || created == nil {
-			fail("create", "a group with an extension: %v", err)
-			return out
-		}
-		compare("a full read returns what was stored", created.ID, state("Kit Extension", `{"cost":9007199254740993}`))
-		if _, err := b.Groups.Replace(ctx, created.ID, state("Kit Extension Again", `{"cost":1}`), scim.ReplaceOptions{}); err != nil {
-			fail("replace", "%v", err)
-		} else {
-			compare("a Replace stores the whole new state", created.ID, state("Kit Extension Again", `{"cost":1}`))
-		}
-	}
 	if !writable(typ, "members") {
 		return out
 	}
-	created, err := b.Groups.Create(ctx, &scim.Group{DisplayName: "Kit With Members", Members: []scim.MemberRef{{Value: "kit-m1", Display: "One"}, {Value: "kit-m2"}}})
-	if err != nil {
-		fail("create", "%v", err)
+	group := groupSubject(b).make(1)
+	group.Members = []scim.MemberRef{{Value: "kit-m1", Display: "One"}, {Value: "kit-m2"}}
+	created, err := b.Groups.Create(ctx, group)
+	if err != nil || created == nil {
+		fail("create", "a group with members: (%v, %v)", created != nil, err)
 		return out
 	}
 	c.settle()
-	if got, err := b.Groups.Get(ctx, created.ID, scim.GetOptions{}); err != nil || len(got.Members) != 2 {
-		fail("create stores the members a group arrives with", "a group created with 2 members has %d (%v)", len(got.Members), err)
+	if got, err := b.Groups.Get(ctx, created.ID, scim.GetOptions{}); err != nil || got == nil || len(got.Members) != 2 {
+		fail("create stores the members a group arrives with", "a group created with 2 members does not have them (%v)", err)
 	}
 	// The response does not want the members; the filter needs them
 	f, _ := scim.ParseFilter(`members.value eq "kit-m2"`, scim.ParseOptions{Type: typ})
-	page, err := b.Groups.List(ctx, scim.Query{Filter: f, StartIndex: 1, Count: 10, Attributes: scim.Except("members")})
+	page, err := b.Groups.List(ctx, scim.Query{Filter: f, StartIndex: 1, Count: pageSize(b.Groups, 10), Attributes: scim.Except("members")})
 	if !errors.Is(err, scim.ErrInvalidFilter) && (err != nil || page.Total != 1) {
 		fail("a filter sees attributes the response leaves out", `members.value eq "kit-m2" with excludedAttributes=members matched %d groups, want 1 (%v): the store skipped the members and then filtered on them; ask Query.Needs`, page.Total, err)
 	}
@@ -852,10 +1094,15 @@ func checkGroups(c *config, b scim.Backend) (out []Finding) {
 // checkWritePath runs the gateway's PATCH over the backend, as two
 // processes would: two services, so two queues, share the one store. Eight
 // requests add one member each to the same group at the same time. Every
-// request that reports success must find its member in the group.
+// request that reports success must find its member in the group. A store
+// that declares NoVersions promises that inside one process only, so there
+// it is one.
 func checkWritePath(c *config, b scim.Backend) (out []Finding) {
 	ctx := context.Background()
 	replicas := [2]*service.Service{service.New(service.Options{}), service.New(service.Options{})}
+	if b.Groups.Capabilities().NoVersions {
+		replicas[1] = replicas[0]
+	}
 	kinds := [2]*service.Kind{}
 	for i := range replicas {
 		for _, kind := range service.Kinds(b, "kit") {
@@ -867,7 +1114,7 @@ func checkWritePath(c *config, b scim.Backend) (out []Finding) {
 	if row, _, ok := kinds[0].Type.Lookup("", "members", ""); !ok || row.Mutability != scim.ReadWrite {
 		return nil
 	}
-	created, err := replicas[0].Create(ctx, kinds[0], map[string]any{"displayName": "Kit Write Path"})
+	created, err := replicas[0].Create(ctx, kinds[0], writePathGroup(kinds[0].Type))
 	if err != nil {
 		return []Finding{{"Group/write path", "create: " + err.Error()}}
 	}
@@ -908,30 +1155,39 @@ func checkWritePath(c *config, b scim.Backend) (out []Finding) {
 	return out
 }
 
+func writePathGroup(t *scim.ResourceType) map[string]any {
+	d := minimal(t, 1)
+	d["displayName"] = "Kit Write Path"
+	delete(d, "members")
+	return d
+}
+
 // checkMembers checks a member store.
 func checkMembers(c *config, b scim.Backend) (out []Finding) {
 	ctx := context.Background()
 	fail := func(check, format string, args ...any) {
 		out = append(out, Finding{"Members/" + check, fmt.Sprintf(format, args...)})
 	}
-	g, err := b.Groups.Create(ctx, &scim.Group{DisplayName: "Kit Members"})
-	other, err2 := b.Groups.Create(ctx, &scim.Group{DisplayName: "Kit Members Other"})
-	if err != nil || err2 != nil {
+	group := groupSubject(b).make
+	g, err := b.Groups.Create(ctx, group(1))
+	other, err2 := b.Groups.Create(ctx, group(2))
+	versions := !b.Groups.Capabilities().NoVersions
+	if err != nil || err2 != nil || g == nil || other == nil || g.Meta == nil {
 		fail("create", "%v %v", err, err2)
 		return out
 	}
 	read := func() *scim.Group {
 		c.settle()
 		got, err := b.Groups.Get(ctx, g.ID, scim.GetOptions{})
-		if err != nil {
-			fail("get", "%v", err)
+		if err != nil || got == nil || got.Meta == nil {
+			fail("get", "a group with its meta: %v", err)
 			return &scim.Group{Meta: &scim.Meta{}}
 		}
 		return got
 	}
 	change := func(check string, mc scim.MemberChange, want int) *scim.Group {
 		after, err := b.Members.ChangeMembers(ctx, g.ID, mc)
-		if err != nil || after == nil || after.Meta == nil || after.Meta.Version == "" {
+		if err != nil || after == nil || after.Meta == nil || versions && after.Meta.Version == "" {
 			fail(check, "ChangeMembers returned (%v, %v); it must return the group with its version", after != nil, err)
 			return read()
 		}
@@ -942,7 +1198,7 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 	}
 	a, second := scim.MemberRef{Value: "kit-a", Display: "A as first stored"}, scim.MemberRef{Value: "kit-b"}
 	v1 := change("add", scim.MemberChange{Add: []scim.MemberRef{a, second}}, 2)
-	if v1.Meta.Version == g.Meta.Version {
+	if versions && v1.Meta.Version == g.Meta.Version {
 		fail("a change of members changes the version", "version stayed %q", v1.Meta.Version)
 	}
 
@@ -972,7 +1228,9 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 	change("remove", scim.MemberChange{Remove: []string{"kit-a", "0015000000aBcde"}}, 1)
 	v2 := change("replace all", scim.MemberChange{ReplaceAll: true, Add: []scim.MemberRef{a, second, {Value: "kit-c"}}}, 3)
 
-	if _, err := b.Members.ChangeMembers(ctx, g.ID, scim.MemberChange{Add: []scim.MemberRef{{Value: "kit-d"}}, ExpectedVersion: v1.Meta.Version}); !errors.Is(err, scim.ErrVersionMismatch) {
+	if !versions {
+		// nothing to compare
+	} else if _, err := b.Members.ChangeMembers(ctx, g.ID, scim.MemberChange{Add: []scim.MemberRef{{Value: "kit-d"}}, ExpectedVersion: v1.Meta.Version}); !errors.Is(err, scim.ErrVersionMismatch) {
 		fail("the expected version is compared", "a stale version returned %v", err)
 	} else if got := read(); len(got.Members) != 3 || got.Meta.Version != v2.Meta.Version {
 		fail("a refused change has no effect", "after a change with a stale version the group has %d members at version %q", len(got.Members), got.Meta.Version)
@@ -984,7 +1242,8 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 	// unique group names must refuse this name, and then must not have
 	// added the member either.
 	count := 3
-	clash := scim.MemberChange{Attributes: &scim.Group{DisplayName: other.DisplayName}, Add: []scim.MemberRef{{Value: "kit-e"}}}
+	named := func(name string) *scim.Group { r := group(1); r.DisplayName = name; return r }
+	clash := scim.MemberChange{Attributes: named(other.DisplayName), Add: []scim.MemberRef{{Value: "kit-e"}}}
 	switch _, err := b.Members.ChangeMembers(ctx, g.ID, clash); {
 	case err == nil:
 		count = 4 // names are not unique here: the whole change was applied
@@ -994,12 +1253,14 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 	if got := read(); len(got.Members) != count {
 		fail("attributes and members change in one atomic step", "the group has %d members, want %d", len(got.Members), count)
 	}
-	renamed := change("attributes and members together", scim.MemberChange{Attributes: &scim.Group{DisplayName: "Kit Members Renamed"}, Remove: []string{"kit-c"}}, count-1)
+	renamed := change("attributes and members together", scim.MemberChange{Attributes: named("Kit Members Renamed"), Remove: []string{"kit-c"}}, count-1)
 	if renamed.DisplayName != "Kit Members Renamed" {
 		fail("attributes and members together", "displayName is %q", renamed.DisplayName)
 	}
 	// Replace on the group store leaves the membership alone
-	if _, err := b.Groups.Replace(ctx, g.ID, &scim.Group{DisplayName: "Kit Members Again", Members: []scim.MemberRef{{Value: "kit-ignored"}}}, scim.ReplaceOptions{}); err != nil {
+	next := named("Kit Members Again")
+	next.Members = []scim.MemberRef{{Value: "kit-ignored"}}
+	if _, err := b.Groups.Replace(ctx, g.ID, next, scim.ReplaceOptions{}); err != nil {
 		fail("replace", "%v", err)
 	} else if got := read(); len(got.Members) != count-1 {
 		fail("Replace leaves the membership as it is", "after a Replace the group has %d members, want %d", len(got.Members), count-1)
