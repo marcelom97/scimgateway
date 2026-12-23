@@ -5,11 +5,13 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +31,31 @@ import (
 
 type users = scim.Store[scim.User]
 type groups = scim.Store[scim.Group]
+
+// numericVersions does what WHERE version = $2::bigint does with a text that
+// is no such number
+type numericVersions struct{ users }
+
+func readVersion(v string) error {
+	if _, err := strconv.ParseInt(v, 10, 64); v != "" && err != nil {
+		return errors.New("invalid input syntax for type bigint")
+	}
+	return nil
+}
+
+func (b numericVersions) Replace(ctx context.Context, id string, u *scim.User, o scim.ReplaceOptions) (*scim.User, error) {
+	if err := readVersion(o.ExpectedVersion); err != nil {
+		return nil, err
+	}
+	return b.users.Replace(ctx, id, u, o)
+}
+
+func (b numericVersions) Delete(ctx context.Context, id string, o scim.DeleteOptions) error {
+	if err := readVersion(o.ExpectedVersion); err != nil {
+		return err
+	}
+	return b.users.Delete(ctx, id, o)
+}
 
 // ignoresVersion writes whatever the expected version is
 type ignoresVersion struct{ users }
@@ -377,6 +404,10 @@ func (m brokenMembers) ChangeMembers(ctx context.Context, id string, c scim.Memb
 		if c.Attributes == nil {
 			c.Attributes = &scim.Group{DisplayName: cur.DisplayName, ExternalID: cur.ExternalID}
 		}
+	case "numeric versions":
+		if err := readVersion(c.ExpectedVersion); err != nil {
+			return nil, err
+		}
 	case "upserts": // ON CONFLICT DO UPDATE
 		var again []string
 		for _, add := range c.Add {
@@ -447,6 +478,8 @@ func TestTheKitCatchesEveryMutant(t *testing.T) {
 	}{
 		{"Replace ignores the expected version", usersOf(func(b users) users { return ignoresVersion{b} }), "User/replace compares the version", nil},
 		{"Delete ignores the expected version", usersOf(func(b users) users { return ignoresVersion{b} }), "User/delete compares the version", nil},
+		{"cannot read a version it did not give out", usersOf(func(b users) users { return numericVersions{b} }), "User/an expected version can be any text", nil},
+		{"members: cannot read a version it did not give out", membersOf("numeric versions"), "Members/an expected version can be any text", nil},
 		{"users: compares the version, then writes, in two steps", usersOf(func(b users) users { return twoSteps[scim.User]{b, userVersion} }), "User/the version check and the write are one step", nil},
 		{"groups: compares the version, then writes, in two steps", groupsOf(func(b groups) groups { return twoSteps[scim.Group]{b, groupVersion} }), "Group/the version check and the write are one step", nil},
 		{"stores a write it then refuses", usersOf(func(b users) users { return writesThenRefuses{b} }), "User/a refused write has no effect", nil},
@@ -1186,4 +1219,257 @@ func reports(t *testing.T, name string, wrong func(users) users) {
 		}
 	}
 	t.Errorf("%s: the kit did not notice; it reported %v", name, findings)
+}
+
+// stored answers filters from resources whose texts were changed: what a
+// store does that keeps or compares them in another form
+type stored struct {
+	users
+	text func(key, s string) string    // the text as the store has it
+	node func(scim.Filter) scim.Filter // the filter as the store asks it
+}
+
+func (m stored) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
+	if q.Filter == nil {
+		return m.users.List(ctx, q)
+	}
+	all, err := m.users.List(ctx, scim.Query{StartIndex: 1, Count: 1000})
+	if err != nil {
+		return all, err
+	}
+	byID, changed := map[string]*scim.User{}, make([]*scim.User, len(all.Resources))
+	for i, u := range all.Resources {
+		var d map[string]any
+		data, _ := json.Marshal(u)
+		_ = json.Unmarshal(data, &d)
+		data, _ = json.Marshal(m.walk("", d))
+		byID[u.ID], changed[i] = u, &scim.User{}
+		if err := json.Unmarshal(data, changed[i]); err != nil {
+			return all, err
+		}
+	}
+	if m.node != nil {
+		q.Filter = rewrites{node: m.node}.rewrite(q.Filter)
+	}
+	page, err := inmem.List(changed, q)
+	for i, u := range page.Resources {
+		page.Resources[i] = byID[u.ID]
+	}
+	return page, err
+}
+
+func (m stored) walk(key string, v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, inside := range x {
+			if k != "id" && k != "externalId" && k != "meta" && k != "schemas" {
+				x[k] = m.walk(k, inside)
+			}
+		}
+	case []any:
+		for i := range x {
+			x[i] = m.walk(key, x[i])
+		}
+	case string:
+		return m.text(key, x)
+	}
+	return v
+}
+
+// What a store gets wrong only when the data has it: letters that are not
+// ASCII, empty texts, and values of a list without all their parts
+func TestTheKitHasTheDataForWrongFilters(t *testing.T) {
+	plain := func(name string) bool {
+		return slices.Contains([]string{"userName", "displayName", "nickName", "title", "userType"}, name)
+	}
+	lower := func(s string) string { // SQLite's lower, and COLLATE NOCASE
+		return strings.Map(func(r rune) rune {
+			if 'A' <= r && r <= 'Z' {
+				return r + 'a' - 'A'
+			}
+			return r
+		}, s)
+	}
+	for name, only := range map[string]func(string) bool{
+		"case is folded for ASCII letters alone":         plain,
+		"the same, for title alone":                      func(name string) bool { return name == "title" },
+		"the same, for the parts of a list and the name": func(name string) bool { return name == "display" || name == "familyName" },
+	} {
+		reports(t, name, func(b users) users {
+			return stored{b, func(key, s string) string {
+				if only(key) {
+					return lower(s)
+				}
+				return s
+			}, func(f scim.Filter) scim.Filter {
+				if c, ok := f.(scim.Compare); ok {
+					if text, ok := c.Value.(string); ok && (only(c.Path.Name) || only(c.Path.Sub)) {
+						c.Path.Attr.CaseExact, c.Path.SubAttr.CaseExact, c.Value = true, true, lower(text)
+					}
+					return c
+				}
+				return f
+			}}
+		})
+	}
+	for name, only := range map[string]func(string) bool{
+		"an empty text is a value":                 func(string) bool { return true },
+		"an empty text in an extension is a value": func(key string) bool { return key == "department" },
+	} {
+		reports(t, name, func(b users) users {
+			return stored{users: b, text: func(key, s string) string {
+				if s == "" && only(key) {
+					return "\u0001"
+				}
+				return s
+			}}
+		})
+	}
+	inside := func(change func(scim.Filter) scim.Filter) func(scim.Filter) scim.Filter {
+		return func(f scim.Filter) scim.Filter {
+			if v, ok := f.(scim.ValuePath); ok {
+				v.Where = rewrites{node: change}.rewrite(v.Where)
+				return v
+			}
+			return f
+		}
+	}
+	for name, node := range map[string]func(scim.Filter) scim.Filter{
+		"in a value path, ne does not match a missing part": inside(func(f scim.Filter) scim.Filter {
+			if c, ok := f.(scim.Compare); ok && c.Op == scim.OpNe && c.Value != nil {
+				return scim.And{Left: c, Right: scim.Present{Path: c.Path}}
+			}
+			return f
+		}),
+		"in a value path, not does not match a missing part": inside(func(f scim.Filter) scim.Filter {
+			if n, ok := f.(scim.Not); ok {
+				if c, ok := n.Term.(scim.Compare); ok && c.Value != nil {
+					return scim.And{Left: n, Right: scim.Present{Path: c.Path}}
+				}
+			}
+			return f
+		}),
+	} {
+		reports(t, name, func(b users) users { return rewrites{b, node} })
+	}
+}
+
+type groupRewrites struct {
+	groups
+	node func(scim.Filter) scim.Filter
+}
+
+func (m groupRewrites) List(ctx context.Context, q scim.Query) (scim.Page[scim.Group], error) {
+	if q.Filter != nil {
+		q.Filter = rewrites{node: m.node}.rewrite(q.Filter)
+	}
+	return m.groups.List(ctx, q)
+}
+
+// A store that keeps members apart answers filters on them too
+func TestTheKitCatchesWrongMemberFilters(t *testing.T) {
+	members := func(change func(scim.Compare) scim.Filter) func(scim.Filter) scim.Filter {
+		return func(f scim.Filter) scim.Filter {
+			if c, ok := f.(scim.Compare); ok && c.Path.Name == "members" && c.Value != nil {
+				return change(c)
+			}
+			return f
+		}
+	}
+	for name, node := range map[string]func(scim.Filter) scim.Filter{
+		"ne asks for any other member": members(func(c scim.Compare) scim.Filter {
+			if c.Op == scim.OpNe {
+				return scim.ValuePath{Path: scim.AttrPath{Name: c.Path.Name, Attr: c.Path.Attr}, Where: c}
+			}
+			return c
+		}),
+		"members compare without case": members(func(c scim.Compare) scim.Filter {
+			c.Path.Attr.CaseExact, c.Path.SubAttr.CaseExact = false, false
+			return c
+		}),
+		"co is eq": members(func(c scim.Compare) scim.Filter {
+			if c.Op == scim.OpCo {
+				c.Op = scim.OpEq
+			}
+			return c
+		}),
+	} {
+		for kind, open := range map[string]func() scim.Backend{
+			"members in the group": func() scim.Backend { return scimtest.NewMemoryBackend().Backend() },
+			"members apart":        func() scim.Backend { return sqlish.Open().For("acme") },
+		} {
+			findings := scimtest.Check(func() scim.Backend {
+				b := open()
+				b.Groups = groupRewrites{b.Groups, node}
+				return b
+			}, scimtest.WithoutPasswordCheck())
+			if !slices.ContainsFunc(findings, func(f scimtest.Finding) bool { return f.Check == "Group/every filter is answered exactly or refused" }) {
+				t.Errorf("%s, %s: the kit did not notice; it reported %v", kind, name, findings)
+			}
+		}
+	}
+}
+
+// refusesToDeleteMembers has a foreign key without ON DELETE
+type refusesToDeleteMembers struct {
+	users
+	groups groups
+}
+
+func (m refusesToDeleteMembers) Delete(ctx context.Context, id string, o scim.DeleteOptions) error {
+	page, err := m.groups.List(ctx, scim.Query{StartIndex: 1, Count: 1000})
+	if err != nil {
+		return err
+	}
+	for _, g := range page.Resources {
+		if slices.ContainsFunc(g.Members, func(r scim.MemberRef) bool { return r.Value == id }) {
+			return errors.New("violates a foreign key constraint")
+		}
+	}
+	return m.users.Delete(ctx, id, o)
+}
+
+func TestTheKitDeletesAUserWhoIsInAGroup(t *testing.T) {
+	findings := scimtest.Check(func() scim.Backend {
+		b := scimtest.NewMemoryBackend().Backend()
+		b.Users = refusesToDeleteMembers{b.Users, b.Groups}
+		return b
+	}, scimtest.WithoutPasswordCheck())
+	if !slices.ContainsFunc(findings, func(f scimtest.Finding) bool { return f.Check == "User/a user who is in a group can be deleted" }) {
+		t.Errorf("the kit did not notice; it reported %v", findings)
+	}
+}
+
+// ownOrder lists by id, from the last to the first, in short pages
+type ownOrder struct {
+	users
+	most int
+}
+
+func (m ownOrder) Capabilities() scim.Capabilities {
+	c := m.users.Capabilities()
+	c.MaxCount, c.Sort = m.most, false
+	return c
+}
+
+func (m ownOrder) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
+	all, err := m.users.List(ctx, scim.Query{Filter: q.Filter, StartIndex: 1, Count: 1000})
+	if err != nil {
+		return all, err
+	}
+	slices.SortFunc(all.Resources, func(a, b *scim.User) int { return strings.Compare(b.ID, a.ID) })
+	from := min(max(q.StartIndex-1, 0), len(all.Resources))
+	all.Resources = all.Resources[from:min(from+q.Count, len(all.Resources))]
+	return all, nil
+}
+
+func TestTheKitTakesAnyOrder(t *testing.T) {
+	for _, most := range []int{0, 1, 3} {
+		findings := scimtest.Check(func() scim.Backend {
+			return scim.Backend{Users: ownOrder{scimtest.NewMemoryBackend().Users, most}}
+		}, scimtest.WithoutPasswordCheck())
+		if len(findings) > 0 {
+			t.Errorf("MaxCount %d: %v", most, findings)
+		}
+	}
 }

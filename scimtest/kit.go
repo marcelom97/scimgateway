@@ -194,8 +194,11 @@ func checkDeletedMember(c *config, b scim.Backend) []Finding {
 	}
 	c.settle()
 	before, err := b.Groups.Get(ctx, created.ID, scim.GetOptions{})
-	if err != nil || before == nil || b.Users.Delete(ctx, u.ID, scim.DeleteOptions{}) != nil {
+	if err != nil || before == nil {
 		return nil
+	}
+	if err := b.Users.Delete(ctx, u.ID, scim.DeleteOptions{}); err != nil {
+		return []Finding{{"User/a user who is in a group can be deleted", fmt.Sprintf("Delete returned %v: no client takes a user out of the groups first", err)}}
 	}
 	c.settle()
 	after, err := b.Groups.Get(ctx, created.ID, scim.GetOptions{})
@@ -218,6 +221,7 @@ type subject[T inmem.Resource] struct {
 	codec   doc.Codec[T]
 	make    func(n int) *T // a new resource with what the type requires; different n, different values
 	full    func(n int) doc.Doc
+	whole   func(n int) doc.Doc // full, and the members also when Replace leaves them alone
 	head    func(*T) (id string, meta *scim.Meta)
 	label   func(*T) string    // a value the kit changes and reads back
 	relabel func(*T, string)   // sets it
@@ -427,7 +431,8 @@ func userSubject(b scim.Backend) subject[scim.User] {
 	}
 	return subject[scim.User]{
 		name: "User", store: b.Users, typ: typ, codec: doc.Users, text: field.name, unique: "userName",
-		full: func(n int) doc.Doc { return full(typ, n) },
+		full:  func(n int) doc.Doc { return full(typ, n) },
+		whole: func(n int) doc.Doc { return full(typ, n) },
 		make: func(n int) *scim.User {
 			u, _ := doc.Users.To(minimal(typ, n))
 			u.UserName = fmt.Sprintf("kit.user%d@example.com", n)
@@ -459,13 +464,17 @@ func groupSubject(b scim.Backend) subject[scim.Group] {
 	if typ == nil {
 		typ = scim.GroupType()
 	}
+	whole := func(n int) doc.Doc {
+		d := full(typ, n)
+		if d["members"] != nil {
+			d["members"] = []any{map[string]any{"value": fmt.Sprintf("kit-m%d", n)}, map[string]any{"value": fmt.Sprintf("kit-m%d", n+1)}}
+		}
+		return d
+	}
 	s := subject[scim.Group]{
-		name: "Group", store: b.Groups, typ: typ, codec: doc.Groups, text: "displayName",
+		name: "Group", store: b.Groups, typ: typ, codec: doc.Groups, text: "displayName", whole: whole,
 		full: func(n int) doc.Doc {
-			d := full(typ, n)
-			if d["members"] != nil {
-				d["members"] = []any{map[string]any{"value": "kit-m1"}, map[string]any{"value": "kit-m2"}}
-			}
+			d := whole(n)
 			if b.Members != nil {
 				delete(d, "members") // Replace leaves them alone
 			}
@@ -598,6 +607,15 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 		}
 		if err := s.store.Delete(ctx, id, scim.DeleteOptions{ExpectedVersion: meta.Version}); !errors.Is(err, scim.ErrVersionMismatch) {
 			fail("delete compares the version", "a Delete with a stale version returned %v", err)
+		}
+		for _, foreign := range foreignVersions {
+			_, err := s.store.Replace(ctx, id, labelled("kit foreign writer"), scim.ReplaceOptions{ExpectedVersion: foreign})
+			if !errors.Is(err, scim.ErrVersionMismatch) {
+				fail("an expected version can be any text", "a Replace that expects version %q returned %v; a client can write any ETag into If-Match", foreign, err)
+			}
+			if err := s.store.Delete(ctx, id, scim.DeleteOptions{ExpectedVersion: foreign}); !errors.Is(err, scim.ErrVersionMismatch) {
+				fail("an expected version can be any text", "a Delete that expects version %q returned %v; a client can write any ETag into If-Match", foreign, err)
+			}
 		}
 	}
 
@@ -835,6 +853,10 @@ func memberIDs(list any) []string {
 }
 
 const advice = "(a store with columns needs one JSON column for Extensions; a type that does not keep such data says so with DropUnregistered or by removing the attribute)"
+
+// foreignVersions are versions no store gave out: a word, the hash a client
+// kept from v1, and a number that is too large for a database's integer
+var foreignVersions = []string{"kit-foreign", "9f86d081884c7d65", "99999999999999999999"}
 
 // checkState checks that what a store is given is what it stores. A read
 // with an empty projection returns everything the store was given and the
@@ -1355,6 +1377,14 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 		fail("the expected version is compared", "a stale version returned %v", err)
 	} else if got := read(); len(got.Members) != 3 || got.Meta.Version != v2.Meta.Version {
 		fail("a refused change has no effect", "after a change with a stale version the group has %d members at version %q", len(got.Members), got.Meta.Version)
+	}
+	for _, foreign := range foreignVersions {
+		if !versions {
+			break
+		}
+		if _, err := b.Members.ChangeMembers(ctx, g.ID, scim.MemberChange{Add: []scim.MemberRef{{Value: "kit-d"}}, ExpectedVersion: foreign}); !errors.Is(err, scim.ErrVersionMismatch) {
+			fail("an expected version can be any text", "a change that expects version %q returned %v; a client can write any ETag into If-Match", foreign, err)
+		}
 	}
 	if _, err := b.Members.ChangeMembers(ctx, "kit-no-such-group", scim.MemberChange{Add: []scim.MemberRef{a}}); !errors.Is(err, scim.ErrNotFound) {
 		fail("a missing group is ErrNotFound", "got %v", err)

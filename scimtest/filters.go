@@ -22,16 +22,29 @@ import (
 // gives a meaning, and a page of a filtered list. The expected answer is
 // the gateway's own engine over all resources. A store may refuse a filter;
 // it may not answer another one.
+//
+// Case is asked with letters that have two forms, É and é. The few with more,
+// such as the long s, which is an s to scim.Fold and to no database, are not.
 func checkFilters[T inmem.Resource](c *config, s subject[T]) []Finding {
 	ctx := context.Background()
 	check := s.name + "/every filter is answered exactly or refused"
-	first, second := s.linked(ctx, s.full(1), 11), s.linked(ctx, s.full(2), 12)
-	bare, _ := s.codec.From(s.make(3))
-	states := []doc.Doc{twoValues(s.typ, first, s.full(4)), otherCase(s.typ, second), bare}
-	for _, d := range states {
+	first, second := s.linked(ctx, s.whole(1), 11), s.linked(ctx, s.whole(2), 12)
+	bare := func(n int) doc.Doc { d, _ := s.codec.From(s.make(n)); return d }
+	states := []doc.Doc{twoValues(s.typ, first, s.whole(4)), otherCase(s.typ, second), bare(3)}
+	needed := len(states) // a store may have a rule against the others
+	states = append(states, emptyLists(s.typ, bare(5)), emptyExtensions(s.typ, bare(6)))
+	if s.unique == "userName" {
+		accented := bare(7)
+		accented["userName"] = "KIT.JOSÉ7@EXAMPLE.COM"
+		states = append(states, accented)
+	}
+	for i, d := range states {
 		r, err := s.codec.To(d)
 		if err == nil {
 			_, err = s.store.Create(ctx, r)
+		}
+		if i >= needed && errors.Is(err, scim.ErrInvalidValue) {
+			continue
 		}
 		if err != nil {
 			return []Finding{{check, "the kit could not create what it wants to look for: " + err.Error()}}
@@ -54,21 +67,21 @@ func checkFilters[T inmem.Resource](c *config, s subject[T]) []Finding {
 			continue // the gateway refuses it before a store sees it
 		}
 		q := scim.Query{Filter: f, StartIndex: 1, Count: s.size(100)}
-		at, total := query.List(docs, q)
-		want := scim.Page[T]{Total: total}
-		for _, i := range at {
-			want.Resources = append(want.Resources, all[i])
+		at, total := query.List(docs, scim.Query{Filter: f, StartIndex: 1, Count: len(docs)})
+		matches := make([]*T, len(at))
+		for i, n := range at {
+			matches[i] = all[n]
 		}
 		got, err := s.store.List(ctx, q)
 		if errors.Is(err, scim.ErrInvalidFilter) {
 			continue
 		}
-		a, b := s.ids(want.Resources), s.ids(got.Resources)
-		order := slices.Clone(b)
-		slices.Sort(a)
-		slices.Sort(b)
-		if err != nil || got.Total != want.Total || !slices.Equal(a, b) {
-			wrong = append(wrong, fmt.Sprintf("%s: %d resources, total %d, want %d (%v)", text, len(got.Resources), got.Total, want.Total, err))
+		// Which of them are on the page is the store's: it has its own order
+		want, order := s.ids(matches), s.ids(got.Resources)
+		stray := slices.DeleteFunc(slices.Clone(order), func(id string) bool { return slices.Contains(want, id) })
+		distinct := slices.Compact(slices.Sorted(slices.Values(order)))
+		if err != nil || got.Total != total || len(order) != min(total, q.Count) || len(stray) > 0 || len(distinct) != len(order) {
+			wrong = append(wrong, fmt.Sprintf("%s: %d resources, %d of them wrong, total %d, want %d (%v)", text, len(order), len(stray), got.Total, total, err))
 			continue
 		}
 		if len(order) < 2 {
@@ -76,8 +89,8 @@ func checkFilters[T inmem.Resource](c *config, s subject[T]) []Finding {
 		}
 		q.StartIndex, q.Count = 2, 1
 		page, err := s.store.List(ctx, q)
-		if err != nil || page.Total != want.Total || !slices.Equal(s.ids(page.Resources), order[1:2]) {
-			wrong = append(wrong, fmt.Sprintf("%s: the second of its %d resources, asked for alone, is %v with total %d, and in the whole list %v (%v)", text, want.Total, s.ids(page.Resources), page.Total, order[1:2], err))
+		if err != nil || page.Total != total || !slices.Equal(s.ids(page.Resources), order[1:2]) {
+			wrong = append(wrong, fmt.Sprintf("%s: the second of its %d resources, asked for alone, is %v with total %d, and in the whole list %v (%v)", text, total, s.ids(page.Resources), page.Total, order[1:2], err))
 		}
 	}
 	if len(wrong) == 0 {
@@ -112,16 +125,77 @@ func twoValues(t *scim.ResourceType, d, more doc.Doc) doc.Doc {
 	return out
 }
 
-// otherCase turns the case of the text attributes that compare without it
-// around, where any text will do
+// otherCase turns the case of the texts that compare without it around,
+// where any text will do, and takes the type from the values of lists
 func otherCase(t *scim.ResourceType, d doc.Doc) doc.Doc {
 	out := d.Clone()
-	for _, a := range t.Schema.Attributes {
-		if text, ok := out[a.Name].(string); ok && a.Type == scim.String && !a.CaseExact && len(a.CanonicalValues) == 0 && samples[a.Name] == "" {
-			out[a.Name] = swapCase(text + " é") // lower in SQLite, and in some locales, knows ASCII alone
+	var turn func(prefix string, rows []*scim.Attribute, in map[string]any)
+	turn = func(prefix string, rows []*scim.Attribute, in map[string]any) {
+		for _, a := range rows {
+			path := prefix + a.Name
+			list, many := in[a.Name].([]any)
+			if !many {
+				list = []any{in[a.Name]}
+			}
+			for i, v := range list {
+				switch x := v.(type) {
+				case string:
+					if a.Type == scim.String && !a.CaseExact && len(a.CanonicalValues) == 0 && samples[path] == "" && path != "manager.value" {
+						list[i] = swapCase(x + " é") // lower in SQLite, and in some locales, knows ASCII alone
+					}
+				case map[string]any:
+					turn(path+".", a.SubAttributes, x)
+					if kind := a.Sub("type"); many && kind != nil && !kind.Required {
+						delete(x, "type")
+					}
+				}
+			}
+			if !many && list[0] != nil {
+				in[a.Name] = list[0]
+			}
+		}
+	}
+	turn("", t.Schema.Attributes, out)
+	for _, e := range t.Extensions {
+		if inside, ok := out[e.Schema.ID].(map[string]any); ok {
+			turn("", e.Schema.Attributes, inside)
 		}
 	}
 	return out
+}
+
+// emptyLists gives each list one value whose text is empty, which is no
+// value to a filter
+func emptyLists(t *scim.ResourceType, d doc.Doc) doc.Doc {
+	for _, a := range t.Schema.Attributes {
+		value, kind := a.Sub("value"), a.Sub("type")
+		if !a.MultiValued || a.Mutability != scim.ReadWrite || value == nil || value.Mutability != scim.ReadWrite || value.Required {
+			continue
+		}
+		one := map[string]any{"value": ""}
+		if kind != nil && len(kind.CanonicalValues) > 0 {
+			one["type"] = kind.CanonicalValues[0]
+		}
+		d[a.Name] = []any{one}
+	}
+	return d
+}
+
+// emptyExtensions does the same for the texts of extensions. The codec
+// leaves an empty text of the core schema out.
+func emptyExtensions(t *scim.ResourceType, d doc.Doc) doc.Doc {
+	for _, e := range t.Extensions {
+		inside := map[string]any{}
+		for _, a := range e.Schema.Attributes {
+			if a.Type == scim.String && !a.MultiValued && !a.Required && a.Mutability == scim.ReadWrite {
+				inside[a.Name] = ""
+			}
+		}
+		if d[e.Schema.ID] == nil && len(inside) > 0 {
+			d[e.Schema.ID] = inside
+		}
+	}
+	return d
 }
 
 func swapCase(s string) string {
@@ -177,13 +251,25 @@ func filterMatrix(t *scim.ResourceType, docs []doc.Doc) (filters []string) {
 		if len(values) == 0 {
 			values = []string{"kit"}
 		}
-		if v := values[0]; !thorough && a.Type != scim.DateTime {
-			both(path + " eq " + quote(v))
-			add("%s ne %s", path, quote(swapCase(v)))
-			add("%s co %s", path, quote(v))
+		some := func(n int) []string { // the first, and one with a letter that is not ASCII
+			out := slices.Clone(values[:min(len(values), n)])
+			for _, v := range values[len(out):] {
+				if strings.ContainsFunc(v, func(r rune) bool { return r > unicode.MaxASCII }) {
+					return append(out, v)
+				}
+			}
+			return out
+		}
+		if !thorough && a.Type != scim.DateTime {
+			for _, v := range some(1) {
+				both(path + " eq " + quote(v))
+				add("%s eq %s", path, quote(swapCase(v)))
+				add("%s ne %s", path, quote(swapCase(v)))
+				add("%s co %s", path, quote(v))
+			}
 			return
 		}
-		for _, v := range values[:min(len(values), 2)] {
+		for _, v := range some(2) {
 			for _, op := range []string{"eq", "ne", "gt", "ge", "lt", "le"} {
 				both(path + " " + op + " " + quote(v))
 			}
