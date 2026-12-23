@@ -17,8 +17,9 @@ import (
 )
 
 // Service runs operations on kinds. Its settings are fixed by New: there
-// are no setters. The only state that changes while it serves is the set of
-// resources that requests are queued for, which is empty when it is idle.
+// are no setters. What changes while it serves is the set of resources that
+// requests are queued for, which is empty when it is idle, and the list of
+// unregistered extensions it has logged, which is bounded.
 type Service struct {
 	quirks             quirk.Set
 	writeTimeout       time.Duration
@@ -28,6 +29,7 @@ type Service struct {
 	defaultPageSize    int
 	logger             *slog.Logger
 	queues             queues
+	noticed            noticed
 }
 
 // Options configures a Service. Zero fields take the defaults.
@@ -187,6 +189,7 @@ func (s *Service) Create(ctx context.Context, k *Kind, body map[string]any) (Res
 	if err != nil {
 		return Result{}, err
 	}
+	s.notice(ctx, k, d)
 	return Result{Doc: stored, Version: stored.Version(), Changed: true, Attempts: 1}, nil
 }
 
@@ -494,6 +497,7 @@ func (s *Service) update(
 		if !always && doc.Equal(cur, next) {
 			return Result{Doc: cur, Version: version, Attempts: attempt}, nil
 		}
+		s.notice(ctx, k, next)
 		stored, err := write(ctx, next, version)
 		if errors.Is(err, scim.ErrVersionMismatch) && !pre.pinned() {
 			return Result{}, errLostRound

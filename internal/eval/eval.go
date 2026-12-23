@@ -94,6 +94,13 @@ func Values(p scim.AttrPath, root, elem map[string]any, whole bool) []any {
 	container := root
 	switch {
 	case p.Schema != "":
+		if whole && p.Sub == "" && p.Name != "" && !p.Attr.Known {
+			// Nothing in "urn:a:b:c" says whether c is an attribute or the
+			// end of the URN; the data does
+			if ext, ok := doc.Extension(root, p.Schema+":"+p.Name); ok && len(ext) > 0 {
+				return []any{ext}
+			}
+		}
 		ext, ok := doc.Extension(root, p.Schema) // decoded here, the first time a path looks inside
 		if !ok || len(ext) == 0 {
 			return nil

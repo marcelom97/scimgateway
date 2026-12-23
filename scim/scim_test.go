@@ -323,6 +323,9 @@ func TestUnregisteredExtensionPaths(t *testing.T) {
 		urn + ":address.city":        {urn, "address"},
 		"urn:acme:hr:2.0:user:badge": {"urn:acme:hr:2.0:user", "badge"},
 		"urn:acme:hr:2.0:USER":       {"urn:acme:hr:2.0:USER", ""},
+		// an attribute that has the type's name, and a URN with the type's name in the middle
+		"urn:acme:hr:2.0:User:user":                   {"urn:acme:hr:2.0:User", "user"},
+		"urn:okta:onprem_app:1.0:user:custom:badge":   {"urn:okta:onprem_app:1.0:user:custom", "badge"},
 		scim.SchemaEnterpriseUser + ":employeeNumber": {scim.SchemaEnterpriseUser, "employeeNumber"},
 	} {
 		p, err := scim.ParsePath(path, user)

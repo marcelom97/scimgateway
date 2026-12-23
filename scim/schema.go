@@ -339,7 +339,8 @@ func (t *ResourceType) Lookup(schema, name, sub string) (attr, subAttr *Attribut
 //     So "urn:acme:hr:2.0:User" is a schema and "urn:acme:hr:2.0:User:badge"
 //     is its attribute badge, registered or not.
 //   - Failing both, it cuts at the last colon. Register the schema to
-//     remove the guess.
+//     remove the guess. A PATCH also looks at the value and at what the
+//     resource holds before it takes the guess; see internal/patch.
 func (t *ResourceType) splitURN(path string) (urn, rest string, known bool) {
 	best := ""
 	try := func(id string) {
@@ -361,10 +362,12 @@ func (t *ResourceType) splitURN(path string) (urn, rest string, known bool) {
 		lower, marker := strings.ToLower(path), ":"+strings.ToLower(t.Name)
 		if i := strings.LastIndex(lower, marker); i >= 0 {
 			end := i + len(marker)
-			if end == len(path) {
+			switch {
+			case end == len(path) && strings.HasSuffix(lower[:i], marker):
+				return path[:i], path[i+1:], false // an attribute that has the type's name
+			case end == len(path):
 				return path, "", false
-			}
-			if path[end] == ':' {
+			case path[end] == ':' && !strings.Contains(path[end+1:], ":"):
 				return path[:end], path[end+1:], false
 			}
 		}

@@ -54,6 +54,10 @@ type Op struct {
 	Kind  Kind
 	Path  *scim.Path // nil for an add or replace without a path
 	Value any        // the document data model; nil when the request has none
+
+	// urn is the path as the client wrote it, when it is under a URN that no
+	// registered schema claims: what it names can depend on the resource
+	urn string
 }
 
 // Options are fixed for one resource type of one mounted backend.
@@ -134,15 +138,19 @@ func Decode(body []byte, o Options) ([]Op, error) {
 		if ops[i].Kind == Add && ops[i].Value == nil {
 			return nil, scim.Errorf(scim.ErrInvalidValue, "operation %d: add needs a value", i+1)
 		}
-		if strings.TrimSpace(raw.Path) == "" {
-			if ops[i].Kind == Remove {
-				return nil, scim.Errorf(scimerr.ErrNoTarget, "operation %d: remove needs a path", i+1)
+		var path scim.Path
+		if strings.TrimSpace(raw.Path) != "" {
+			var err error
+			if path, ops[i].urn, err = o.locate(raw.Path, ops[i].Value, false); err != nil {
+				return nil, err
 			}
-			continue
 		}
-		path, err := scim.ParsePath(raw.Path, o.parse())
-		if err != nil {
-			return nil, err
+		if path.Schema == "" && path.Name == "" { // no path, or the core schema's URN alone, which says the same
+			if ops[i].Kind == Remove {
+				return nil, scim.Errorf(scimerr.ErrNoTarget, "operation %d: remove needs an attribute in its path", i+1)
+			}
+			ops[i].Value = o.plain(ops[i].Value)
+			continue
 		}
 		if !writable(path.AttrPath) {
 			return nil, scim.Errorf(scimerr.ErrMutability, "operation %d: attribute %s is read-only", i+1, path.AttrPath)
@@ -154,6 +162,89 @@ func Decode(body []byte, o Options) ([]Op, error) {
 		ops[i].Path = &path
 	}
 	return ops, nil
+}
+
+// locate resolves the path of an operation, or with key set a key of a value
+// without a path.
+//
+// A path under a URN that no registered schema claims can be read in two
+// ways: "urn:a:b:c" is the extension of that name, or the attribute c of
+// "urn:a:b". A POST body has only the first reading. So here:
+//
+//   - A URN that cannot end in an attribute name is the extension.
+//   - An object is the whole extension, unless it is the value of a path
+//     whose URN ends in the resource type's name, as RFC 7643 has them: then
+//     it is a complex attribute.
+//   - Anything else is an attribute.
+//
+// Apply then prefers a reading that names data the resource already holds.
+// It is given the text as urn for that.
+func (o Options) locate(text string, value any, key bool) (path scim.Path, urn string, err error) {
+	path, err = scim.ParsePath(text, o.parse())
+	text = strings.TrimSpace(text)
+	if !o.Quirks.Has(quirk.UnregisteredExtension) || len(text) <= 4 || !strings.EqualFold(text[:4], "urn:") ||
+		strings.ContainsAny(text, " \t\"[]") || o.claimed(text) {
+		return path, "", err
+	}
+	whole := scim.Path{AttrPath: scim.AttrPath{Schema: text}}
+	_, isObject := value.(map[string]any)
+	switch {
+	case err != nil && (isObject || value == nil):
+		return whole, text, nil
+	case err != nil:
+		return path, "", err
+	case isObject && (key || !strings.HasSuffix(path.Schema, ":"+o.Type.Name)):
+		return whole, text, nil
+	}
+	return path, text, nil
+}
+
+// claimed reports whether a registered schema's URN is the start of a path
+func (o Options) claimed(text string) bool {
+	under := func(id string) bool {
+		return len(text) >= len(id) && strings.EqualFold(text[:len(id)], id) && (len(text) == len(id) || text[len(id)] == ':')
+	}
+	for _, e := range o.Type.Extensions {
+		if under(e.Schema.ID) {
+			return true
+		}
+	}
+	return under(o.Type.Schema.ID)
+}
+
+// plain spells the keys of a value without a path as attribute names where
+// the client put the core schema's URN in front of them, or put them in an
+// object under it. SplitMembers and Apply then see one spelling.
+func (o Options) plain(value any) any {
+	values, ok := value.(map[string]any)
+	if !ok {
+		return value
+	}
+	id := o.Type.Schema.ID
+	out, core := make(map[string]any, len(values)), map[string]any{}
+	for key, v := range values {
+		if len(key) < len(id) || !strings.EqualFold(key[:len(id)], id) {
+			out[key] = v
+			continue
+		}
+		members, isObject := v.(map[string]any)
+		switch {
+		case len(key) == len(id) && isObject:
+			for k, e := range members {
+				core[k] = e
+			}
+		case len(key) > len(id) && key[len(id)] == ':':
+			core[key[len(id)+1:]] = v
+		default:
+			out[key] = v
+		}
+	}
+	for k, v := range core {
+		if _, has := out[k]; !has {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // count is the number of values in a decoded value: the elements of a list,
@@ -193,7 +284,7 @@ func Apply(cur doc.Doc, ops []Op, o Options) (doc.Doc, error) {
 		if op.Path == nil {
 			err = a.pathless(op)
 		} else {
-			err = a.at(op.Kind, *op.Path, op.Value)
+			err = a.at(op.Kind, a.target(*op.Path, op.urn), op.Value)
 		}
 		if err != nil {
 			return nil, withOp(err, i)
@@ -209,6 +300,32 @@ func withOp(err error, i int) error {
 		e.Detail = "operation " + strconv.Itoa(i+1) + ": " + e.Detail
 	}
 	return err
+}
+
+// target settles what a path under an unregistered URN names, now that the
+// resource is there to ask: an extension it holds under exactly this name,
+// or an attribute of one it holds under the shorter name.
+func (a *applier) target(p scim.Path, urn string) scim.Path {
+	if urn == "" {
+		return p
+	}
+	holds := func(schemaURN string) bool {
+		for k := range a.next {
+			if strings.EqualFold(k, schemaURN) {
+				return true
+			}
+		}
+		return false
+	}
+	if holds(urn) {
+		return scim.Path{AttrPath: scim.AttrPath{Schema: urn}}
+	}
+	if p.Name == "" {
+		if attr, err := scim.ParsePath(urn, a.o.parse()); err == nil && attr.Name != "" && holds(attr.Schema) {
+			return attr
+		}
+	}
+	return p
 }
 
 type applier struct {
@@ -301,7 +418,7 @@ func (a *applier) pathless(op Op) error {
 	}
 	tolerant := a.o.Quirks.Has(quirk.UnknownAttribute)
 	for key, v := range values {
-		path, err := scim.ParsePath(key, a.o.parse())
+		path, urn, err := a.o.locate(key, v, true)
 		if err != nil {
 			if tolerant { // a key that is no path names nothing: ignored, as v1.2.0 settled
 				continue
@@ -317,7 +434,7 @@ func (a *applier) pathless(op Op) error {
 			}
 			return scim.Errorf(scimerr.ErrMutability, "attribute %s is read-only", key)
 		}
-		if err := a.at(op.Kind, path, v); err != nil {
+		if err := a.at(op.Kind, a.target(path, urn), v); err != nil {
 			return err
 		}
 	}
@@ -327,7 +444,7 @@ func (a *applier) pathless(op Op) error {
 func (a *applier) at(kind Kind, p scim.Path, value any) error {
 	t := a.o.Type
 	if p.Name == "" { // a schema URN alone: the whole extension
-		if kind == Remove {
+		if kind == Remove || value == nil {
 			for k := range a.next {
 				if strings.EqualFold(k, p.Schema) {
 					delete(a.next, k)
