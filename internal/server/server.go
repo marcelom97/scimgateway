@@ -13,9 +13,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -64,9 +66,10 @@ type Server struct {
 }
 
 const (
-	errorSchema = "urn:ietf:params:scim:api:messages:2.0:Error"
-	listSchema  = "urn:ietf:params:scim:api:messages:2.0:ListResponse"
-	contentType = "application/scim+json"
+	errorSchema  = "urn:ietf:params:scim:api:messages:2.0:Error"
+	listSchema   = "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+	searchSchema = "urn:ietf:params:scim:api:messages:2.0:SearchRequest"
+	contentType  = "application/scim+json"
 )
 
 // Reserved are the path segments under a mount that are not resource
@@ -146,8 +149,11 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 			s.fail(w, r, m, err)
 			return
 		}
-		q := searchQuery(body)
-		if want, err = s.selection(k, q); err != nil {
+		q, err := searchQuery(body)
+		if err == nil {
+			want, err = s.selection(k, q)
+		}
+		if err != nil {
 			s.fail(w, r, m, err)
 			return
 		}
@@ -287,27 +293,60 @@ func (s *Server) body(w http.ResponseWriter, r *http.Request) (map[string]any, e
 	return m, nil
 }
 
-// searchQuery turns the body of POST /.search into the query parameters of
-// a GET, so that both are one code path
-func searchQuery(body map[string]any) url.Values {
-	q := url.Values{}
-	for key, v := range body {
-		switch x := v.(type) {
-		case string:
-			q.Set(key, x)
-		case int64:
-			q.Set(key, strconv.FormatInt(x, 10))
-		case []any:
-			names := make([]string, 0, len(x))
-			for _, e := range x {
-				if name, ok := e.(string); ok {
-					names = append(names, name)
-				}
+// searchQuery turns a SearchRequest message (RFC 7644 section 3.4.3) into
+// the query parameters of a GET, so that both are one code path. A member of
+// another type than the message defines is an error: to ignore it would be to
+// answer another question.
+func searchQuery(body map[string]any) (url.Values, error) {
+	member := func(name string) any {
+		if v, ok := body[name]; ok {
+			return v
+		}
+		for _, key := range slices.Sorted(maps.Keys(body)) {
+			if strings.EqualFold(key, name) {
+				return body[key]
 			}
-			q.Set(key, strings.Join(names, ","))
+		}
+		return nil
+	}
+	schemas, _ := member("schemas").([]any)
+	if !slices.ContainsFunc(schemas, func(v any) bool { urn, _ := v.(string); return strings.EqualFold(urn, searchSchema) }) {
+		return nil, scim.Errorf(scimerr.ErrInvalidSyntax, "the body is not a SearchRequest message")
+	}
+	q := url.Values{}
+	for _, name := range []string{"filter", "sortBy", "sortOrder"} {
+		switch x := member(name).(type) {
+		case nil:
+		case string:
+			q.Set(name, x)
+		default:
+			return nil, scim.Errorf(scim.ErrInvalidValue, "%s must be a string", name)
 		}
 	}
-	return q
+	for _, name := range []string{"startIndex", "count"} {
+		switch x := member(name).(type) {
+		case nil:
+		case int64:
+			q.Set(name, strconv.FormatInt(x, 10))
+		default:
+			return nil, scim.Errorf(scim.ErrInvalidValue, "%s must be an integer", name)
+		}
+	}
+	for _, name := range []string{"attributes", "excludedAttributes"} {
+		v := member(name)
+		list, isList := v.([]any)
+		names := make([]string, len(list))
+		for i, e := range list {
+			text, isString := e.(string)
+			isList = isList && isString
+			names[i] = text
+		}
+		if v != nil && !isList {
+			return nil, scim.Errorf(scim.ErrInvalidValue, "%s must be an array of strings", name)
+		}
+		q.Set(name, strings.Join(names, ","))
+	}
+	return q, nil
 }
 
 func (s *Server) list(ctx context.Context, w http.ResponseWriter, r *http.Request, m *Mount, k *service.Kind, q url.Values, location string, want selection) {
