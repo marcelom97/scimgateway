@@ -19,10 +19,7 @@
 //     every resource it hands to a store.
 //
 // The semantics are those v1.2.0 settled, on the schema instead of on
-// reflection.
-//
-// TODO(v2 alpha.2): port v1's four PATCH test files, which are the
-// specification of those semantics.
+// reflection. v1's own PATCH tests are their specification (v1_test.go).
 package patch
 
 import (
