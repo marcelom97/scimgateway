@@ -43,9 +43,16 @@
 // and in PostgreSQL it follows the locale. Keep scim.Fold of such a value
 // in a column of its own and name it in Column.Folded: every comparison is
 // then exact and can use an index, and a unique index on it is what makes
-// userName unique as the gateway means it. Without a folded column the
-// package uses lower for a value that is ASCII, and leaves any other value
-// to the rest.
+// userName unique as the gateway means it. Without a folded column a
+// comparison with a value that is ASCII is still exact, but reads every
+// row; one with any other value, and a sort, is left to the program.
+//
+// # Documents
+//
+// [JSON] makes the table for a store that keeps each resource as one JSON
+// document. Add the columns that have an index of their own.
+//
+// The database must store text as UTF-8.
 package sqlfilter
 
 import (
@@ -86,7 +93,7 @@ type Table struct {
 // Column is where one value is. The column holds what the store returns for
 // the attribute. NULL and the empty string both mean that there is none.
 type Column struct {
-	// SQL is an expression: "u.title", or "u.data->>'title'". It is text
+	// SQL is an expression: "u.title", or "lower(u.id)". It is text
 	// for a string and a boolean for a boolean attribute. A uuid column
 	// needs a cast, "u.id::text": PostgreSQL refuses to compare it with a
 	// text that is no uuid.
@@ -157,7 +164,7 @@ func New(t Table) (*Translator, error) {
 		case c.SQL == "":
 			return fmt.Errorf("sqlfilter: column %q has no SQL", name)
 		}
-		out.columns[p.String()] = c
+		out.columns[p.String()] = c.enclosed()
 		return nil
 	}
 	for name, c := range t.Columns {
@@ -181,7 +188,7 @@ func New(t Table) (*Translator, error) {
 				if sub != "value" || c.SQL == "" {
 					return nil, fmt.Errorf("sqlfilter: list %q holds plain values: it has one column, \"value\"", name)
 				}
-				out.columns[p.String()+".value"] = c
+				out.columns[p.String()+".value"] = c.enclosed()
 			} else if err := add(name+"."+sub, c, true); err != nil {
 				return nil, err
 			}
@@ -189,6 +196,27 @@ func New(t Table) (*Translator, error) {
 		out.lists[p.String()] = l
 	}
 	return out, nil
+}
+
+// enclosed puts what is more than a name in parentheses: COLLATE binds
+// tighter than any operator, and = tighter than some
+func (c Column) enclosed() Column {
+	if !isName(c.SQL) {
+		c.SQL = "(" + c.SQL + ")"
+	}
+	if c.Folded != "" && !isName(c.Folded) {
+		c.Folded = "(" + c.Folded + ")"
+	}
+	return c
+}
+
+func isName(sql string) bool {
+	for _, r := range sql {
+		if r != '_' && r != '.' && (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') {
+			return false
+		}
+	}
+	return true
 }
 
 // Where is a translated filter.
@@ -231,8 +259,9 @@ func (t *Translator) Where(f scim.Filter, args ...any) Where {
 // OrderBy returns what follows ORDER BY for a sort, without a rule for
 // ties: add ", u.created_at, u.id" or the like, so that the order is the
 // same on every page. It reports false when it has no column for the
-// attribute, or the attribute has many values: read all resources then and
-// let inmem.List sort them.
+// attribute, no folded column for one that compares without case, or the
+// attribute has many values: read all resources then and let inmem.List
+// sort them.
 func (t *Translator) OrderBy(s scim.Sort) (sql string, ok bool) {
 	leaf := s.By.Leaf()
 	c, ok := t.columns[key(s.By)]
@@ -244,9 +273,12 @@ func (t *Translator) OrderBy(s scim.Sort) (sql string, ok bool) {
 		sql = c.SQL
 	case !isText(leaf.Type):
 		return "", false
+	case leaf.CaseExact:
+		sql = t.binary("NULLIF(" + c.SQL + ", '')")
+	case c.Folded != "":
+		sql = t.binary("NULLIF(" + c.Folded + ", '')")
 	default:
-		text, _ := t.text(c, leaf.CaseExact, "")
-		sql = t.binary("NULLIF(" + text + ", '')")
+		return "", false
 	}
 	if s.Descending { // a resource without a value is last ascending and first descending
 		return sql + " DESC NULLS FIRST", true
@@ -526,7 +558,15 @@ func (t *Translator) text(c Column, exact bool, want string) (string, bool) {
 			return "", false
 		}
 	}
-	return "lower(" + c.SQL + ")", true
+	// The value is ASCII, so of what is stored only the letters that are
+	// equal to an ASCII letter matter: those of ASCII, and two others. In
+	// PostgreSQL lower changes no other letter with this collation; in
+	// SQLite it never does.
+	sql := c.SQL
+	if t.dialect == PostgreSQL {
+		sql += ` COLLATE "C"`
+	}
+	return "replace(replace(lower(" + sql + "), '\u017F', 's'), '\u212A', 'k')", true
 }
 
 // binary makes texts compare by their characters, as Go does, and not by
