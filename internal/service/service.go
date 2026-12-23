@@ -283,6 +283,9 @@ func (s *Service) Patch(ctx context.Context, k *Kind, id string, ops []patch.Op,
 			if err != nil {
 				return nil, err
 			}
+			if err := settle(cur, next, k.Type); err != nil {
+				return nil, err
+			}
 			return next, schema.ValidateChange(next, cur, k.Type)
 		}
 	}
@@ -532,48 +535,6 @@ func (s *Service) update(
 // errLostRound: another process wrote between this round's read and its
 // write, and the client named no version. It never leaves update.
 var errLostRound = errors.New("the resource changed during the round")
-
-// mergeForPut computes the state a PUT asks for (RFC 7644 section 3.5.1):
-// a read-only attribute keeps its stored value whatever the request holds,
-// an immutable attribute must match the stored value if it has one, and
-// everything else comes from the request, so an attribute the request
-// leaves out is cleared. sent is already normalised: it holds no read-only
-// attribute and nothing the type does not hold.
-//
-// TODO(v2 alpha.2): merge read-only and immutable sub-attributes inside a
-// registered extension; this handles top-level attributes.
-func mergeForPut(cur, sent doc.Doc, t *scim.ResourceType) (doc.Doc, error) {
-	next := make(doc.Doc, len(sent))
-	for key, v := range sent {
-		next[key] = v
-	}
-	rows := append(t.Common(), t.Schema.Attributes...)
-	for _, a := range rows {
-		stored, has := cur[a.Name]
-		switch a.Mutability {
-		case scim.ReadOnly:
-			if has {
-				next[a.Name] = stored
-			} else {
-				delete(next, a.Name)
-			}
-		case scim.Immutable:
-			if value, ok := sent[a.Name]; has && ok && !doc.Equal(stored, value) {
-				return nil, scim.Errorf(scimerr.ErrMutability, "attribute %s cannot be changed once it is set", a.Name)
-			}
-		}
-	}
-	// Extension data the client did not send and the type does not register
-	// is the backend's or another client's: a PUT from a client that does
-	// not know an extension does not clear it.
-	for key, v := range cur {
-		if _, sentIt := next[key]; !sentIt && len(key) > 4 && strings.EqualFold(key[:4], "urn:") && t.SchemaFor(key) == nil {
-			next[key] = v
-		}
-	}
-	schema.SetSchemas(next, t)
-	return next, nil
-}
 
 // Matches reports whether an If-None-Match list holds the version.
 func (p Precondition) Matches(version string) bool {

@@ -349,3 +349,40 @@ func TestV1StoredUsersCanBeUpdated(t *testing.T) {
 		t.Errorf("a number for employeeNumber in a request: %d", got.Code)
 	}
 }
+
+// manager.displayName is the backend's to set (RFC 7643 section 4.3). A
+// client that sends the whole user back without it, as Okta's PUT does,
+// does not delete it; a client that names another manager does not leave
+// the first one's name behind.
+func TestManagerNameThroughWrites(t *testing.T) {
+	ctx := context.Background()
+	const patchHead = `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[`
+	for name, c := range map[string]struct{ method, body, want string }{
+		"PUT, the same manager":   {"PUT", `{"userName":"alice","title":"t","` + scim.SchemaEnterpriseUser + `":{"manager":{"value":"m1"}}}`, `{"displayName":"Bob","value":"m1"}`},
+		"PUT, another manager":    {"PUT", `{"userName":"alice","` + scim.SchemaEnterpriseUser + `":{"manager":{"value":"m2"}}}`, `{"value":"m2"}`},
+		"PUT, no manager":         {"PUT", `{"userName":"alice"}`, `null`},
+		"PATCH, another manager":  {"PATCH", patchHead + `{"op":"replace","path":"` + scim.SchemaEnterpriseUser + `:manager","value":{"value":"m2"}}]}`, `{"value":"m2"}`},
+		"PATCH, manager.value":    {"PATCH", patchHead + `{"op":"replace","path":"` + scim.SchemaEnterpriseUser + `:manager.value","value":"m2"}]}`, `{"value":"m2"}`},
+		"PATCH, the same manager": {"PATCH", patchHead + `{"op":"replace","path":"title","value":"t"},{"op":"replace","path":"` + scim.SchemaEnterpriseUser + `:manager","value":"m1"}]}`, `{"displayName":"Bob","value":"m1"}`},
+	} {
+		backend := scimtest.NewMemoryBackend().Backend()
+		stored, err := backend.Users.Create(ctx, &scim.User{UserName: "alice", Extensions: map[string]json.RawMessage{
+			scim.SchemaEnterpriseUser: json.RawMessage(`{"manager":{"value":"m1","displayName":"Bob"}}`)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gw := newGateway(t, nil)
+		if err := gw.Mount("hr", backend, auth.None()); err != nil {
+			t.Fatal(err)
+		}
+		got := call(gw, c.method, "/hr/Users/"+stored.ID, c.body)
+		after, _ := backend.Users.Get(ctx, stored.ID, scim.GetOptions{})
+		var extension struct {
+			Manager map[string]any `json:"manager"`
+		}
+		_ = json.Unmarshal(after.Extensions[scim.SchemaEnterpriseUser], &extension)
+		if manager, _ := json.Marshal(extension.Manager); got.Code != 200 || string(manager) != c.want {
+			t.Errorf("%s: %d, stored manager %s, want %s", name, got.Code, manager, c.want)
+		}
+	}
+}
