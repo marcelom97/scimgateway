@@ -327,3 +327,61 @@ func (c counting) Create(ctx context.Context, u *scim.User) (*scim.User, error) 
 	*c.calls++
 	return c.Store.Create(ctx, u)
 }
+
+// An attribute of a registered extension that is read-only is the backend's,
+// in every way to write a PATCH, and in a PUT and a POST
+func TestReadOnlyAttributeOfAnExtension(t *testing.T) {
+	const urn = "urn:acme:params:scim:schemas:extension:x:2.0:User"
+	memory := scimtest.NewMemoryBackend()
+	backend := memory.Backend()
+	backend.UserType = scim.UserType()
+	hides(&scim.Attribute{Name: "grade", Type: scim.String, Mutability: scim.ReadOnly})(backend.UserType)
+	h, err := scimgateway.NewHandler(backend, auth.None(), scimgateway.Options{BaseURL: "https://id.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := &scim.User{UserName: "alice"}
+	if err := scim.SetExtension(&stored.Extensions, urn, map[string]any{"grade": "A"}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = backend.Users.Create(t.Context(), stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := "/Users/" + stored.ID
+	grade := func() any {
+		x, _ := call(h, "GET", url, "").body[urn].(map[string]any)
+		return x["grade"]
+	}
+	if grade() != "A" {
+		t.Fatalf("the grade is %v", grade())
+	}
+	for _, operation := range []string{
+		`{"op":"replace","path":"` + urn + `:grade","value":"B"}`,
+		`{"op":"add","path":"` + strings.ToUpper(urn) + `:GRADE","value":"B"}`,
+		`{"op":"remove","path":"` + urn + `:grade"}`,
+	} {
+		got := call(h, "PATCH", url, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[`+operation+`]}`)
+		if got.Code != 400 || got.body["scimType"] != "mutability" {
+			t.Errorf("%s: %d %s", operation, got.Code, got.Body)
+		}
+	}
+	for _, operation := range []string{
+		`{"op":"replace","path":"` + urn + `","value":{"grade":"B"}}`,
+		`{"op":"add","value":{"` + urn + `":{"grade":"B"},"title":"x"}}`,
+		`{"op":"add","value":{"` + urn + `:grade":"B","title":"y"}}`,
+		`{"op":"remove","path":"` + urn + `"}`,
+	} {
+		got := call(h, "PATCH", url, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[`+operation+`]}`)
+		if grade() != "A" {
+			t.Errorf("%s: %d, and the grade is %v", operation, got.Code, grade())
+		}
+	}
+	if got := call(h, "PUT", url, `{"userName":"alice","`+urn+`":{"grade":"B"}}`); got.Code != 200 || grade() != "A" {
+		t.Errorf("PUT: %d %s", got.Code, got.Body)
+	}
+	created := call(h, "POST", "/Users", `{"userName":"bob","`+urn+`":{"grade":"B"}}`)
+	if x, given := created.body[urn]; created.Code != 201 || given {
+		t.Errorf("POST: %d, and the extension is %v", created.Code, x)
+	}
+}
