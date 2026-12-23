@@ -424,25 +424,6 @@ func TestRetriesAreBoundedByTime(t *testing.T) {
 	if membersOf(t, backend.Groups, id)["user-1"] {
 		t.Error("the member is there although the request failed")
 	}
-	// A request that waits for its turn longer than the limit gets the same answer
-	hold := make(chan struct{})
-	p.afterGet = func(context.Context) { <-hold }
-	first := make(chan error, 1)
-	held := p.gets.Load()
-	go func() {
-		_, err := svc.Patch(ctx, k, id, ops, service.Precondition{})
-		first <- err
-	}()
-	for p.gets.Load() == held { // until the first request has read and holds the queue
-		time.Sleep(time.Millisecond)
-	}
-	if _, err := svc.Patch(ctx, k, id, ops, service.Precondition{}); !errors.Is(err, scimerr.ErrContention) {
-		t.Errorf("a request that waited out its time limit: %v, want contention", err)
-	}
-	close(hold)
-	if err := <-first; err != nil {
-		t.Errorf("the request that held the queue: %v", err)
-	}
 }
 
 // TestPatchThatChangesNothingDoesNotWrite: Entra ID and Okta repeat
@@ -535,5 +516,188 @@ func TestIfMatchIsAListOfQuotedTags(t *testing.T) {
 		if got.Any != want.Any || fmt.Sprint(got.Tags) != fmt.Sprint(want.Tags) {
 			t.Errorf("%q: %+v, want %+v", header, got, want)
 		}
+	}
+}
+
+// hangs makes the Replace of one marked request block until open is closed,
+// as a call on a dead connection does until something times it out
+type hangs struct {
+	scim.Store[scim.Group]
+	open chan struct{}
+}
+
+type hangKey struct{}
+
+func (h hangs) Replace(ctx context.Context, id string, g *scim.Group, o scim.ReplaceOptions) (*scim.Group, error) {
+	if ctx.Value(hangKey{}) != nil {
+		<-h.open
+	}
+	return h.Store.Replace(ctx, id, g, o)
+}
+
+// TestAStuckCallDoesNotBlockTheResource, at the default settings: one
+// request's call to the store hangs. The queue is a courtesy, and the
+// version check is what keeps updates, so the others wait a moment and go
+// on. When a turn had no end, each of them waited out WriteTimeout and was
+// answered 429, although the store would have served them at once.
+func TestAStuckCallDoesNotBlockTheResource(t *testing.T) {
+	const healthy = 8
+	backend := scimtest.NewMemoryBackend()
+	store := hangs{backend.Groups, make(chan struct{})}
+	k := groupKind(store)
+	svc := service.New(service.Options{})
+	id := newGroup(t, svc, k)
+
+	stuck := make(chan error, 1)
+	reading := make(chan struct{})
+	go func() {
+		ops, _ := svc.DecodePatch(k, addMember(1000))
+		close(reading)
+		_, err := svc.Patch(context.WithValue(context.Background(), hangKey{}, true), k, id, ops, service.Precondition{})
+		stuck <- err
+	}()
+	<-reading
+	time.Sleep(20 * time.Millisecond) // it is inside Replace now
+
+	start := time.Now()
+	_, errs := patchAll([]*service.Service{svc}, []*service.Kind{k}, id, healthy)
+	took := time.Since(start)
+	if ok, first := succeeded(errs); ok != healthy || took > 3*time.Second {
+		t.Errorf("%d of %d healthy requests succeeded in %v (first error: %v); want all, after a wait of about a second", ok, healthy, took.Round(time.Millisecond), first)
+	}
+
+	// The stuck call returns, with the version it read long ago. It is
+	// refused as stale, and the request reads again: nothing is lost.
+	close(store.open)
+	if err := <-stuck; err != nil {
+		t.Errorf("the stuck request, after its call returned: %v", err)
+	}
+	if members := membersOf(t, backend.Groups, id); len(members) != healthy+1 {
+		t.Errorf("%d members, want %d", len(members), healthy+1)
+	}
+	t.Logf("%d healthy requests behind a stuck one were served in %v", healthy, took.Round(time.Millisecond))
+}
+
+// TestALosingRequestDoesNotHoldUpItsReplica, at the default settings.
+// Replica B serves one client that sends small requests one after another.
+// Replica A serves one request that needs 5 ms between its read and its
+// write, so it loses round after round. Ordinary requests for the same
+// resource on replica A must not wait for it to give up: it leaves the
+// queue before each pause.
+func TestALosingRequestDoesNotHoldUpItsReplica(t *testing.T) {
+	backend := scimtest.NewMemoryBackend()
+	p := newProbe(backend.Groups)
+	p.latency = time.Millisecond
+	type slowKey struct{}
+	p.afterGet = func(ctx context.Context) {
+		if ctx.Value(slowKey{}) != nil {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	svcs, kinds := replicas(2, p)
+	id := newGroup(t, svcs[0], kinds[0])
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { // replica B's client
+		defer wg.Done()
+		for i := 1000; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			ops, _ := svcs[1].DecodePatch(kinds[1], addMember(i%100+1000))
+			_, _ = svcs[1].Patch(context.Background(), kinds[1], id, ops, service.Precondition{})
+			ops, _ = svcs[1].DecodePatch(kinds[1], fmt.Appendf(nil, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"externalId","value":"e-%d"}]}`, i))
+			_, _ = svcs[1].Patch(context.Background(), kinds[1], id, ops, service.Precondition{})
+		}
+	}()
+	time.Sleep(10 * time.Millisecond)
+	slow := make(chan error, 1)
+	go func() {
+		ops, _ := svcs[0].DecodePatch(kinds[0], addMember(1))
+		_, err := svcs[0].Patch(context.WithValue(context.Background(), slowKey{}, true), kinds[0], id, ops, service.Precondition{})
+		slow <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+
+	start := time.Now()
+	_, errs := patchAll(svcs[:1], kinds[:1], id, 5)
+	took := time.Since(start)
+	close(stop)
+	wg.Wait()
+	if ok, first := succeeded(errs); ok != 5 || took > 3*time.Second {
+		t.Errorf("%d of 5 ordinary requests succeeded in %v (first error: %v)", ok, took.Round(time.Millisecond), first)
+	}
+	if err := <-slow; err != nil {
+		t.Errorf("the slow request, once replica B's client has stopped: %v", err)
+	}
+	t.Logf("5 ordinary requests beside a losing one were served in %v", took.Round(time.Millisecond))
+}
+
+// TestAWaitIsBoundedByTime: a request whose turn does not come within
+// Limits.WriteTimeout is answered 429 with Retry-After, without having
+// called the store. Every read hangs here, so each turn runs to its limit,
+// a tenth of WriteTimeout, and the end of a long line is out of time.
+func TestAWaitIsBoundedByTime(t *testing.T) {
+	const requests = 30
+	backend := scimtest.NewMemoryBackend()
+	p := newProbe(backend.Groups)
+	k := groupKind(p)
+	svc := service.New(service.Options{WriteTimeout: 200 * time.Millisecond})
+	id := newGroup(t, svc, k)
+
+	hold := make(chan struct{})
+	p.afterGet = func(context.Context) { <-hold }
+	errs := make(chan error, requests)
+	start := time.Now()
+	for i := range requests {
+		go func() {
+			ops, _ := svc.DecodePatch(k, addMember(i))
+			_, err := svc.Patch(context.Background(), k, id, ops, service.Precondition{})
+			errs <- err
+		}()
+	}
+	// The line is longer than the time allows, so some must be refused
+	// while every call to the store still hangs.
+	err := <-errs
+	took := time.Since(start)
+	if res := scimerr.Classify(err); !errors.Is(err, scimerr.ErrContention) || res.Status != 429 || res.RetryAfter != time.Second {
+		t.Errorf("the first answer: %v (status %d, Retry-After %v), want 429 and 1s", err, res.Status, res.RetryAfter)
+	}
+	if took < 150*time.Millisecond || took > 2*time.Second {
+		t.Errorf("answered after %v, want about WriteTimeout", took)
+	}
+	close(hold)
+	for range requests - 1 {
+		<-errs
+	}
+}
+
+// TestManyReplicasStayLive: more replicas than any deployment of a gateway
+// is likely to have, all writing to one group at the default settings.
+func TestManyReplicasStayLive(t *testing.T) {
+	for _, c := range []struct{ replicas, writers int }{{8, 32}, {16, 64}, {32, 64}} {
+		backend := scimtest.NewMemoryBackend()
+		p := newProbe(backend.Groups)
+		p.latency = 2 * time.Millisecond
+		svcs, kinds := replicas(c.replicas, p)
+		id := newGroup(t, svcs[0], kinds[0])
+
+		start := time.Now()
+		results, errs := patchAll(svcs, kinds, id, c.writers)
+		took := time.Since(start)
+
+		attempts, worst := 0, 0
+		for _, r := range results {
+			attempts, worst = attempts+r.Attempts, max(worst, r.Attempts)
+		}
+		ok, first := succeeded(errs)
+		if members := membersOf(t, backend.Groups, id); ok != c.writers || len(members) != c.writers {
+			t.Errorf("%d replicas: %d of %d succeeded, %d members (first error: %v)", c.replicas, ok, c.writers, len(members), first)
+		}
+		t.Logf("%2d replicas, %d writers: %.1f rounds per write, most by one writer %d, %v in all", c.replicas, c.writers, float64(attempts)/float64(c.writers), worst, took.Round(time.Millisecond))
 	}
 }

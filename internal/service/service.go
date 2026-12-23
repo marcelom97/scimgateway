@@ -27,7 +27,7 @@ type Service struct {
 	maxPageSize        int
 	defaultPageSize    int
 	logger             *slog.Logger
-	locks              keyed
+	queues             queues
 }
 
 // Options configures a Service. Zero fields take the defaults.
@@ -65,6 +65,9 @@ func New(o Options) *Service {
 	if s.logger == nil {
 		s.logger = slog.New(slog.DiscardHandler)
 	}
+	// A second by default: long for a store that works, and short beside the
+	// time a request has.
+	s.queues.limit = s.writeTimeout / 10
 	return s
 }
 
@@ -409,8 +412,10 @@ func (s *Service) Replace(ctx context.Context, k *Kind, id string, body map[stri
 // update is the read-modify-write loop that every change to an existing
 // resource goes through. PATCH and PUT differ only in change and write.
 //
-//  0. Wait for this resource's turn in this process (see keyed). The whole
-//     loop, the wait included, has Limits.WriteTimeout to finish.
+//  0. Wait for this resource's turn in this process (see queues). A turn is
+//     one round, and has a time limit, so a call to the store that hangs
+//     does not hold up the requests behind it. The whole loop, the waits
+//     included, has Limits.WriteTimeout to finish.
 //  1. Read the resource. Its meta.version is the version of this round.
 //  2. If the client named versions (If-Match) and none is this one: 412,
 //     before any work.
@@ -423,11 +428,11 @@ func (s *Service) Replace(ctx context.Context, k *Kind, id string, body map[stri
 //     backend's own users.
 //     - The client named a version: it no longer holds. 412.
 //     - Otherwise the check guarded the gateway's own read-modify-write and
-//     is not the client's to hear about: pause, and go back to step 1. The
-//     pause is random, between nothing and the time the lost round took,
-//     doubling with each round, so that replicas that collide fall out of
-//     step whatever the store's latency is. When the time is up: 429 with
-//     Retry-After.
+//     is not the client's to hear about: give up the turn, pause, and go
+//     back to step 0. The pause is random, between nothing and the time the
+//     lost round took, doubling with each round, so that replicas that
+//     collide fall out of step whatever the store's latency is. When the
+//     time is up: 429 with Retry-After.
 //
 // Without step 5's version, moving PATCH from the store into the gateway
 // would lose updates: two requests that each add a member would both read
@@ -450,19 +455,18 @@ func (s *Service) update(
 		s.logger.WarnContext(ctx, "write gave up", "resourceType", k.Type.Name, "id", id, "after", s.writeTimeout)
 		return scim.Errorf(scimerr.ErrContention, "%s %s is being changed by other requests", k.Type.Name, id)
 	}
-	waiting, stop := context.WithDeadline(ctx, deadline)
-	release, err := s.locks.acquire(waiting, k.Scope+"\x00"+k.Type.Name+"\x00"+id)
-	stop()
-	if err != nil {
-		if ctx.Err() == nil {
-			return Result{}, contended()
+	round := func(attempt int) (Result, error) {
+		waiting, stop := context.WithDeadline(ctx, deadline)
+		release, err := s.queues.acquire(waiting, k.Scope+"\x00"+k.Type.Name+"\x00"+id)
+		stop()
+		if err != nil {
+			if ctx.Err() == nil {
+				return Result{}, contended()
+			}
+			return Result{}, err
 		}
-		return Result{}, err
-	}
-	defer release()
+		defer release()
 
-	for attempt := 1; ; attempt++ {
-		started := time.Now()
 		cur, err := k.Store.Get(ctx, id, want)
 		if pre.Any && errors.Is(err, scim.ErrNotFound) {
 			return Result{}, scim.ErrVersionMismatch // If-Match: * is false for a resource that is not there
@@ -488,16 +492,23 @@ func (s *Service) update(
 			return Result{Doc: cur, Version: version, Attempts: attempt}, nil
 		}
 		stored, err := write(ctx, next, version)
-		switch {
-		case err == nil:
-			return Result{Doc: stored, Version: stored.Version(), Changed: true, Attempts: attempt}, nil
-		case !errors.Is(err, scim.ErrVersionMismatch):
-			return Result{}, err
-		case pre.pinned():
+		if errors.Is(err, scim.ErrVersionMismatch) && !pre.pinned() {
+			return Result{}, errLostRound
+		}
+		if err != nil {
 			return Result{}, err
 		}
-		// Full jitter, scaled from what the lost round cost against this
-		// store, doubling per round and capped at a second.
+		return Result{Doc: stored, Version: stored.Version(), Changed: true, Attempts: attempt}, nil
+	}
+
+	for attempt := 1; ; attempt++ {
+		started := time.Now()
+		res, err := round(attempt)
+		if !errors.Is(err, errLostRound) {
+			return res, err
+		}
+		// Full jitter, scaled from what the lost round cost, doubling per
+		// round and capped at a second.
 		ceiling := min(time.Since(started)<<min(attempt-1, 10), time.Second)
 		pause := time.Duration(rand.Int64N(int64(ceiling) + 1))
 		if time.Now().Add(pause).After(deadline) {
@@ -510,6 +521,10 @@ func (s *Service) update(
 		}
 	}
 }
+
+// errLostRound: another process wrote between this round's read and its
+// write, and the client named no version. It never leaves update.
+var errLostRound = errors.New("the resource changed during the round")
 
 // mergeForPut computes the state a PUT asks for (RFC 7644 section 3.5.1):
 // a read-only attribute keeps its stored value whatever the request holds,

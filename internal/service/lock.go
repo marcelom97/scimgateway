@@ -2,61 +2,106 @@ package service
 
 import (
 	"context"
+	"slices"
 	"sync"
+	"time"
 )
 
-// keyed gives each resource a queue of its own: the read-modify-write of
-// one resource runs one request at a time inside this process, and the
-// requests that wait are served in the order they came.
+// queues gives each resource a queue of its own: the read-modify-write of
+// one resource runs one request at a time inside this process, in the order
+// the requests came.
 //
-// It is a liveness aid, not the correctness mechanism. Correctness is the
+// It is a courtesy, not the correctness mechanism. Correctness is the
 // store's version check: it holds across replicas and against writers that
 // do not go through the gateway, which no lock in one process can. What the
-// lock removes is the waste. Without it, n requests for one resource all
+// queue removes is the waste. Without it, n requests for one resource all
 // read, all write, one wins, and the others read again: against a store
 // with real latency the rounds stay in step, so the work grows with n
 // squared and the unlucky requests run out of time. With it, each request
 // reads and writes once, and a retry happens only when another process got
 // in between.
 //
-// The state is transient: an entry exists while some request holds or
-// waits for it, and is gone when the last one leaves.
-type keyed struct {
+// Because it is a courtesy, a turn has a time limit. When a request holds
+// its turn for longer than that, because its call to the store hangs, the
+// next one in the queue goes ahead. The slow request is not interrupted: it
+// goes on without its turn, and if the resource has changed by the time it
+// writes, the store refuses the write and it reads again.
+//
+// The state is transient: an entry exists while some request holds a turn or
+// waits for one.
+type queues struct {
+	limit time.Duration // how long a turn may last while others wait
+
 	mu      sync.Mutex
-	entries map[string]*entry
+	entries map[string]*queue
 }
 
-type entry struct {
-	slot chan struct{} // capacity 1; senders queue in arrival order
-	refs int
+type queue struct {
+	holder  *turn
+	waiting []*turn // in arrival order
 }
 
-// acquire waits for the resource's turn, or for the context to end.
-func (k *keyed) acquire(ctx context.Context, key string) (release func(), err error) {
-	k.mu.Lock()
-	if k.entries == nil {
-		k.entries = map[string]*entry{}
+// turn is one request's place in a queue. ready is closed when it holds the
+// queue.
+type turn struct {
+	ready chan struct{}
+	timer *time.Timer
+}
+
+// acquire waits for the resource's turn, or for the context to end. The
+// caller calls release when it is done; more than once does no harm.
+func (q *queues) acquire(ctx context.Context, key string) (release func(), err error) {
+	t := &turn{ready: make(chan struct{})}
+	q.mu.Lock()
+	if q.entries == nil {
+		q.entries = map[string]*queue{}
 	}
-	e := k.entries[key]
+	e := q.entries[key]
 	if e == nil {
-		e = &entry{slot: make(chan struct{}, 1)}
-		k.entries[key] = e
+		e = &queue{}
+		q.entries[key] = e
+		q.grant(key, e, t)
+	} else {
+		e.waiting = append(e.waiting, t)
 	}
-	e.refs++
-	k.mu.Unlock()
+	q.mu.Unlock()
 
-	leave := func() {
-		k.mu.Lock()
-		if e.refs--; e.refs == 0 {
-			delete(k.entries, key)
-		}
-		k.mu.Unlock()
-	}
+	release = func() { q.leave(key, e, t) }
 	select {
-	case e.slot <- struct{}{}:
-		return func() { <-e.slot; leave() }, nil
+	case <-t.ready:
+		return release, nil
 	case <-ctx.Done():
-		leave()
+		release()
 		return nil, ctx.Err()
 	}
+}
+
+// grant gives the turn to t and starts its time limit. q.mu is held.
+func (q *queues) grant(key string, e *queue, t *turn) {
+	e.holder = t
+	t.timer = time.AfterFunc(q.limit, func() { q.leave(key, e, t) })
+	close(t.ready)
+}
+
+// leave takes t out of the queue, and passes the turn on if t holds it. It
+// does nothing for a turn that has already ended, so a request that lost its
+// turn to the time limit cannot end somebody else's.
+func (q *queues) leave(key string, e *queue, t *turn) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if e.holder != t {
+		if i := slices.Index(e.waiting, t); i >= 0 {
+			e.waiting = slices.Delete(e.waiting, i, i+1)
+		}
+		return
+	}
+	t.timer.Stop()
+	if len(e.waiting) == 0 {
+		e.holder = nil
+		delete(q.entries, key)
+		return
+	}
+	next := e.waiting[0]
+	e.waiting = e.waiting[1:]
+	q.grant(key, e, next)
 }
