@@ -1,0 +1,257 @@
+// Package doc holds the one representation of a resource that the engine
+// works on, and the codecs between it and the typed structs of package
+// scim.
+//
+// A Doc is the JSON data model keyed by the names the schema uses: string,
+// bool, int64, json.Number (a number that is not an int64), []any and
+// map[string]any. A DateTime is its RFC 3339 text and binary is base64: the
+// attribute's type in the schema, never the Go type, decides how two values
+// compare. The common attributes (id, externalId, meta, schemas) are
+// entries like any other.
+//
+// Extension data sits under its schema URN, as json.RawMessage until
+// something has a reason to look inside. A PATCH of displayName therefore
+// hands an untouched extension back to the store byte for byte: no number
+// is reformatted and nothing can fail to re-encode.
+//
+// Filters, PATCH, the PUT merge, projection, sorting, validation and hashing
+// all read this one form, so a rule cannot hold in one reader and fail in
+// another. The typed structs keep their role in the API, not in the engine:
+// a codec converts at the store boundary and nothing here uses reflection.
+package doc
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+)
+
+// Doc is one resource.
+type Doc map[string]any
+
+// ID returns the id, or "".
+func (d Doc) ID() string { s, _ := d["id"].(string); return s }
+
+// Version returns meta.version, or "".
+func (d Doc) Version() string {
+	m, _ := d["meta"].(map[string]any)
+	s, _ := m["version"].(string)
+	return s
+}
+
+// Clone returns a deep copy.
+func (d Doc) Clone() Doc {
+	out := make(Doc, len(d))
+	for k, v := range d {
+		out[k] = Copy(v)
+	}
+	return out
+}
+
+// Copy returns a deep copy of a value of the data model.
+func Copy(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[k] = Copy(e)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = Copy(e)
+		}
+		return out
+	case json.RawMessage:
+		return append(json.RawMessage(nil), x...)
+	}
+	return v
+}
+
+// normalise returns v as the data model, copied: an integer becomes int64,
+// any other number stays the json.Number it was read as, and nulls and
+// empty containers disappear from objects. RFC 7643 section 2.5 makes null,
+// an empty array and an absent attribute the same thing, so the engine
+// stores only the last.
+func normalise(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			if n := normalise(e); !Empty(n) {
+				out[k] = n
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, 0, len(x))
+		for _, e := range x {
+			if n := normalise(e); n != nil {
+				out = append(out, n)
+			}
+		}
+		return out
+	case json.Number:
+		if i, err := x.Int64(); err == nil {
+			return i
+		}
+		return x // 1.5, 1E400, 18446744073709551616: kept as written
+	case int:
+		return int64(x)
+	}
+	return v
+}
+
+// Empty reports whether a value counts as no value: nil, an empty array or
+// an empty object. An empty string, false and 0 are values.
+func Empty(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case []any:
+		return len(x) == 0
+	case map[string]any:
+		return len(x) == 0
+	case json.RawMessage:
+		t := bytes.TrimSpace(x)
+		return len(t) == 0 || string(t) == "null" || string(t) == "{}"
+	}
+	return false
+}
+
+// Equal compares two values of the data model. Raw extension data compares
+// by its bytes first and by its content otherwise.
+func Equal(a, b any) bool {
+	if d, ok := a.(Doc); ok {
+		a = map[string]any(d)
+	}
+	if d, ok := b.(Doc); ok {
+		b = map[string]any(d)
+	}
+	ra, aRaw := a.(json.RawMessage)
+	rb, bRaw := b.(json.RawMessage)
+	if aRaw || bRaw {
+		if aRaw && bRaw && bytes.Equal(ra, rb) {
+			return true
+		}
+		if aRaw {
+			a, _ = Decode(ra)
+		}
+		if bRaw {
+			b, _ = Decode(rb)
+		}
+	}
+	switch x := a.(type) {
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for k, v := range x {
+			w, has := y[k]
+			if !has || !Equal(v, w) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		y, ok := b.([]any)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for i := range x {
+			if !Equal(x[i], y[i]) {
+				return false
+			}
+		}
+		return true
+	case json.Number:
+		y, ok := b.(json.Number)
+		return ok && x == y
+	}
+	return a == b
+}
+
+// Lookup returns the value of key in m, matching the name without case when
+// the exact spelling is not there. Docs built by the codecs and the decoder
+// use the schema's spelling, so the first lookup hits.
+func Lookup(m map[string]any, key string) (any, bool) {
+	if v, ok := m[key]; ok {
+		return v, true
+	}
+	for k, v := range m {
+		if strings.EqualFold(k, key) {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+// Extension returns the object stored under an extension URN, decoded. The
+// raw form is decoded here, on first use, and the decoded form replaces it
+// in m, which must therefore be the caller's own map.
+func Extension(m map[string]any, urn string) (map[string]any, bool) {
+	for key, v := range m {
+		if !strings.EqualFold(key, urn) {
+			continue
+		}
+		if raw, isRaw := v.(json.RawMessage); isRaw {
+			decoded, err := Decode(raw)
+			if err != nil {
+				return nil, false
+			}
+			v = decoded
+			m[key] = v
+		}
+		ext, ok := v.(map[string]any)
+		return ext, ok
+	}
+	return nil, false
+}
+
+// Decode parses exactly one JSON value into the data model. Anything after
+// the value is an error, as it was in v1.
+func Decode(data []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("unexpected content after the JSON value")
+	}
+	return normalise(v), nil
+}
+
+// ContentVersion returns a version token computed from the content of a
+// resource: one encoding pass, hashed. It leaves out meta.version and
+// meta.location, which are not content, so it does not depend on the base
+// URL or on gateway defaults, which made v1's ETags change with releases.
+// A password is not in a Doc that came from a store at all.
+//
+// The gateway never calls this for a store: a store that has no version of
+// its own calls it through inmem.ContentVersion, on the whole resource.
+func ContentVersion(d Doc) string {
+	c := make(map[string]any, len(d))
+	for k, v := range d {
+		c[k] = v
+	}
+	if meta, ok := c["meta"].(map[string]any); ok {
+		m := make(map[string]any, len(meta))
+		for k, v := range meta {
+			if k != "version" && k != "location" {
+				m[k] = v
+			}
+		}
+		c["meta"] = m
+	}
+	data, _ := json.Marshal(c) // map keys are written in sorted order
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:8])
+}

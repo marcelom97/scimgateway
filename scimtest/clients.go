@@ -1,5 +1,9 @@
 package scimtest
 
+// This file is v1.4.1's scimtest/clients.go, unchanged but for the list of
+// known failures: the fixtures and their runner carry over to v2 as they
+// are, which is the point of them.
+
 import (
 	"bytes"
 	"embed"
@@ -139,9 +143,10 @@ func KnownClientFailures() map[string]string {
 	return maps.Clone(knownClientFailures)
 }
 
+// v1.4 listed two known failures. The first, the custom schema extension
+// of Entra ID, passes in v2: extension data is kept.
 var knownClientFailures = map[string]string{
-	"microsoft-entra/user-custom-extension-representation.json": "attributes of custom schema extensions are dropped; planned for v2",
-	"onelogin/group-membership-patch-scim11.json":               "SCIM 1.1 is not supported; the fixture is a sample of OneLogin's older dialect",
+	"onelogin/group-membership-patch-scim11.json": "SCIM 1.1 is not supported; the fixture is a sample of OneLogin's older dialect",
 }
 
 // skippedClientFixtures cannot be replayed from their requests alone

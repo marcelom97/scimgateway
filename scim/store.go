@@ -1,0 +1,369 @@
+package scim
+
+import (
+	"context"
+	"strings"
+)
+
+// Store is the whole contract for one resource type. T is the resource as a
+// value type ([User], [Group]); the methods take and return *T. All six
+// methods are required, and nothing else is ever looked for on a store by a
+// type assertion, so a wrapper that forgets a method does not compile and a
+// wrapper that embeds a Store loses nothing.
+//
+// # Ownership
+//
+// A store returns values it no longer touches: a copy, never its own stored
+// object. The gateway converts what it gets before the call's goroutine
+// does anything else and keeps no reference to it. What the gateway passes
+// in is the store's to keep.
+//
+// # Who sets what
+//
+// The store sets id, meta.created, meta.lastModified and meta.version, and
+// a user's groups. The gateway sets schemas, meta.resourceType,
+// meta.location and every $ref, and has already removed what the client may
+// not write and what the store's schema does not hold.
+//
+// # Passwords
+//
+// A password travels from a request to the store and never back. A
+// non-empty password in Create or Replace is new clear text; an empty one in
+// Replace means "keep what is stored". Whatever a store returns in the
+// password field is discarded by the gateway at once: it reaches no
+// response, no filter, no comparison and no later Replace.
+//
+// # Versions
+//
+// Every resource a store returns carries [Meta.Version], unless the store
+// declares [Capabilities.NoVersions].
+//
+//   - It changes whenever a full read of the resource would return something
+//     else, and it is the same whatever attributes a read asked for.
+//   - It need not cover a write that changes nothing a read returns, such as
+//     a new password.
+//   - It need not cover attributes the store derives from other resources: a
+//     user's groups. A conditional GET of a user therefore does not notice a
+//     change of its memberships. A store that wants it to changes the
+//     user's version when they change.
+//
+// A write with an expected version succeeds only if the stored version
+// equals it, and the comparison and the write are one atomic step: a WHERE
+// clause, an If-Match header upstream, a check under the store's own lock.
+// A write that fails with ErrVersionMismatch has changed nothing. That is
+// what makes PATCH safe now that the gateway applies it.
+//
+// # Concurrency
+//
+// Methods are called from many goroutines. The context is the request's and
+// is the same for every call one request makes. Within one process the
+// gateway runs the read-modify-write of one resource one request at a time;
+// the store's version check is what protects it across processes.
+type Store[T any] interface {
+	// Get returns the resource with this id, or ErrNotFound.
+	//
+	// o.Attributes says what the caller needs. A store may leave out the
+	// rest, to skip what is costly to read, such as the members of a group.
+	// With an empty projection it returns everything it stores: the gateway
+	// writes back what it read. The gateway cuts the response to size
+	// itself, so returning more is never wrong.
+	Get(ctx context.Context, id string, o GetOptions) (*T, error)
+
+	// List returns exactly one page of exactly the resources that match q.
+	// The gateway never filters, sorts or cuts what List returns.
+	//
+	//   - The page is the resources at positions q.StartIndex to
+	//     q.StartIndex+q.Count-1 of the matches, in an order that is total
+	//     and the same for every page of the query. It is shorter than
+	//     q.Count only when the matches run out.
+	//   - Total is the number of all matches, on every page. q.Count 0 asks
+	//     for the total alone.
+	//   - A store that cannot evaluate q.Filter returns ErrInvalidFilter; it
+	//     never returns a superset. A store that cannot sort by q.Sort.By
+	//     returns ErrInvalidValue.
+	//   - q.Attributes says what the response needs. What the filter and
+	//     the sort need is the store's business: use q.Needs before skipping
+	//     an attribute that is then filtered on in memory.
+	//
+	// inmem.List answers any query from a slice, and inmem.Match tests one
+	// resource, with the gateway's own engine. A store that pushes part of
+	// a filter down picks its conditions with [Conjuncts], narrows in its
+	// backend, and hands the rows to inmem.List with the same query.
+	List(ctx context.Context, q Query) (Page[T], error)
+
+	// Create stores a new resource and returns it as stored, with its id,
+	// meta.created, meta.lastModified and meta.version. A value that breaks
+	// a uniqueness rule is ErrUniqueness. A group is stored with the
+	// members it arrives with, member store or not.
+	Create(ctx context.Context, r *T) (*T, error)
+
+	// Replace stores r as the whole new state of the resource with this id
+	// and returns it as stored. The gateway calls it for PUT and for PATCH,
+	// after it applied the request to the resource it read; a store never
+	// sees a PATCH operation.
+	//
+	// When o.ExpectedVersion is not empty, Replace fails with
+	// ErrVersionMismatch unless the stored version equals it, atomically
+	// with the write and without any effect. It keeps meta.created, and
+	// keeps the stored password when r has none.
+	//
+	// When the backend has a [MemberStore], Replace on a group leaves the
+	// membership as it is, whatever r.Members holds.
+	Replace(ctx context.Context, id string, r *T, o ReplaceOptions) (*T, error)
+
+	// Delete removes the resource, or returns ErrNotFound. With an expected
+	// version it behaves as Replace does. A store that keeps references to
+	// the resource, such as group memberships of a user, removes them.
+	Delete(ctx context.Context, id string, o DeleteOptions) error
+
+	// Capabilities says what the store can do. It is constant for the life
+	// of the store. The gateway reads it when the backend is mounted,
+	// publishes it in ServiceProviderConfig, and never sends a store a query
+	// it did not declare.
+	Capabilities() Capabilities
+}
+
+// GetOptions are the options of [Store.Get].
+type GetOptions struct {
+	Attributes Projection
+}
+
+// ReplaceOptions are the options of [Store.Replace].
+type ReplaceOptions struct {
+	// ExpectedVersion is the [Meta.Version] the stored resource must have.
+	// The gateway sets it to the version of the resource it read, or to the
+	// client's If-Match. Empty means no condition.
+	ExpectedVersion string
+}
+
+// DeleteOptions are the options of [Store.Delete].
+type DeleteOptions struct {
+	ExpectedVersion string
+}
+
+// Capabilities describes a store. The zero value is the simplest store that
+// is safe: it has versions, knows the total, and cannot sort.
+type Capabilities struct {
+	// Sort: List honours Query.Sort. Without it the gateway answers a
+	// sortBy request with 400 and says so in ServiceProviderConfig; RFC
+	// 7644 section 3.4.2.3 makes sorting optional, and neither Entra ID nor
+	// Okta asks for it.
+	Sort bool
+	// MaxCount is the largest page List returns, when the backend has a
+	// limit of its own that is below the gateway's. The gateway never asks
+	// for more and publishes the smaller of the two. 0 means no limit.
+	MaxCount int
+	// NoVersions says, on purpose, that this store has no version to give.
+	// The gateway then sends no ETag, answers If-Match with 412, publishes
+	// etag.supported false, and logs a warning when the backend is mounted.
+	// Its own read-modify-write is then protected only inside one process:
+	// with several replicas, or with other writers to the backend, the last
+	// writer wins and a concurrent change can be lost. A store that returns
+	// no version without declaring this gets 500 for every PATCH and PUT.
+	NoVersions bool
+}
+
+// Query is a list request, validated and normalised by the gateway.
+type Query struct {
+	// Filter is nil when the client sent none. Its paths are bound to the
+	// schema of the resource type. Conditions on what the gateway owns
+	// (meta.resourceType, schemas) are already folded away.
+	Filter Filter
+	// Sort is nil for the store's default order, which must be total and
+	// stable. It is only set for a store that declared [Capabilities.Sort].
+	Sort *Sort
+	// StartIndex is 1-based and at least 1.
+	StartIndex int
+	// Count is the page size, already capped by the gateway's limit and by
+	// [Capabilities.MaxCount]. 0 asks for the total alone.
+	Count int
+	// Attributes says which attributes the response needs; see Store.Get.
+	Attributes Projection
+}
+
+// Needs reports whether the query needs a top-level attribute: because the
+// response wants it, or because the filter or the sort names it. A store
+// that skips costly attributes and then filters or sorts in memory asks
+// Needs, not Attributes.Wants: a group read for
+// excludedAttributes=members with the filter members.value eq "x" needs its
+// members.
+func (q Query) Needs(attr string) bool {
+	if q.Attributes.Wants(attr) {
+		return true
+	}
+	if q.Sort != nil && q.Sort.By.Schema == "" && strings.EqualFold(q.Sort.By.Name, attr) {
+		return true
+	}
+	return names(q.Filter, attr)
+}
+
+func names(f Filter, attr string) bool {
+	hit := func(p AttrPath) bool {
+		return p.Schema == "" && strings.EqualFold(p.Name, attr) || p.Schema != "" && strings.EqualFold(p.Schema, attr)
+	}
+	switch x := f.(type) {
+	case And:
+		return names(x.Left, attr) || names(x.Right, attr)
+	case Or:
+		return names(x.Left, attr) || names(x.Right, attr)
+	case Not:
+		return names(x.Term, attr)
+	case Compare:
+		return hit(x.Path)
+	case Present:
+		return hit(x.Path)
+	case ValuePath:
+		return hit(x.Path)
+	}
+	return false
+}
+
+// Sort is the order of a list.
+type Sort struct {
+	By         AttrPath
+	Descending bool
+}
+
+// Page is one page of a list.
+type Page[T any] struct {
+	Resources []*T
+	// Total is the number of all resources that match, on every page.
+	Total int
+}
+
+// Projection says which attributes a caller needs. The zero value needs all
+// of them. The gateway builds it from the request's attributes and
+// excludedAttributes and from what the operation itself has to read.
+type Projection struct {
+	only, except []string // top-level attribute names, lower case
+}
+
+// Only returns a projection that needs just these top-level attributes
+// (and the ones that are always returned).
+func Only(attrs ...string) Projection { return Projection{only: lower(attrs)} }
+
+// Except returns a projection that needs everything but these attributes.
+func Except(attrs ...string) Projection { return Projection{except: lower(attrs)} }
+
+// All reports whether everything is needed.
+func (p Projection) All() bool { return len(p.only) == 0 && len(p.except) == 0 }
+
+// Wants reports whether the top-level attribute is needed. An extension is
+// asked for by its schema URN.
+func (p Projection) Wants(attr string) bool {
+	attr = strings.ToLower(attr)
+	for _, a := range p.except {
+		if a == attr {
+			return false
+		}
+	}
+	if len(p.only) == 0 {
+		return true
+	}
+	for _, a := range p.only {
+		if a == attr {
+			return true
+		}
+	}
+	return false
+}
+
+func lower(attrs []string) []string {
+	out := make([]string, len(attrs))
+	for i, a := range attrs {
+		out[i] = strings.ToLower(strings.TrimSpace(a))
+	}
+	return out
+}
+
+// MemberStore changes a group without loading its members. A backend whose
+// groups can be large sets [Backend.Members]; the gateway then sends every
+// change of membership here and none to the group store's Replace.
+//
+// It is a field of Backend, not an interface a store may also implement,
+// so a wrapper around the group store cannot hide it.
+type MemberStore interface {
+	// ChangeMembers applies c to the group in one atomic step and returns
+	// the group as stored afterwards. Members may be left out of the
+	// result. A missing group is ErrNotFound.
+	//
+	// A change that changes nothing (every member to add is present, every
+	// member to remove is absent, no attributes) leaves the version as it
+	// is, as a PATCH that changes nothing does for every other resource.
+	ChangeMembers(ctx context.Context, groupID string, c MemberChange) (*Group, error)
+}
+
+// MemberChange is one atomic change to a group.
+//
+// The gateway has already folded the operations of a PATCH into it: Add and
+// Remove never name the same member, and both are idempotent, so two
+// requests that add different members need no version check and cannot
+// lose one another's change.
+type MemberChange struct {
+	// Add lists members to add. A member that is present stays as it is
+	// stored, display and type included: adding it changes nothing.
+	Add []MemberRef
+	// Remove lists the values of members to remove, compared exactly, with
+	// case: "0015000000Abcde" does not remove "0015000000aBcde". Removing a
+	// member that is absent changes nothing.
+	Remove []string
+	// ReplaceAll removes every member first; Add is then the whole new
+	// list and Remove is empty. A PUT, and a PATCH that replaces or removes
+	// the members attribute, arrive this way.
+	ReplaceAll bool
+	// Attributes, when not nil, also replaces every other attribute of the
+	// group, as the group store's Replace would, in the same atomic step.
+	// It is how a PUT, or a PATCH that changes a name and members together,
+	// stays one write. Its Members field is not used.
+	Attributes *Group
+	// ExpectedVersion is as in [ReplaceOptions].
+	ExpectedVersion string
+}
+
+// Backend is what a gateway mounts under a name. Every optional ability is
+// a field that is nil when absent: nothing is found by a type assertion, and
+// a struct copy keeps what the copier does not know about.
+type Backend struct {
+	// Users serves /Users. Nil: the backend has no users, and User is not
+	// listed in /ResourceTypes.
+	Users Store[User]
+	// Groups serves /Groups. Nil: the backend has no groups; there are no
+	// stubs to write.
+	Groups Store[Group]
+	// Members, when set, owns group membership; see [MemberStore]. It needs
+	// Groups.
+	Members MemberStore
+	// UserType and GroupType replace the built-in descriptions of User and
+	// Group. Start from [UserType] or [GroupType] to register an extension
+	// schema, to tighten an attribute the backend owns, or to remove one it
+	// does not store. Nil keeps the built-in description.
+	UserType, GroupType *ResourceType
+}
+
+// Shape describes backends without being one: which resource types they
+// serve, how those are described, and what their stores can do. A
+// per-caller mount is given a Shape, because its discovery endpoints are
+// public and must answer before any caller, and so any backend, is known.
+type Shape struct {
+	Users, Groups *TypeShape // nil: not served
+	Members       bool       // the backends have a member store
+}
+
+// TypeShape is the part of a [Shape] for one resource type.
+type TypeShape struct {
+	Type         *ResourceType // nil: the built-in description
+	Capabilities Capabilities
+}
+
+// ShapeOf returns the shape of a backend. Every backend a resolver returns
+// must have the shape its mount declared.
+func ShapeOf(b Backend) Shape {
+	s := Shape{Members: b.Members != nil}
+	if b.Users != nil {
+		s.Users = &TypeShape{Type: b.UserType, Capabilities: b.Users.Capabilities()}
+	}
+	if b.Groups != nil {
+		s.Groups = &TypeShape{Type: b.GroupType, Capabilities: b.Groups.Capabilities()}
+	}
+	return s
+}

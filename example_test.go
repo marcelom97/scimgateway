@@ -2,32 +2,49 @@ package scimgateway_test
 
 import (
 	"fmt"
+	"log"
+	"net/http"
 	"net/http/httptest"
 	"strings"
+	"time"
 
-	"github.com/marcelom97/scimgateway"
-	"github.com/marcelom97/scimgateway/auth"
-	"github.com/marcelom97/scimgateway/config"
-	"github.com/marcelom97/scimgateway/scimtest"
+	scimgateway "github.com/marcelom97/scimgateway/v2"
+	"github.com/marcelom97/scimgateway/v2/auth"
+	"github.com/marcelom97/scimgateway/v2/scimtest"
 )
 
-// A gateway with one plugin, protected by a bearer token, used as an
-// http.Handler
+// The whole of an application: a gateway, one mounted backend with its
+// authenticator, and the application's own http.Server. This is the "after"
+// of the migration guide.
 func Example() {
-	gw := scimgateway.New(&config.Config{
-		Gateway: config.GatewayConfig{BaseURL: "https://scim.example.com"},
-	})
-	if err := gw.RegisterPluginWithAuth(scimtest.NewMemoryPlugin("hr"), auth.NewBearerAuthenticator("s3cret")); err != nil {
-		panic(err)
+	gw, err := scimgateway.New(scimgateway.Options{BaseURL: "https://id.example.com/scim"})
+	if err != nil {
+		log.Fatal(err)
 	}
-	if err := gw.Initialize(); err != nil {
-		panic(err)
+	// The authenticator is an argument of the call that makes the backend
+	// reachable. nil is refused; auth.None() serves openly, on purpose.
+	if err := gw.Mount("hr", scimtest.NewMemoryBackend().Backend(), auth.Basic("admin", "secret")); err != nil {
+		log.Fatal(err)
 	}
-
-	req := httptest.NewRequest("POST", "/hr/Users", strings.NewReader(`{"userName":"alice@example.com"}`))
-	req.Header.Set("Authorization", "Bearer s3cret")
-	rec := httptest.NewRecorder()
-	gw.ServeHTTP(rec, req)
-	fmt.Println(rec.Code, rec.Header().Get("Content-Type"))
-	// Output: 201 application/scim+json
+	srv := &http.Server{
+		Addr:              ":8443",
+		Handler:           http.StripPrefix("/scim", gw),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	// srv.ListenAndServeTLS(...) in a real program; here, two requests:
+	request := func(authorize bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/scim/hr/Users", strings.NewReader(`{"userName":"bjensen@example.com"}`))
+		if authorize {
+			r.SetBasicAuth("admin", "secret")
+		}
+		w := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(w, r)
+		return w
+	}
+	fmt.Println(request(false).Code, request(false).Header().Get("WWW-Authenticate"))
+	created := request(true)
+	fmt.Println(created.Code, created.Header().Get("ETag"), strings.HasPrefix(created.Header().Get("Location"), "https://id.example.com/scim/hr/Users/"))
+	// Output:
+	// 401 Basic realm="scim"
+	// 201 W/"1" true
 }

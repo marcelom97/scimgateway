@@ -1,428 +1,392 @@
+// Package scimgateway adds SCIM 2.0 endpoints (RFC 7643, RFC 7644) to a Go
+// application.
+//
+// A [Gateway] is an http.Handler. Backends are mounted under a name, each
+// with the authenticator that guards it:
+//
+//	gw, err := scimgateway.New(scimgateway.Options{BaseURL: "https://id.example.com/scim"})
+//	if err != nil { ... }
+//	err = gw.Mount("hr", scim.Backend{Users: users, Groups: groups}, auth.Bearer(token))
+//	if err != nil { ... }
+//	srv := &http.Server{Addr: ":8443", Handler: http.StripPrefix("/scim", gw), ReadHeaderTimeout: 10 * time.Second}
+//
+// That serves /hr/Users, /hr/Groups and the discovery endpoints. There is
+// no configuration file, no Initialize step and no built-in server: the
+// application owns its http.Server.
 package scimgateway
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"maps"
 	"net/http"
+	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/marcelom97/scimgateway/auth"
-	"github.com/marcelom97/scimgateway/config"
-	"github.com/marcelom97/scimgateway/plugin"
-	"github.com/marcelom97/scimgateway/scim"
+	"github.com/marcelom97/scimgateway/v2/auth"
+	"github.com/marcelom97/scimgateway/v2/internal/server"
+	"github.com/marcelom97/scimgateway/v2/internal/service"
+	"github.com/marcelom97/scimgateway/v2/scim"
 )
 
-// discardLogger returns a no-op logger that discards all output
-func discardLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
+// Options configures a Gateway. They are read once, by New.
+type Options struct {
+	// BaseURL is the public URL the gateway is reached at, without the
+	// mount name: meta.location is BaseURL/<mount>/Users/<id>. Required and
+	// absolute.
+	BaseURL string
+	// Logger receives request and error logs. Nil discards them. Filter
+	// values, which can be personal data, are logged at debug level only.
+	Logger *slog.Logger
+	// Limits bounds what one request can make the gateway do. Zero fields
+	// keep their defaults.
+	Limits Limits
 }
 
-// Gateway represents a SCIM gateway instance
+// Limits bounds the work of one request. Every loop over something a
+// client counts has a limit here.
+type Limits struct {
+	MaxBodyBytes         int64 // a request body other than bulk; default 10 MiB
+	MaxBulkBytes         int64 // a bulk request body; default 1 MiB
+	MaxBulkOperations    int   // default 1000
+	MaxPatchOperations   int   // the operations of one PATCH, over HTTP and in bulk; default 1000
+	MaxPatchValues       int   // the values all operations of one PATCH carry; default 10000
+	MaxPageSize          int   // resources in one page; default 1000
+	DefaultPageSize      int   // when the client names no count; default 100
+	MaxFilterBytes       int   // default 64 KiB
+	MaxFilterDepth       int   // levels of parentheses; default 64
+	MaxFilterComparisons int   // default 100
+	MaxAttributePaths    int   // entries of attributes and excludedAttributes; default 100
+	// WriteTimeout bounds how long a PATCH or PUT waits for its turn on a
+	// resource and retries after losing to a writer in another process;
+	// default 10 seconds. It does not limit a call to the store. When it
+	// runs out the client gets 429 with Retry-After.
+	WriteTimeout time.Duration
+	// BodyReadTimeout bounds the time a client may take to send a request
+	// body; default 30 seconds. It is set per request with
+	// http.ResponseController; where a middleware hides the connection, the
+	// gateway logs that once and closes the body with a timer instead.
+	//
+	// TODO(v2 alpha.3): enforce it.
+	BodyReadTimeout time.Duration
+}
+
+func (l Limits) withDefaults() Limits {
+	def := func(v *int, d int) {
+		if *v <= 0 {
+			*v = d
+		}
+	}
+	if l.MaxBodyBytes <= 0 {
+		l.MaxBodyBytes = 10 << 20
+	}
+	if l.MaxBulkBytes <= 0 {
+		l.MaxBulkBytes = 1 << 20
+	}
+	if l.WriteTimeout <= 0 {
+		l.WriteTimeout = 10 * time.Second
+	}
+	if l.BodyReadTimeout <= 0 {
+		l.BodyReadTimeout = 30 * time.Second
+	}
+	def(&l.MaxBulkOperations, 1000)
+	def(&l.MaxPatchOperations, 1000)
+	def(&l.MaxPatchValues, 10000)
+	def(&l.MaxPageSize, 1000)
+	def(&l.DefaultPageSize, 100)
+	def(&l.MaxFilterBytes, 64<<10)
+	def(&l.MaxFilterDepth, 64)
+	def(&l.MaxFilterComparisons, 100)
+	def(&l.MaxAttributePaths, 100)
+	return l
+}
+
+// Gateway serves mounted backends. It is safe for concurrent use, and
+// Mount may be called while it serves.
 type Gateway struct {
-	config        *config.Config
-	pluginManager *plugin.Manager
-	server        *scim.Server
-	handler       atomic.Pointer[http.Handler] // set by Initialize; read by every request
-	logger        *slog.Logger                 // forwards to current
-	current       atomic.Pointer[slog.Logger]  // the logger SetLogger set
+	server *server.Server
 
-	// registrations behind a pointer keeps Gateway comparable, as it was
-	reg *registrations
-
-	initMu     sync.Mutex // serialises Initialize
-	mu         sync.Mutex
-	httpServer *http.Server // the server Start runs, for Shutdown
-	stopped    bool         // Shutdown was called
+	mu     sync.Mutex                               // serialises Mount
+	mounts atomic.Pointer[map[string]*server.Mount] // copy-on-write; read without a lock
 }
 
-// New creates a new Gateway instance
-func New(cfg *config.Config) *Gateway {
-	g := &Gateway{
-		config:        cfg,
-		pluginManager: plugin.NewManager(),
-		reg:           &registrations{count: map[string]int{}, authenticators: map[string]auth.Authenticator{}},
-	}
-	g.current.Store(discardLogger()) // no logging until SetLogger
-	// The server and middleware keep this logger, which writes through the
-	// one SetLogger set last, so SetLogger also works after Initialize
-	g.logger = slog.New(&forwardingHandler{current: &g.current})
-	return g
+// Resolver returns the backend that serves one caller. It is called once
+// per request, after authentication. A caller that has no backend gets
+// scim.ErrForbidden.
+type Resolver func(ctx context.Context, caller auth.Principal) (scim.Backend, error)
+
+// PerCaller is a mount whose backend depends on who is calling.
+type PerCaller struct {
+	// Shape says what the backends look like: which resource types they
+	// serve, how those are described and what their stores can do. The
+	// discovery endpoints are public, so they are answered from the shape,
+	// before any caller is known. It is data: no store is in it.
+	// scim.ShapeOf(backend) gives the shape of a backend at hand.
+	Shape scim.Shape
+	// Resolve returns the backend for a caller. It must have the shape:
+	// the same stores set, with the same capabilities, and no UserType or
+	// GroupType of its own. A backend that differs answers 500.
+	Resolve Resolver
+	// AllowNoTenant lets a caller whose credential names no tenant reach
+	// Resolve, for a resolver that goes by the subject or by claims.
+	// Without it such a caller gets 403 before Resolve is called.
+	AllowNoTenant bool
 }
 
-// NewWithDefaults creates a new Gateway with default valid configuration
-//
-// Deprecated: it uses config.DefaultConfig, which only suits a demo. Use New
-// with a Config for your plugins. It will be removed in v2.
-func NewWithDefaults() *Gateway {
-	return New(config.DefaultConfig())
-}
-
-// RegisterPlugin registers a plugin with the gateway
-// The plugin config is automatically looked up from the gateway config by plugin name
-func (g *Gateway) RegisterPlugin(p plugin.Plugin) {
-	// Find the plugin config by name
-	var pluginCfg *config.PluginConfig
-	for i := range g.config.Plugins {
-		if g.config.Plugins[i].Name == p.Name() {
-			pluginCfg = &g.config.Plugins[i]
-			break
-		}
+// New returns a gateway with no backends.
+func New(o Options) (*Gateway, error) {
+	base, err := url.Parse(o.BaseURL)
+	if err != nil || !base.IsAbs() || base.Host == "" {
+		return nil, fmt.Errorf("scimgateway: BaseURL must be an absolute URL, got %q", o.BaseURL)
 	}
-	g.reg.mu.Lock()
-	defer g.reg.mu.Unlock()
-	g.reg.count[p.Name()]++
-	// A plugin registered with RegisterPluginWithAuth keeps its
-	// authenticator, the one it has now, when a new instance is registered
-	// under its name
-	if authenticator, ok := g.reg.authenticators[p.Name()]; ok {
-		if current, has := g.pluginManager.GetAuthenticator(p.Name()); has {
-			authenticator = current
-		}
-		g.pluginManager.RegisterWithAuthenticator(p, authenticator)
-		return
+	// A build whose encoding/json does not know the embed option would
+	// write extension data in the wrong place and lose it on decode.
+	if err := scim.CheckEncoding(); err != nil {
+		return nil, err
 	}
-	g.pluginManager.Register(p, pluginCfg)
-}
-
-// registrations counts registrations per plugin name, so that Initialize can
-// refuse a name registered twice, and holds the authenticators of the
-// plugins registered with RegisterPluginWithAuth
-type registrations struct {
-	mu             sync.Mutex
-	count          map[string]int
-	authenticators map[string]auth.Authenticator
-}
-
-// explicitAuth reports whether a plugin was registered with its authenticator
-func (r *registrations) explicitAuth(name string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	_, ok := r.authenticators[name]
-	return ok
-}
-
-// RegisterPluginWithAuth registers a plugin together with its authenticator,
-// instead of an authentication setting in the configuration matched by name.
-// Pass &auth.NoAuth{} to serve the plugin without authentication on purpose.
-//
-// It returns an error for a nil plugin or authenticator, a plugin without a
-// name, a name that is already registered, and a plugin whose configuration
-// also sets authentication.
-func (g *Gateway) RegisterPluginWithAuth(p plugin.Plugin, authenticator auth.Authenticator) error {
-	if p == nil {
-		return fmt.Errorf("plugin is nil")
-	}
-	name := p.Name()
-	if name == "" {
-		return fmt.Errorf("plugin has no name")
-	}
-	if authenticator == nil {
-		return fmt.Errorf("plugin %q: authenticator is nil; use &auth.NoAuth{} to serve it without authentication", name)
-	}
-	for _, pc := range g.config.Plugins {
-		if pc.Name == name && pc.Auth != nil {
-			return fmt.Errorf("plugin %q: authentication is also set in the configuration; set it in one place", name)
-		}
-	}
-	g.reg.mu.Lock()
-	defer g.reg.mu.Unlock()
-	if g.reg.count[name] > 0 {
-		return fmt.Errorf("a plugin named %q is already registered", name)
-	}
-	g.reg.count[name]++
-	g.reg.authenticators[name] = authenticator
-	g.pluginManager.RegisterWithAuthenticator(p, authenticator)
-	return nil
-}
-
-// ServeHTTP serves SCIM requests, so that the gateway is an http.Handler
-// once Initialize has succeeded. Before that it answers 503.
-func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	handler := g.handler.Load()
-	if handler == nil {
-		w.Header().Set("Content-Type", "application/scim+json")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(`{"schemas":["urn:ietf:params:scim:api:messages:2.0:Error"],"status":"503","detail":"the gateway is not initialized"}`))
-		return
-	}
-	(*handler).ServeHTTP(w, r)
-}
-
-// SetLogger sets the logger for the gateway; nil, the default, disables
-// logging. It may be called before or after Initialize.
-//
-// Every request is logged: at INFO, at WARN for a 4xx status (including
-// failed authentication) and at ERROR for a 5xx status. The query string,
-// which can hold filter values such as e-mail addresses, is logged only at
-// DEBUG. Startup and configuration errors are logged as well.
-func (g *Gateway) SetLogger(logger *slog.Logger) {
+	limits := o.Limits.withDefaults()
+	logger := o.Logger
 	if logger == nil {
-		logger = discardLogger()
+		logger = slog.New(slog.DiscardHandler)
 	}
-	g.current.Store(logger)
+	g := &Gateway{server: &server.Server{
+		Service: service.New(service.Options{
+			WriteTimeout: limits.WriteTimeout, MaxPatchOperations: limits.MaxPatchOperations, MaxPatchValues: limits.MaxPatchValues,
+			MaxPageSize: limits.MaxPageSize, DefaultPageSize: limits.DefaultPageSize, Logger: logger,
+		}),
+		BaseURL:      strings.TrimRight(o.BaseURL, "/"),
+		Logger:       logger,
+		MaxBodyBytes: limits.MaxBodyBytes,
+		MaxPageSize:  limits.MaxPageSize,
+		MaxFilter:    scim.ParseOptions{MaxBytes: limits.MaxFilterBytes, MaxDepth: limits.MaxFilterDepth, MaxComparisons: limits.MaxFilterComparisons},
+		MaxPaths:     limits.MaxAttributePaths,
+	}}
+	g.mounts.Store(&map[string]*server.Mount{})
+	return g, nil
 }
 
-// Initialize initializes the gateway (must be called before Start)
-func (g *Gateway) Initialize() error {
-	g.initMu.Lock()
-	defer g.initMu.Unlock()
-
-	// Validate configuration first
-	if err := g.validateConfig(); err != nil {
-		g.logger.Error("configuration validation failed", "error", err)
-		return fmt.Errorf("invalid configuration: %w", err)
+// Mount serves b under /<name>/, guarded by a.
+//
+// It fails, and serves nothing, when
+//   - a is nil, or was built from an empty user name, password, token or
+//     tenant: serving without authentication must be asked for with
+//     auth.None();
+//   - the name is empty, is not a single URL path segment, or is taken;
+//   - the backend has no store, a store field holds a nil pointer, or
+//     Members is set without Groups;
+//   - UserType or GroupType is not a narrowing of the built-in description:
+//     it adds a core attribute the Go struct has no field for, changes a
+//     type, loosens a mutability or a returned rule, or changes the rule
+//     that a password is write-only and never returned.
+//
+// It logs a warning for a name with an underscore, which Okta does not
+// accept in a base URL, and for a store that declares NoVersions.
+func (g *Gateway) Mount(name string, b scim.Backend, a auth.Authenticator) error {
+	if err := validateBackend(b); err != nil {
+		return fmt.Errorf("scimgateway: mount %q: %w", name, err)
 	}
+	return g.mount(name, scim.ShapeOf(b), &b, PerCaller{}, a)
+}
 
-	// Validate that at least one plugin has been registered
-	if len(g.pluginManager.List()) == 0 {
-		err := fmt.Errorf("no plugins registered: at least one plugin must be registered via RegisterPlugin() before initialization")
-		g.logger.Error("plugin registration validation failed", "error", err)
-		return err
+// MountPerCaller serves, under /<name>/, the backend that m.Resolve
+// returns for each request's caller. It is how tenants share one URL: the
+// backend a tenant's requests reach was built for that tenant and holds no
+// other tenant's key, so a store method that forgets to check cannot cross
+// tenants.
+func (g *Gateway) MountPerCaller(name string, m PerCaller, a auth.Authenticator) error {
+	if m.Resolve == nil {
+		return errors.New("scimgateway: MountPerCaller needs a resolver")
 	}
+	return g.mount(name, m.Shape, nil, m, a)
+}
 
-	g.reg.mu.Lock()
-	counts := maps.Clone(g.reg.count)
-	g.reg.mu.Unlock()
-	for name, count := range counts {
-		if count > 1 {
-			err := fmt.Errorf("plugin %q is registered more than once; a later registration replaced the earlier one", name)
-			g.logger.Error("plugin registration validation failed", "error", err)
-			return err
+func (g *Gateway) mount(name string, shape scim.Shape, fixed *scim.Backend, per PerCaller, a auth.Authenticator) error {
+	if isNil(a) {
+		return fmt.Errorf("scimgateway: mount %q: no authenticator; use auth.None() to serve without authentication", name)
+	}
+	if err := auth.Check(a); err != nil {
+		return fmt.Errorf("scimgateway: mount %q: %w", name, err)
+	}
+	if name == "" || name != url.PathEscape(name) || strings.ContainsAny(name, "/.") {
+		return fmt.Errorf("scimgateway: mount name %q must be one URL path segment", name)
+	}
+	if err := validateShape(shape); err != nil {
+		return fmt.Errorf("scimgateway: mount %q: %w", name, err)
+	}
+	types, caps := service.Types(shape) // the gateway's own frozen copies
+	m := &server.Mount{Name: name, Auth: a, Types: types, Caps: caps, Members: shape.Members, Resolve: per.Resolve, AllowNoTenant: per.AllowNoTenant}
+	if fixed != nil {
+		m.Kinds = service.Bind(*fixed, types, caps, name)
+	}
+	if strings.Contains(name, "_") {
+		g.server.Logger.Warn("mount name has an underscore, which Okta does not accept in a base URL", "mount", name)
+	}
+	for i, c := range caps {
+		if c.NoVersions {
+			g.server.Logger.Warn("store declares no versions: no ETags, and a concurrent change can be lost when more than one process writes to the backend",
+				"mount", name, "resourceType", types[i].Name)
 		}
 	}
 
-	if err := g.validateAuthPlugins(); err != nil {
-		g.logger.Error("plugin authentication validation failed", "error", err)
-		return err
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	current := *g.mounts.Load()
+	if _, taken := current[name]; taken {
+		return fmt.Errorf("scimgateway: mount name %q is taken", name)
 	}
-
-	g.logger.Info("initializing SCIM gateway",
-		"base_url", g.config.Gateway.BaseURL,
-		"port", g.config.Gateway.Port,
-		"tls_enabled", g.config.Gateway.TLS != nil && g.config.Gateway.TLS.Enabled,
-	)
-
-	// Create adapted manager
-	adaptedManager := plugin.NewAdaptedManager(g.pluginManager)
-
-	// Create SCIM server with logger
-	g.server = scim.NewServerWithLogger(g.config.Gateway.BaseURL, adaptedManager, g.logger)
-	limits := g.config.Gateway.Limits
-	g.server.SetLimits(scim.Limits{
-		MaxRequestBodyBytes: limits.MaxRequestBodyBytes,
-		MaxBulkOperations:   limits.MaxBulkOperations,
-		MaxBulkPayloadBytes: limits.MaxBulkPayloadBytes,
-		MaxResults:          limits.MaxResults,
-	})
-	g.server.SetStrictPluginErrors(g.config.Gateway.StrictPluginErrors)
-
-	// Setup handler with middleware chain
-	var handler http.Handler = g.server
-
-	// Add per-plugin authentication middleware
-	handler = plugin.PerPluginAuthMiddleware(g.pluginManager)(handler)
-
-	// Log every request, including those authentication rejects
-	handler = LoggingMiddleware(g.logger)(handler)
-
-	g.handler.Store(&handler)
-
-	pluginNames := g.pluginManager.List()
-	g.warnAboutPlugins(pluginNames)
-	g.logger.Info("gateway initialized successfully",
-		"plugins", pluginNames,
-		"plugin_count", len(pluginNames),
-	)
-
+	next := make(map[string]*server.Mount, len(current)+1)
+	for k, v := range current {
+		next[k] = v
+	}
+	next[name] = m
+	g.mounts.Store(&next)
 	return nil
 }
 
-// validateConfig validates the configuration. Plugins registered with
-// RegisterPluginWithAuth need no entry in it, so with those the rule that the
-// configuration lists a plugin does not apply.
-func (g *Gateway) validateConfig() error {
-	err := g.config.Validate()
-	var problems config.ValidationErrors
-	g.reg.mu.Lock()
-	explicit := len(g.reg.authenticators) > 0
-	g.reg.mu.Unlock()
-	if err == nil || !explicit || !errors.As(err, &problems) {
-		return err
-	}
-	remaining := problems[:0:0]
-	for _, p := range problems {
-		if p.Field != "plugins" || len(g.config.Plugins) != 0 {
-			remaining = append(remaining, p)
-		}
-	}
-	if len(remaining) == 0 {
-		return nil
-	}
-	return remaining
-}
-
-// warnAboutPlugins logs plugins that are open by omission, and names that
-// some clients cannot use
-func (g *Gateway) warnAboutPlugins(names []string) {
-	for _, name := range names {
-		if _, hasAuth := g.pluginManager.GetAuthenticator(name); !hasAuth && !g.explicitlyOpen(name) {
-			g.logger.Warn("plugin is served without authentication; configure authentication, or set Auth to Type \"none\" (or register it with auth.NoAuth) to make that explicit",
-				"plugin", name)
-		}
-		if strings.Contains(name, "_") {
-			g.logger.Warn("plugin name contains an underscore, which Okta does not accept in a SCIM base URL",
-				"plugin", name)
-		}
-	}
-}
-
-// explicitlyOpen reports whether a plugin is meant to have no authentication:
-// registered with an authenticator, or configured with Type "none"
-func (g *Gateway) explicitlyOpen(name string) bool {
-	if g.reg.explicitAuth(name) {
+// isNil reports whether an interface holds nothing or a nil pointer. It
+// runs at mount, never per request.
+func isNil(v any) bool {
+	if v == nil {
 		return true
 	}
-	for _, pc := range g.config.Plugins {
-		if pc.Name == name && pc.Auth != nil && strings.EqualFold(pc.Auth.Type, "none") {
-			return true
-		}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Func, reflect.Interface, reflect.Slice, reflect.Chan:
+		return rv.IsNil()
 	}
 	return false
 }
 
-// validateAuthPlugins checks that every plugin config with authentication belongs
-// to a registered plugin. Configs are matched by exact name, so a typo would
-// otherwise leave the plugin served without authentication.
-func (g *Gateway) validateAuthPlugins() error {
-	for _, pluginCfg := range g.config.Plugins {
-		if pluginCfg.Auth == nil {
-			continue
+func validateBackend(b scim.Backend) error {
+	typedNil := func(field string, v any) error {
+		if v != nil && isNil(v) {
+			return fmt.Errorf("%s holds a nil pointer; leave the field unset to not serve it", field)
 		}
-		if authType := strings.ToLower(pluginCfg.Auth.Type); authType == "" || authType == "none" {
-			continue
+		return nil
+	}
+	return errors.Join(typedNil("Users", b.Users), typedNil("Groups", b.Groups), typedNil("Members", b.Members))
+}
+
+func validateShape(s scim.Shape) error {
+	if s.Users == nil && s.Groups == nil {
+		return errors.New("the backend serves no resource type")
+	}
+	if s.Members && s.Groups == nil {
+		return errors.New("the backend sets Members without Groups")
+	}
+	if s.Users != nil && s.Users.Type != nil {
+		if err := narrowing(scim.UserType(), s.Users.Type); err != nil {
+			return fmt.Errorf("UserType: %w", err)
 		}
-		if _, ok := g.pluginManager.Get(pluginCfg.Name); !ok {
-			return fmt.Errorf("authentication is configured for plugin %q, but no plugin with that name is registered (registered: %q)",
-				pluginCfg.Name, g.pluginManager.List())
-		}
-		// RegisterPlugin sets up authentication from the config as it is at
-		// that moment, so auth added later would not be enforced
-		if _, ok := g.pluginManager.GetAuthenticator(pluginCfg.Name); !ok {
-			return fmt.Errorf("authentication is configured for plugin %q, but it was added after RegisterPlugin was called: complete the config before registering the plugin",
-				pluginCfg.Name)
+	}
+	if s.Groups != nil && s.Groups.Type != nil {
+		if err := narrowing(scim.GroupType(), s.Groups.Type); err != nil {
+			return fmt.Errorf("GroupType: %w", err)
 		}
 	}
 	return nil
 }
 
-// Handler returns the HTTP handler for the gateway.
-// Returns an error if the gateway has not been initialized.
-func (g *Gateway) Handler() (http.Handler, error) {
-	handler := g.handler.Load()
-	if handler == nil {
-		return nil, fmt.Errorf("gateway not initialized - call Initialize() first")
+// narrowing checks that a backend's description of a built-in type only
+// narrows the built-in one. The codec of the type knows exactly the
+// built-in attributes: one the table adds would be accepted from clients
+// and dropped on its way to the store. And the rules that protect data are
+// not a backend's to relax: read-only stays read-only, and what is never
+// returned stays so. A backend may remove a row, make it read-only or
+// immutable, make it required, and register extensions.
+func narrowing(base, t *scim.ResourceType) error {
+	if t.Schema == nil || t.Name != base.Name || t.Endpoint != base.Endpoint || !strings.EqualFold(t.Schema.ID, base.Schema.ID) {
+		return fmt.Errorf("name, endpoint and schema id are fixed; start from scim.%sType()", base.Name)
 	}
-	return *handler, nil
-}
-
-// Start starts the gateway HTTP server (blocking)
-func (g *Gateway) Start() error {
-	if g.handler.Load() == nil {
-		if err := g.Initialize(); err != nil {
-			g.logger.Error("failed to initialize gateway", "error", err)
-			return err
+	var rows func(path string, base, got []*scim.Attribute) error
+	rows = func(path string, base, got []*scim.Attribute) error {
+		for _, a := range got {
+			var b *scim.Attribute
+			for _, candidate := range base {
+				if strings.EqualFold(candidate.Name, a.Name) {
+					b = candidate
+				}
+			}
+			switch {
+			case b == nil:
+				return fmt.Errorf("attribute %s%s is not part of scim.%s; put it in an extension schema", path, a.Name, base0(path, t))
+			case a.Type != b.Type || a.MultiValued != b.MultiValued:
+				return fmt.Errorf("attribute %s%s: the type cannot be changed", path, a.Name)
+			case b.Mutability != scim.ReadWrite && a.Mutability != b.Mutability:
+				return fmt.Errorf("attribute %s%s: mutability %s cannot be changed", path, a.Name, b.Mutability)
+			case a.Mutability == scim.WriteOnly && b.Mutability != scim.WriteOnly:
+				return fmt.Errorf("attribute %s%s cannot be made write-only", path, a.Name)
+			case a.Returned != b.Returned && b.Returned != scim.ReturnedDefault:
+				return fmt.Errorf("attribute %s%s: returned %s cannot be changed", path, a.Name, b.Returned)
+			case a.Returned == scim.ReturnedNever && b.Returned != scim.ReturnedNever:
+				return fmt.Errorf("attribute %s%s cannot be made never returned; remove it instead", path, a.Name)
+			case a.CaseExact != b.CaseExact:
+				return fmt.Errorf("attribute %s%s: caseExact cannot be changed", path, a.Name)
+			}
+			if err := rows(path+a.Name+".", b.SubAttributes, a.SubAttributes); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := rows("", base.Schema.Attributes, t.Schema.Attributes); err != nil {
+		return err
+	}
+	common := t.Common()
+	if err := rows("", base.Common(), common); err != nil {
+		return err
+	}
+	for _, fixed := range []string{"id", "schemas", "meta"} {
+		found := false
+		for _, a := range common {
+			found = found || a.Name == fixed
+		}
+		if !found {
+			return fmt.Errorf("attribute %s cannot be removed", fixed)
 		}
 	}
-
-	if g.config.Gateway.Port == 0 {
-		return fmt.Errorf("port is required for standalone mode - use Handler() for embedded mode")
-	}
-
-	addr := fmt.Sprintf(":%d", g.config.Gateway.Port)
-
-	server := g.newHTTPServer(addr)
-	g.mu.Lock()
-	if g.stopped {
-		g.mu.Unlock()
-		return nil
-	}
-	if g.httpServer != nil {
-		g.mu.Unlock()
-		return fmt.Errorf("the gateway server is already started")
-	}
-	g.httpServer = server
-	g.mu.Unlock()
-	defer func() {
-		// A server that failed to start, rather than one that was shut down,
-		// does not keep Start from being called again
-		g.mu.Lock()
-		if g.httpServer == server && !g.stopped {
-			g.httpServer = nil
+	seen := map[string]bool{strings.ToLower(t.Schema.ID): true}
+	for _, e := range t.Extensions {
+		if e.Schema == nil || len(e.Schema.ID) < 5 || !strings.EqualFold(e.Schema.ID[:4], "urn:") || seen[strings.ToLower(e.Schema.ID)] {
+			return errors.New("an extension needs a schema with a URN of its own as its id")
 		}
-		g.mu.Unlock()
-	}()
-
-	var err error
-	if g.config.Gateway.TLS != nil && g.config.Gateway.TLS.Enabled {
-		g.logger.Info("starting SCIM gateway with TLS",
-			"addr", addr,
-			"cert_file", g.config.Gateway.TLS.CertFile,
-		)
-		err = server.ListenAndServeTLS(g.config.Gateway.TLS.CertFile, g.config.Gateway.TLS.KeyFile)
-	} else {
-		g.logger.Info("starting SCIM gateway", "addr", addr)
-		err = server.ListenAndServe()
+		seen[strings.ToLower(e.Schema.ID)] = true
 	}
-	if errors.Is(err, http.ErrServerClosed) {
-		g.logger.Info("gateway server stopped")
-		return nil
-	}
-	g.logger.Error("gateway server stopped", "error", err)
-	return err
+	return nil
 }
 
-// Shutdown stops the server Start runs: it stops accepting connections and
-// waits for requests in progress until ctx ends, as http.Server.Shutdown
-// does. Start then returns nil. Shutdown before Start makes Start return nil
-// at once.
-func (g *Gateway) Shutdown(ctx context.Context) error {
-	g.mu.Lock()
-	g.stopped = true
-	server := g.httpServer
-	g.mu.Unlock()
-	if server == nil {
-		return nil
+func base0(_ string, t *scim.ResourceType) string { return t.Name }
+
+// ServeHTTP routes /<name>/... to the backend mounted under that name.
+func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	name, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
+	m, ok := (*g.mounts.Load())[name]
+	if !ok {
+		g.server.NotFound(w, r) // in SCIM JSON, as every other error
+		return
 	}
-	return server.Shutdown(ctx)
+	g.server.Serve(w, r, m, rest)
 }
 
-// newHTTPServer returns the server Start runs. http.ListenAndServe sets no
-// timeouts, which lets a client hold connections open by sending headers or
-// the body slowly, or by reading the response slowly.
-func (g *Gateway) newHTTPServer(addr string) *http.Server {
-	return &http.Server{
-		Addr:              addr,
-		Handler:           *g.handler.Load(),
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       20 * time.Second,
-		WriteTimeout:      5 * time.Minute,
-		IdleTimeout:       120 * time.Second,
+// NewHandler returns a handler that serves one backend at /Users, /Groups
+// and so on, without a name in the path, for an application with a single
+// backend. The authenticator is as required as it is for Mount.
+func NewHandler(b scim.Backend, a auth.Authenticator, o Options) (http.Handler, error) {
+	g, err := New(o)
+	if err != nil {
+		return nil, err
 	}
-}
-
-// Config returns the gateway configuration
-func (g *Gateway) Config() *config.Config {
-	return g.config
-}
-
-// PluginManager returns the plugin manager
-func (g *Gateway) PluginManager() *plugin.Manager {
-	return g.pluginManager
+	const name = "-"
+	if err := g.Mount(name, b, a); err != nil {
+		return nil, err
+	}
+	// TODO(v2 alpha.2): leave the name out of meta.location too
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.server.Serve(w, r, (*g.mounts.Load())[name], strings.TrimPrefix(r.URL.EscapedPath(), "/"))
+	}), nil
 }

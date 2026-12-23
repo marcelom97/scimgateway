@@ -11,3 +11,7 @@ dist/
 coverage.out
 *_coverage*.out
 benchmark_results.txt
+
+# Binaries that go build leaves in the examples
+examples/postgres/postgres
+examples/sqlite/sqlite

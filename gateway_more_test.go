@@ -1,0 +1,351 @@
+package scimgateway_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+
+	scimgateway "github.com/marcelom97/scimgateway/v2"
+	"github.com/marcelom97/scimgateway/v2/auth"
+	"github.com/marcelom97/scimgateway/v2/scim"
+	"github.com/marcelom97/scimgateway/v2/scim/inmem"
+	"github.com/marcelom97/scimgateway/v2/scimtest"
+)
+
+func filterUsers(all []*scim.User, q scim.Query) (scim.Page[scim.User], error) {
+	return inmem.List(all, q)
+}
+
+// versioned wraps a user store and rewrites the versions it returns, and
+// what it declares
+type versioned struct {
+	scim.Store[scim.User]
+	rewrite    func(string) string
+	noVersions bool
+	sort       bool
+	maxCount   int
+}
+
+func (v versioned) Capabilities() scim.Capabilities {
+	return scim.Capabilities{Sort: v.sort, MaxCount: v.maxCount, NoVersions: v.noVersions}
+}
+
+func (v versioned) out(u *scim.User, err error) (*scim.User, error) {
+	if u != nil && u.Meta != nil && v.rewrite != nil {
+		u.Meta.Version = v.rewrite(u.Meta.Version)
+	}
+	return u, err
+}
+func (v versioned) Get(ctx context.Context, id string, o scim.GetOptions) (*scim.User, error) {
+	return v.out(v.Store.Get(ctx, id, o))
+}
+func (v versioned) Create(ctx context.Context, u *scim.User) (*scim.User, error) {
+	return v.out(v.Store.Create(ctx, u))
+}
+func (v versioned) Replace(ctx context.Context, id string, u *scim.User, o scim.ReplaceOptions) (*scim.User, error) {
+	if v.noVersions {
+		o.ExpectedVersion = ""
+	}
+	return v.out(v.Store.Replace(ctx, id, u, o))
+}
+
+// TestVersionsAreValidatedAndOptionalOnlyOnPurpose: a version that cannot
+// be an ETag is a bug of the store, found at its first response and named
+// in the log. A store without versions says so and is served as one: no
+// ETag, If-Match is 412, ServiceProviderConfig says etag is not supported,
+// and the mount logs what that costs.
+func TestVersionsAreValidatedAndOptionalOnlyOnPurpose(t *testing.T) {
+	patch := `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"displayName","value":"A"}]}`
+	for name, rewrite := range map[string]func(string) string{
+		"an upstream ETag with its quotes": func(v string) string { return `W/"` + v + `"` },
+		"a version with a comma":           func(v string) string { return v + ",b" },
+		"a version with a space":           func(v string) string { return v + " b" },
+	} {
+		var logs bytes.Buffer
+		gw := newGateway(t, &logs)
+		if err := gw.Mount("hr", scim.Backend{Users: versioned{Store: scimtest.NewMemoryBackend().Users, rewrite: rewrite}}, auth.None()); err != nil {
+			t.Fatal(err)
+		}
+		if got := call(gw, "POST", "/hr/Users", `{"userName":"a"}`); got.Code != 500 || !strings.Contains(logs.String(), "meta.version") {
+			t.Errorf("%s: %d; want 500 and a log line that names meta.version: %s", name, got.Code, logs.String())
+		}
+	}
+
+	var logs bytes.Buffer
+	gw := newGateway(t, &logs)
+	if err := gw.Mount("hr", scim.Backend{Users: versioned{Store: scimtest.NewMemoryBackend().Users, noVersions: true}}, auth.None()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), "no versions") {
+		t.Errorf("mounting a store without versions logs nothing: %s", logs.String())
+	}
+	created := call(gw, "POST", "/hr/Users", `{"userName":"a"}`)
+	path := "/hr/Users/" + created.body["id"].(string)
+	if created.Code != 201 || created.Header().Get("ETag") != "" || created.body["meta"].(map[string]any)["version"] != nil {
+		t.Errorf("create: %d, ETag %q, meta %v", created.Code, created.Header().Get("ETag"), created.body["meta"])
+	}
+	if got := call(gw, "PATCH", path, patch); got.Code != 200 || got.body["displayName"] != "A" {
+		t.Errorf("PATCH: %d %s", got.Code, got.Body)
+	}
+	if got := call(gw, "PATCH", path, patch, func(r *http.Request) { r.Header.Set("If-Match", `W/"1"`) }); got.Code != 412 {
+		t.Errorf("If-Match against a store without versions: %d, want 412", got.Code)
+	}
+	if got := call(gw, "GET", "/hr/ServiceProviderConfig", ""); got.body["etag"].(map[string]any)["supported"] != false {
+		t.Errorf("ServiceProviderConfig: %v", got.body["etag"])
+	}
+}
+
+// TestDiscoveryDescribesTheMount: /Schemas, /ResourceTypes and
+// ServiceProviderConfig are rendered from the mount's own tables and from
+// what its stores declared. v1 served the same documents for every plugin.
+func TestDiscoveryDescribesTheMount(t *testing.T) {
+	gw := newGateway(t, nil)
+	narrow := scim.UserType()
+	narrow.Remove("x509Certificates")
+	narrow.Attr("title").Mutability = scim.ReadOnly
+	narrow.Extensions = append(narrow.Extensions, scim.SchemaExtension{Schema: &scim.Schema{ID: "urn:acme:params:scim:schemas:extension:hr:2.0:User", Name: "HR", Attributes: []*scim.Attribute{{Name: "badge"}}}})
+	if err := gw.Mount("proxy", scim.Backend{Users: versioned{Store: scimtest.NewMemoryBackend().Users, maxCount: 50}, UserType: narrow}, auth.Bearer("t")); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.Mount("full", scimtest.NewMemoryBackend().Backend(), auth.AnyOf(auth.Bearer("t"), auth.Basic("u", "p"))); err != nil {
+		t.Fatal(err)
+	}
+	schemas := func(mount string) map[string]map[string]map[string]any {
+		out := map[string]map[string]map[string]any{}
+		for _, s := range call(gw, "GET", "/"+mount+"/Schemas", "").body["Resources"].([]any) {
+			rows := map[string]map[string]any{}
+			for _, a := range s.(map[string]any)["attributes"].([]any) {
+				rows[a.(map[string]any)["name"].(string)] = a.(map[string]any)
+			}
+			out[s.(map[string]any)["id"].(string)] = rows
+		}
+		return out
+	}
+	proxy, full := schemas("proxy"), schemas("full")
+	if len(proxy) != 3 || len(full) != 3 || proxy[scim.SchemaGroup] != nil || full[scim.SchemaGroup] == nil || proxy["urn:acme:params:scim:schemas:extension:hr:2.0:User"]["badge"] == nil {
+		t.Errorf("schemas: proxy %d, full %d", len(proxy), len(full))
+	}
+	user := proxy[scim.SchemaUser]
+	if user["x509Certificates"] != nil || user["title"]["mutability"] != "readOnly" || full[scim.SchemaUser]["title"]["mutability"] != "readWrite" ||
+		user["password"]["returned"] != "never" || user["userName"]["uniqueness"] != "server" || user["emails"]["subAttributes"] == nil {
+		t.Errorf("the User schema of the narrowed mount: %v", user["title"])
+	}
+	// What the engine enforces is what /Schemas says: title is read-only here
+	created := call(gw, "POST", "/proxy/Users", `{"userName":"a","title":"Chief","x509Certificates":[{"value":"AAAA"}]}`, bearer("t"))
+	if created.Code != 201 || created.body["title"] != nil || created.body["x509Certificates"] != nil {
+		t.Errorf("a read-only and a removed attribute in a POST: %d %s", created.Code, created.Body)
+	}
+	patch := `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"title","value":"Chief"}]}`
+	if got := call(gw, "PATCH", "/proxy/Users/"+created.body["id"].(string), patch, bearer("t")); got.Code != 400 || got.body["scimType"] != "mutability" {
+		t.Errorf("PATCH of an attribute the backend owns: %d %v", got.Code, got.body["scimType"])
+	}
+
+	config := call(gw, "GET", "/proxy/ServiceProviderConfig", "").body
+	if config["sort"].(map[string]any)["supported"] != false || config["filter"].(map[string]any)["maxResults"] != float64(50) ||
+		config["etag"].(map[string]any)["supported"] != true || len(config["authenticationSchemes"].([]any)) != 1 {
+		t.Errorf("ServiceProviderConfig of the proxy: %v", config)
+	}
+	if config := call(gw, "GET", "/full/ServiceProviderConfig", "").body; config["sort"].(map[string]any)["supported"] != true || len(config["authenticationSchemes"].([]any)) != 2 {
+		t.Errorf("ServiceProviderConfig of the full mount: %v", config)
+	}
+	// and what it says, it does: no sorting, pages of at most 50
+	if got := call(gw, "GET", "/proxy/Users?sortBy=userName", "", bearer("t")); got.Code != 400 {
+		t.Errorf("sortBy on a store that cannot sort: %d", got.Code)
+	}
+	if got := call(gw, "GET", "/full/Users?sortBy=userName&sortOrder=descending", "", bearer("t")); got.Code != 200 {
+		t.Errorf("sortBy on a store that can: %d", got.Code)
+	}
+	if got := call(gw, "GET", "/proxy/ResourceTypes/User", ""); got.Code != 200 || len(got.body["schemaExtensions"].([]any)) != 2 {
+		t.Errorf("/ResourceTypes/User: %d %s", got.Code, got.Body)
+	}
+	if got := call(gw, "GET", "/proxy/ResourceTypes/Group", ""); got.Code != 404 {
+		t.Errorf("a type the mount does not serve: %d", got.Code)
+	}
+}
+
+// TestPerCallerMounts: the shape is data, an empty tenant never reaches a
+// resolver unless the mount asks for it, a resolver may refuse with either
+// package's error, and a backend that does not have the declared shape is
+// a 500, not a surprise.
+func TestPerCallerMounts(t *testing.T) {
+	tenants := map[string]*scimtest.MemoryBackend{"acme": scimtest.NewMemoryBackend(), "globex": scimtest.NewMemoryBackend()}
+	tokens := auth.Tokens(map[string]auth.Principal{
+		"t-acme": {Subject: "idp", Tenant: "acme"}, "t-globex": {Subject: "idp", Tenant: "globex"},
+		"t-none": {Subject: "stray"}, "t-suspended": {Subject: "idp", Tenant: "suspended"}, "t-odd": {Subject: "idp", Tenant: "odd"},
+		"t-expired": {Subject: "idp", Tenant: "expired"},
+	})
+	calls := 0
+	resolve := func(_ context.Context, caller auth.Principal) (scim.Backend, error) {
+		calls++
+		switch caller.Tenant {
+		case "suspended":
+			return scim.Backend{}, auth.ErrForbidden // the auth package's name for it
+		case "expired":
+			return scim.Backend{}, auth.ErrUnauthenticated
+		case "odd": // not the declared shape: it has no groups
+			return scim.Backend{Users: scimtest.NewMemoryBackend().Users}, nil
+		case "":
+			return scim.Backend{Users: scimtest.NewMemoryBackend().Users, Groups: scimtest.NewMemoryBackend().Groups}, nil
+		}
+		return tenants[caller.Tenant].Backend(), nil
+	}
+	gw := newGateway(t, nil)
+	shape := scim.ShapeOf(scimtest.NewMemoryBackend().Backend())
+	if err := gw.MountPerCaller("scim", scimgateway.PerCaller{Shape: shape, Resolve: resolve}, tokens); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.MountPerCaller("open", scimgateway.PerCaller{Shape: shape, Resolve: resolve, AllowNoTenant: true}, tokens); err != nil {
+		t.Fatal(err)
+	}
+	if got := call(gw, "POST", "/scim/Users", `{"userName":"a"}`, bearer("t-acme")); got.Code != 201 {
+		t.Fatalf("%d %s", got.Code, got.Body)
+	}
+	for name, c := range map[string]struct {
+		mount, token string
+		status       int
+		resolved     bool
+	}{
+		"the owner":                              {"scim", "t-acme", 200, true},
+		"another tenant sees none of it":         {"scim", "t-globex", 200, true},
+		"no tenant: refused before the resolver": {"scim", "t-none", 403, false},
+		"no tenant, on a mount that allows it":   {"open", "t-none", 200, true},
+		"the resolver says forbidden":            {"scim", "t-suspended", 403, true},
+		"the resolver says unauthenticated":      {"scim", "t-expired", 401, true},
+		"a backend that is not the shape":        {"scim", "t-odd", 500, true},
+		"no credentials":                         {"scim", "", 401, false},
+	} {
+		before := calls
+		var got reply
+		if c.token == "" {
+			got = call(gw, "GET", "/"+c.mount+"/Users", "")
+		} else {
+			got = call(gw, "GET", "/"+c.mount+"/Users", "", bearer(c.token))
+		}
+		if got.Code != c.status || (calls > before) != c.resolved {
+			t.Errorf("%s: %d, resolver called %v; want %d, %v", name, got.Code, calls > before, c.status, c.resolved)
+		}
+		if name == "another tenant sees none of it" && got.body["totalResults"] != float64(0) || name == "the owner" && got.body["totalResults"] != float64(1) {
+			t.Errorf("%s: %v users", name, got.body["totalResults"])
+		}
+	}
+	// Discovery is answered from the shape: no caller, no resolver
+	before := calls
+	if got := call(gw, "GET", "/scim/ResourceTypes", ""); got.Code != 200 || got.body["totalResults"] != float64(2) || calls != before {
+		t.Errorf("discovery: %d %v, resolver called %v", got.Code, got.body["totalResults"], calls != before)
+	}
+	// An authenticator may say forbidden with the store contract's error too
+	other := newGateway(t, nil)
+	_ = other.Mount("hr", scimtest.NewMemoryBackend().Backend(), auth.Func(nil, func(*http.Request) (auth.Principal, error) { return auth.Principal{}, scim.ErrForbidden }))
+	if got := call(other, "GET", "/hr/Users", ""); got.Code != 403 {
+		t.Errorf("an authenticator that returns scim.ErrForbidden: %d, want 403", got.Code)
+	}
+}
+
+// TestV1StoredUsersCanBeUpdated: the users the real v1.4.1 left behind,
+// with whatever JSON types clients put into the enterprise extension, are
+// not only readable. Every one of them takes a PATCH to that extension, and
+// the PATCH that repairs the odd value.
+//
+// Decoding them is not enough: an early version decoded all of them and then
+// answered
+// 400 "employeeNumber must be a string" to any PATCH that touched the
+// extension, also to the one that set employeeNumber to a string. Such a
+// user could be read and never again updated by its identity provider.
+func TestV1StoredUsersCanBeUpdated(t *testing.T) {
+	const ent = "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+	raw, err := os.ReadFile("scim/testdata/v1stored/users.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := func(ops string) string {
+		return `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[` + ops + `]}`
+	}
+	// what the odd value reads as once the extension has been written to,
+	// and the request that repairs what has no reading
+	after := map[string]struct {
+		attr   string
+		want   any
+		repair string
+	}{
+		"odd1": {"employeeNumber", "701984", ""},
+		"odd2": {"manager", map[string]any{"value": "26118915-6090-4610-87e4-49d8ca9f808d"}, ""},
+		"odd3": {"manager", map[string]any{"value": "42"}, ""},
+		"odd4": {"costCenter", "true", ""},
+		"odd5": {"department", map[string]any{"code": "R&D", "floor": float64(3)}, `{"op":"replace","path":"` + ent + `:department","value":"R&D"}`},
+		"odd6": {"organization", "1.5", ""},
+		"odd7": {"manager", []any{map[string]any{"value": "a"}}, `{"op":"replace","path":"` + ent + `:manager","value":{"value":"a"}}`},
+		"odd8": {"employeeNumber", "9007199254740992", ""},
+		"odd9": {"manager", map[string]any{"value": "26118915-6090-4610-87e4-49d8ca9f808d"}, ""},
+	}
+	odd := 0
+	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
+		var u scim.User
+		if err := json.Unmarshal(line, &u); err != nil {
+			t.Fatal(err)
+		}
+		// one store per document: the corpus is what 39 separate runs left
+		backend := scimtest.NewMemoryBackend()
+		gw := newGateway(t, nil)
+		if err := gw.Mount("hr", backend.Backend(), auth.None()); err != nil {
+			t.Fatal(err)
+		}
+		created, err := backend.Users.Create(context.Background(), &u)
+		if err != nil {
+			t.Fatalf("%s: %v", u.UserName, err)
+		}
+		path := "/hr/Users/" + created.ID
+		// Every stored user takes a PATCH outside the extension and one inside it
+		if got := call(gw, "PATCH", path, patch(`{"op":"replace","path":"nickName","value":"N"}`)); got.Code != 200 {
+			t.Errorf("%s: a PATCH of nickName: %d %s", u.UserName, got.Code, got.Body)
+		}
+		got := call(gw, "PATCH", path, patch(`{"op":"Add","path":"`+ent+`:division","value":"Kit"}`))
+		ext, _ := got.body[ent].(map[string]any)
+		if got.Code != 200 || ext["division"] != "Kit" {
+			t.Errorf("%s: a PATCH of an enterprise attribute: %d %s", u.UserName, got.Code, got.Body)
+			continue
+		}
+		c, isOdd := after[u.UserName]
+		if !isOdd {
+			continue
+		}
+		odd++
+		if !reflect.DeepEqual(ext[c.attr], c.want) {
+			t.Errorf("%s: %s is %#v after the extension was written, want %#v", u.UserName, c.attr, ext[c.attr], c.want)
+		}
+		if u.UserName == "odd6" && ext["badgeColour"] != "red" {
+			t.Errorf("odd6: a member the schema does not describe was lost from stored data: %v", ext)
+		}
+		if c.repair != "" {
+			if got := call(gw, "PATCH", path, patch(c.repair)); got.Code != 200 {
+				t.Errorf("%s: the PATCH that repairs %s: %d %s", u.UserName, c.attr, got.Code, got.Body)
+			}
+		}
+	}
+	if odd != 9 {
+		t.Errorf("%d odd users in the corpus, want 9", odd)
+	}
+	// A lookup by a value that is stored as a number finds the user, before
+	// and after anything wrote to the extension: the row says string
+	fresh := scimtest.NewMemoryBackend()
+	gw2 := newGateway(t, nil)
+	if err := gw2.Mount("hr", fresh.Backend(), auth.None()); err != nil {
+		t.Fatal(err)
+	}
+	u := scim.User{UserName: "n", Extensions: map[string]json.RawMessage{ent: json.RawMessage(`{"employeeNumber":701984}`)}}
+	if _, err := fresh.Users.Create(context.Background(), &u); err != nil {
+		t.Fatal(err)
+	}
+	if got := call(gw2, "GET", "/hr/Users?filter="+url.QueryEscape(ent+`:employeeNumber eq "701984"`), ""); got.body["totalResults"] != float64(1) {
+		t.Errorf("a filter on a number stored for a string attribute: %s", got.Body)
+	}
+	// What a request sends is still checked: v1 accepted this, v2 answers 400
+	if got := call(gw2, "POST", "/hr/Users", `{"userName":"m","`+ent+`":{"employeeNumber":701984}}`); got.Code != 400 {
+		t.Errorf("a number for employeeNumber in a request: %d", got.Code)
+	}
+}

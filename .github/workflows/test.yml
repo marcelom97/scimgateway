@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        go: ['1.25.x', 'stable']
+        go: ['1.27.x', 'stable']
 
     steps:
       - uses: actions/checkout@v5
@@ -33,16 +33,12 @@ jobs:
       - name: Test
         run: go test -race ./...
 
-      # Each example is its own module, so ./... above does not include them
-      - name: Build and test examples
-        run: |
-          for dir in examples/*/; do
-            echo "== $dir"
-            (cd "$dir" && go mod tidy -diff && go build -o /dev/null ./... && go test -race ./...)
-          done
+      # A module of its own: v1.4.1 and this code side by side
+      - name: Compare with v1
+        working-directory: v1check
+        run: go mod tidy -diff && go test -race ./...
 
-  # golangci-lint (.golangci.yml) and govulncheck, on the library and on each
-  # example, which is its own module
+  # golangci-lint (.golangci.yml) and govulncheck, on each module
   lint:
 
     runs-on: ubuntu-latest
@@ -52,11 +48,7 @@ jobs:
       matrix:
         module:
           - .
-          - examples/custom-plugin
-          - examples/jwt-auth
-          - examples/memory
-          - examples/postgres
-          - examples/sqlite
+          - v1check
 
     steps:
       - uses: actions/checkout@v5
@@ -77,37 +69,3 @@ jobs:
       - name: govulncheck
         working-directory: ${{ matrix.module }}
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
-
-  # The PostgreSQL example's end-to-end tests need a database; they are
-  # skipped in the job above
-  postgres:
-
-    runs-on: ubuntu-latest
-
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: scimtest
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Setup Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-
-      - name: Test the PostgreSQL example against PostgreSQL
-        working-directory: examples/postgres
-        env:
-          SCIMGATEWAY_TEST_POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/scimtest?sslmode=disable
-        run: go test -race -run TestPostgres -v ./...

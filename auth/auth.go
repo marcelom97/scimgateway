@@ -1,186 +1,309 @@
+// Package auth authenticates SCIM requests and tells the gateway who is
+// calling.
+//
+// An [Authenticator] returns a [Principal]. The gateway refuses to mount a
+// backend without one: serving without authentication has to be asked for
+// with [None]. The principal carries the caller's tenant, which a per-caller
+// mount uses to choose a backend bound to that tenant.
 package auth
 
 import (
+	"context"
+	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/marcelom97/scimgateway/v2/scim"
 )
 
-// AuthType represents the type of authentication
+// Principal is the authenticated caller of a request.
+type Principal struct {
+	// Subject names the caller: a user name, a client id, a token's name.
+	// It is empty when the credential names no one, as a shared bearer
+	// token does.
+	Subject string
+	// Tenant is the tenant the credential belongs to, or "" when it names
+	// none.
+	Tenant string
+	// Scheme is how the caller authenticated: "basic", "bearer", "none",
+	// or a custom name.
+	Scheme string
+	// Claims holds what else the authenticator learned. Read-only.
+	Claims map[string]any
+}
+
+// Authenticator decides whether a request may proceed and who sent it.
 //
-// Deprecated: nothing uses AuthType; config.AuthConfig.Type is a string. It
-// will be removed in v2.
-type AuthType string
+// Both methods are required. v1 found the principal and the challenge
+// through optional interfaces, and a wrapper that embedded the interface
+// lost both without a compile error: every valid token was then answered
+// 403, with a Basic challenge for a bearer authenticator. Here a wrapper
+// either forwards both or does not compile.
+type Authenticator interface {
+	// Authenticate returns the caller. Any error refuses the request: 403
+	// when it is ErrForbidden, 401 otherwise, whichever package's name the
+	// error was reached by. The error's text is logged and never sent.
+	Authenticate(r *http.Request) (Principal, error)
+	// Schemes describes how to authenticate, for the WWW-Authenticate
+	// challenge and for authenticationSchemes in ServiceProviderConfig. It
+	// may return nil.
+	Schemes() []Scheme
+}
 
-const (
-	AuthTypeNone   AuthType = "none"
-	AuthTypeBasic  AuthType = "basic"
-	AuthTypeBearer AuthType = "bearer"
+// Scheme is one entry of authenticationSchemes (RFC 7643 section 5).
+type Scheme struct {
+	Type        string // "httpbasic", "oauthbearertoken", "oauth2", ...
+	Name        string
+	Description string
+	// Challenge is the WWW-Authenticate value, such as `Bearer realm="scim"`
+	Challenge string
+}
+
+var (
+	// ErrUnauthenticated: no or wrong credentials. 401, with the challenge
+	// of the mount's authenticator.
+	ErrUnauthenticated = errors.New("auth: unauthenticated")
+	// ErrForbidden: the credentials are valid and not allowed here. 403. It
+	// is scim.ErrForbidden: an authenticator, a resolver and a store say
+	// "forbidden" with one value, and the gateway answers 403 wherever it
+	// comes from.
+	ErrForbidden = scim.ErrForbidden
 )
 
-// Authenticator defines the interface for authentication
-type Authenticator interface {
-	Authenticate(r *http.Request) error
+// invalid is what a constructor returns when its arguments cannot make a
+// working authenticator: an empty user name, password, token or tenant. It
+// refuses every request, so it fails closed wherever it ends up, and Check
+// reports why, so Mount refuses it before it serves anything.
+//
+// v1 refused empty credentials when the configuration was loaded. v2 has no
+// configuration step, and auth.Basic(os.Getenv("U"), os.Getenv("P")) with
+// the variables unset must not become a backend that accepts the empty
+// user with the empty password.
+type invalid struct{ reason error }
+
+func (i invalid) Authenticate(*http.Request) (Principal, error) {
+	return Principal{}, fmt.Errorf("%w: %w", ErrUnauthenticated, i.reason)
 }
+func (invalid) Schemes() []Scheme { return nil }
 
-// BasicAuthenticator implements HTTP Basic authentication
-type BasicAuthenticator struct {
-	Username string
-	Password string
-}
-
-// NewBasicAuthenticator creates a new basic authenticator
-func NewBasicAuthenticator(username, password string) *BasicAuthenticator {
-	return &BasicAuthenticator{
-		Username: username,
-		Password: password,
+// Check reports why an authenticator of this package cannot work: it is
+// nil, or a constructor was given an empty secret. Gateway.Mount calls it.
+// An authenticator of another package is not looked into; it is its own
+// author's to validate.
+func Check(a Authenticator) error {
+	if a == nil {
+		return errors.New("auth: no authenticator")
 	}
-}
-
-// Authenticate validates basic authentication credentials
-func (ba *BasicAuthenticator) Authenticate(r *http.Request) error {
-	auth := r.Header.Get("Authorization")
-	if auth == "" {
-		return fmt.Errorf("missing authorization header")
+	if bad, ok := a.(invalid); ok {
+		return bad.reason
 	}
-
-	credentials, ok := cutScheme(auth, "Basic")
-	if !ok {
-		return fmt.Errorf("invalid authorization type")
-	}
-
-	payload, err := base64.StdEncoding.DecodeString(credentials)
-	if err != nil {
-		return fmt.Errorf("invalid base64 encoding")
-	}
-
-	parts := strings.SplitN(string(payload), ":", 2)
-	if len(parts) != 2 {
-		return fmt.Errorf("invalid authorization format")
-	}
-
-	username, password := parts[0], parts[1]
-
-	// Use constant-time comparison to prevent timing attacks
-	usernameMatch := subtle.ConstantTimeCompare([]byte(username), []byte(ba.Username)) == 1
-	passwordMatch := subtle.ConstantTimeCompare([]byte(password), []byte(ba.Password)) == 1
-
-	if !usernameMatch || !passwordMatch {
-		return fmt.Errorf("invalid credentials")
-	}
-
 	return nil
 }
 
-// BearerAuthenticator implements Bearer token authentication
-type BearerAuthenticator struct {
-	Token string
+type principalKey struct{}
+
+// NewContext returns ctx with the principal. The gateway calls it once per
+// request, after Authenticate.
+func NewContext(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, principalKey{}, p)
 }
 
-// NewBearerAuthenticator creates a new bearer token authenticator
-func NewBearerAuthenticator(token string) *BearerAuthenticator {
-	return &BearerAuthenticator{
-		Token: token,
-	}
+// FromContext returns the caller of the request ctx belongs to. A store
+// uses it for auditing. It is not how a store finds its tenant: a
+// per-caller mount hands each caller a backend that is already bound to
+// one, so a store that forgets to look cannot serve the wrong tenant.
+func FromContext(ctx context.Context) (Principal, bool) {
+	p, ok := ctx.Value(principalKey{}).(Principal)
+	return p, ok
 }
 
-// Authenticate validates bearer token
-func (ba *BearerAuthenticator) Authenticate(r *http.Request) error {
-	auth := r.Header.Get("Authorization")
-	if auth == "" {
-		return fmt.Errorf("missing authorization header")
-	}
-
-	token, ok := cutScheme(auth, "Bearer")
-	if !ok {
-		return fmt.Errorf("invalid authorization type")
-	}
-
-	// Use constant-time comparison
-	if subtle.ConstantTimeCompare([]byte(token), []byte(ba.Token)) != 1 {
-		return fmt.Errorf("invalid token")
-	}
-
-	return nil
+// equal compares two secrets in constant time, without leaking their length
+func equal(a, b string) bool {
+	x, y := sha256.Sum256([]byte(a)), sha256.Sum256([]byte(b))
+	return subtle.ConstantTimeCompare(x[:], y[:]) == 1
 }
 
-// MultiAuthenticator supports multiple authentication methods
-type MultiAuthenticator struct {
-	Authenticators []Authenticator
-}
-
-// NewMultiAuthenticator creates a new multi-authenticator
-func NewMultiAuthenticator(authenticators ...Authenticator) *MultiAuthenticator {
-	return &MultiAuthenticator{
-		Authenticators: authenticators,
-	}
-}
-
-// Authenticate tries each authenticator until one succeeds
-func (ma *MultiAuthenticator) Authenticate(r *http.Request) error {
-	// With nothing to try there is nothing that can succeed. Accepting the
-	// request would make an empty list mean "no authentication".
-	if len(ma.Authenticators) == 0 {
-		return fmt.Errorf("no authenticators configured")
-	}
-
-	var lastErr error
-	for _, auth := range ma.Authenticators {
-		if err := auth.Authenticate(r); err == nil {
-			return nil // Authentication successful
-		} else {
-			lastErr = err
-		}
-	}
-
-	if lastErr != nil {
-		return lastErr
-	}
-
-	return fmt.Errorf("authentication failed")
-}
-
-// Middleware creates an authentication middleware
-func Middleware(authenticator Authenticator) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if authenticator == nil {
-				next.ServeHTTP(w, r)
-				return
-			}
-
-			principal, identified, err := authenticate(authenticator, r)
-			if err != nil {
-				setChallenges(w.Header(), authenticator)
-				w.Header().Set("Content-Type", "application/scim+json")
-				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(`{"schemas":["urn:ietf:params:scim:api:messages:2.0:Error"],"status":"401","detail":"Unauthorized"}`))
-				return
-			}
-
-			if identified {
-				r = r.WithContext(WithPrincipal(r.Context(), principal))
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
-}
-
-// NoAuth returns a no-op authenticator
-type NoAuth struct{}
-
-// Authenticate always succeeds
-func (n *NoAuth) Authenticate(r *http.Request) error {
-	return nil
-}
-
-// cutScheme returns the credentials of an Authorization header that uses the
-// scheme, which is case-insensitive (RFC 7235 section 2.1)
-func cutScheme(header, scheme string) (string, bool) {
-	if len(header) <= len(scheme) || header[len(scheme)] != ' ' || !strings.EqualFold(header[:len(scheme)], scheme) {
+func cutScheme(r *http.Request, scheme string) (string, bool) {
+	header := r.Header.Get("Authorization")
+	if len(header) <= len(scheme) || !strings.EqualFold(header[:len(scheme)], scheme) || header[len(scheme)] != ' ' {
 		return "", false
 	}
-	return header[len(scheme)+1:], true
+	return strings.TrimSpace(header[len(scheme)+1:]), true
 }
+
+type basic struct{ username, password string }
+
+// Basic accepts HTTP Basic credentials. The principal's subject is the
+// user name. An empty user name or password makes an authenticator that
+// refuses everything and that Mount rejects.
+func Basic(username, password string) Authenticator {
+	if username == "" || password == "" {
+		return invalid{errors.New("auth: Basic needs a user name and a password that are not empty")}
+	}
+	return basic{username, password}
+}
+
+func (b basic) Authenticate(r *http.Request) (Principal, error) {
+	user, pass, ok := r.BasicAuth()
+	// both comparisons always run, so a wrong name costs what a wrong password does
+	if nameOK, passOK := equal(user, b.username), equal(pass, b.password); !ok || !nameOK || !passOK {
+		return Principal{}, ErrUnauthenticated
+	}
+	return Principal{Subject: user, Scheme: "basic"}, nil
+}
+
+func (basic) Schemes() []Scheme {
+	return []Scheme{{Type: "httpbasic", Name: "HTTP Basic", Description: "Authentication via HTTP Basic", Challenge: `Basic realm="scim"`}}
+}
+
+// bearer holds the SHA-256 of each token, never the token. A request's
+// token is hashed once and looked up, so the cost does not grow with the
+// number of tenants, and how long the lookup takes says nothing about a
+// token: finding a digest that shares a prefix is no step towards the token.
+type bearer struct {
+	tokens map[[sha256.Size]byte]Principal
+}
+
+// Bearer accepts any of the given bearer tokens. Such a token names no
+// one: the principal has no subject and no tenant. An empty token makes an
+// authenticator that refuses everything and that Mount rejects.
+func Bearer(token string, more ...string) Authenticator {
+	tokens := map[string]Principal{}
+	for _, t := range append([]string{token}, more...) {
+		tokens[t] = Principal{}
+	}
+	return Tokens(tokens)
+}
+
+// Tokens accepts bearer tokens that each name a caller: the map is from
+// token to principal. It is the smallest way to give each tenant its own
+// credential. The Claims of a principal are shared by every request that
+// presents its token: treat them as read-only.
+func Tokens(tokens map[string]Principal) Authenticator {
+	if len(tokens) == 0 {
+		return invalid{errors.New("auth: no bearer token")}
+	}
+	b := bearer{tokens: make(map[[sha256.Size]byte]Principal, len(tokens))}
+	for t, p := range tokens {
+		if strings.TrimSpace(t) == "" {
+			return invalid{errors.New("auth: a bearer token is empty")}
+		}
+		if p.Scheme == "" {
+			p.Scheme = "bearer"
+		}
+		b.tokens[sha256.Sum256([]byte(t))] = p
+	}
+	return b
+}
+
+func (b bearer) Authenticate(r *http.Request) (Principal, error) {
+	given, ok := cutScheme(r, "Bearer")
+	if !ok || given == "" {
+		return Principal{}, ErrUnauthenticated
+	}
+	p, match := b.tokens[sha256.Sum256([]byte(given))]
+	if !match {
+		return Principal{}, ErrUnauthenticated
+	}
+	return p, nil
+}
+
+func (bearer) Schemes() []Scheme {
+	return []Scheme{{Type: "oauthbearertoken", Name: "OAuth Bearer Token", Description: "Authentication via a bearer token", Challenge: `Bearer realm="scim"`}}
+}
+
+type anyOf []Authenticator
+
+// AnyOf accepts a request that any of the authenticators accepts; the
+// first that does names the caller. With none, or with one that Check
+// rejects, it is itself rejected.
+func AnyOf(a ...Authenticator) Authenticator {
+	if len(a) == 0 {
+		return invalid{errors.New("auth: AnyOf needs at least one authenticator")}
+	}
+	for _, one := range a {
+		if err := Check(one); err != nil {
+			return invalid{err}
+		}
+	}
+	return anyOf(a)
+}
+
+func (a anyOf) Authenticate(r *http.Request) (Principal, error) {
+	err := error(ErrUnauthenticated)
+	for _, one := range a {
+		p, e := one.Authenticate(r)
+		if e == nil {
+			return p, nil
+		}
+		if errors.Is(e, ErrForbidden) {
+			err = e
+		}
+	}
+	return Principal{}, err
+}
+
+func (a anyOf) Schemes() []Scheme {
+	var out []Scheme
+	for _, one := range a {
+		out = append(out, one.Schemes()...)
+	}
+	return out
+}
+
+type none struct{}
+
+// None accepts every request. Mounting with it is how a backend is served
+// without authentication on purpose; there is no way to do so by omission.
+func None() Authenticator { return none{} }
+
+func (none) Authenticate(*http.Request) (Principal, error) { return Principal{Scheme: "none"}, nil }
+func (none) Schemes() []Scheme                             { return nil }
+
+type forTenant struct {
+	Authenticator
+	tenant string
+}
+
+// ForTenant accepts what a accepts, and only for one tenant: a caller
+// whose principal names another tenant, or none, gets 403. Use it when
+// tenants have a mount each and share an authenticator, so that one
+// tenant's token cannot be used under another tenant's URL. An empty tenant
+// would admit every credential that names none, so it is rejected.
+func ForTenant(tenant string, a Authenticator) Authenticator {
+	if tenant == "" {
+		return invalid{errors.New("auth: ForTenant needs a tenant")}
+	}
+	if err := Check(a); err != nil {
+		return invalid{err}
+	}
+	return forTenant{a, tenant}
+}
+
+func (f forTenant) Authenticate(r *http.Request) (Principal, error) {
+	p, err := f.Authenticator.Authenticate(r)
+	if err != nil {
+		return Principal{}, err
+	}
+	if p.Tenant != f.tenant {
+		return Principal{}, ErrForbidden
+	}
+	return p, nil
+}
+
+// Func makes an Authenticator from a function and the schemes it stands
+// for, for JWT validation and other checks of your own.
+func Func(schemes []Scheme, authenticate func(r *http.Request) (Principal, error)) Authenticator {
+	return fn{schemes, authenticate}
+}
+
+type fn struct {
+	schemes      []Scheme
+	authenticate func(r *http.Request) (Principal, error)
+}
+
+func (f fn) Authenticate(r *http.Request) (Principal, error) { return f.authenticate(r) }
+func (f fn) Schemes() []Scheme                               { return f.schemes }

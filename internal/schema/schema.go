@@ -1,0 +1,402 @@
+// Package schema applies a schema table to a document: it turns a request
+// body into a resource of the type, checks a resource against the table,
+// and strips what must never leave a store.
+//
+// It is the schema-driven decoder of the design. Every rule here reads a
+// column: the type decides what a value may be, mutability what a client
+// may write, required what must be present, returned what may leave. The
+// quirk table decides what is tolerated beyond the RFCs.
+package schema
+
+import (
+	"encoding/json"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/marcelom97/scimgateway/v2/internal/doc"
+	"github.com/marcelom97/scimgateway/v2/internal/quirk"
+	"github.com/marcelom97/scimgateway/v2/scim"
+)
+
+// Options are fixed for one resource type of one mounted backend.
+type Options struct {
+	Type   *scim.ResourceType
+	Quirks quirk.Set
+}
+
+func isURN(key string) bool { return len(key) > 4 && strings.EqualFold(key[:4], "urn:") }
+
+func invalid(format string, args ...any) error {
+	return scim.Errorf(scim.ErrInvalidValue, format, args...)
+}
+
+// Normalize turns the body of a POST or PUT into a document of the type:
+//
+//   - names are matched without case and stored as the schema spells them;
+//   - a value of the wrong type is invalidValue with its path, except where
+//     the quirk table tolerates it (a boolean written as a string);
+//   - read-only attributes are dropped (RFC 7644 sections 3.3 and 3.5.1), as
+//     is anything the type does not hold;
+//   - data under an extension that is not registered is kept as sent, or
+//     dropped when the type says DropUnregistered;
+//   - schemas is not taken from the client: it is derived from the data.
+func Normalize(body map[string]any, o Options) (doc.Doc, error) {
+	t := o.Type
+	out := doc.Doc{}
+	for key, v := range body {
+		if doc.Empty(v) {
+			continue // null, [] and absent are the same
+		}
+		if isURN(key) {
+			obj, isObject := v.(map[string]any)
+			if !isObject {
+				return nil, invalid("%s must be an object", key)
+			}
+			ext := t.SchemaFor(key)
+			switch {
+			case ext == t.Schema: // core attributes under the core URN
+				inner, err := Normalize(obj, o)
+				if err != nil {
+					return nil, err
+				}
+				for k, val := range inner {
+					out[k] = val
+				}
+			case ext != nil:
+				m, err := o.attrs(obj, ext.Attributes, ext.ID+":")
+				if err != nil {
+					return nil, err
+				}
+				if len(m) > 0 {
+					out[ext.ID] = m
+				}
+			case t.DropUnregistered:
+			case o.Quirks.Has(quirk.UnregisteredExtension):
+				out[key] = v // kept as sent, untyped
+			default:
+				return nil, invalid("schema %s is not registered", key)
+			}
+			continue
+		}
+		attr, _, ok := t.Lookup("", key, "")
+		switch {
+		case !ok && o.Quirks.Has(quirk.UnknownAttribute):
+			continue
+		case !ok:
+			return nil, invalid("unknown attribute %s", key)
+		case attr.Mutability == scim.ReadOnly || strings.EqualFold(attr.Name, "schemas"):
+			continue
+		}
+		val, err := o.Value(attr, v, attr.Name)
+		if err != nil {
+			return nil, err
+		}
+		if !doc.Empty(val) {
+			out[attr.Name] = val
+		}
+	}
+	if !o.Quirks.Has(quirk.UnknownSchemaURN) {
+		listed, _ := body["schemas"].([]any)
+		for _, s := range listed {
+			if urn, _ := s.(string); t.SchemaFor(urn) == nil {
+				return nil, invalid("schema %v is not registered", s)
+			}
+		}
+	}
+	SetSchemas(out, t)
+	return out, nil
+}
+
+// SetSchemas derives schemas from the data a resource holds: the core
+// schema, and each extension it has data for.
+func SetSchemas(d doc.Doc, t *scim.ResourceType) {
+	var extensions []string
+	for key, v := range d {
+		if isURN(key) && !doc.Empty(v) {
+			extensions = append(extensions, key)
+		}
+	}
+	sort.Strings(extensions) // one order, so that two derivations of one resource are equal
+	schemas := []any{t.Schema.ID}
+	for _, urn := range extensions {
+		schemas = append(schemas, urn)
+	}
+	d["schemas"] = schemas
+}
+
+func (o Options) attrs(obj map[string]any, rows []*scim.Attribute, prefix string) (map[string]any, error) {
+	out := map[string]any{}
+	for key, v := range obj {
+		if doc.Empty(v) {
+			continue
+		}
+		var row *scim.Attribute
+		for _, a := range rows {
+			if strings.EqualFold(a.Name, key) {
+				row = a
+			}
+		}
+		switch {
+		case row == nil && o.Quirks.Has(quirk.UnknownAttribute):
+			continue
+		case row == nil:
+			return nil, invalid("unknown attribute %s%s", prefix, key)
+		case row.Mutability == scim.ReadOnly:
+			continue
+		}
+		val, err := o.Value(row, v, prefix+row.Name)
+		if err != nil {
+			return nil, err
+		}
+		if !doc.Empty(val) {
+			out[row.Name] = val
+		}
+	}
+	return out, nil
+}
+
+// Value checks one attribute value against its row and returns it in the
+// form the document holds
+func (o Options) Value(row *scim.Attribute, v any, path string) (any, error) {
+	if !row.MultiValued {
+		return o.single(row, v, path)
+	}
+	list, isList := v.([]any)
+	if !isList {
+		return nil, invalid("%s must be an array", path)
+	}
+	out := make([]any, 0, len(list))
+	for _, e := range list {
+		val, err := o.single(row, e, path)
+		if err != nil {
+			return nil, err
+		}
+		if !doc.Empty(val) {
+			out = append(out, val)
+		}
+	}
+	return out, nil
+}
+
+func (o Options) single(row *scim.Attribute, v any, path string) (any, error) {
+	switch row.Type {
+	case scim.Complex:
+		if s, isString := v.(string); isString && !row.MultiValued && row.Sub("value") != nil && o.Quirks.Has(quirk.ValueForComplex) {
+			v = map[string]any{"value": s} // "manager": "<id>", as v1 stored it
+		}
+		obj, ok := v.(map[string]any)
+		if !ok {
+			return nil, invalid("%s must be an object", path)
+		}
+		return o.attrs(obj, row.SubAttributes, path+".")
+	case scim.Boolean:
+		if b, ok := v.(bool); ok {
+			return b, nil
+		}
+		if s, ok := v.(string); ok && o.Quirks.Has(quirk.StringBoolean) {
+			if strings.EqualFold(s, "true") || strings.EqualFold(s, "false") {
+				return strings.EqualFold(s, "true"), nil
+			}
+		}
+		return nil, invalid("%s must be true or false", path)
+	case scim.Integer:
+		if i, ok := v.(int64); ok {
+			return i, nil
+		}
+		return nil, invalid("%s must be an integer", path)
+	case scim.Decimal:
+		switch v.(type) {
+		case int64, json.Number:
+			return v, nil
+		}
+		return nil, invalid("%s must be a number", path)
+	}
+	s, ok := v.(string)
+	if !ok {
+		return nil, invalid("%s must be a string", path)
+	}
+	if row.Type == scim.DateTime {
+		if _, err := time.Parse(time.RFC3339Nano, s); err != nil {
+			return nil, invalid("%s must be a date and time (RFC 3339)", path)
+		}
+	}
+	return s, nil
+}
+
+// Defaults sets, on a new resource, the attributes that have a default and
+// no value. It is where "active is true unless the client says otherwise"
+// lives: a column, for every caller, and no code that names User.
+func Defaults(d doc.Doc, t *scim.ResourceType) {
+	for _, a := range t.Schema.Attributes {
+		if _, has := d[a.Name]; !has && a.Default != nil {
+			d[a.Name] = a.Default
+		}
+	}
+}
+
+// Validate checks what must hold for every resource the gateway hands to a
+// store, whichever request produced it: POST, PUT, the result of a PATCH,
+// and each of them in bulk.
+//
+//   - A required attribute is present and, when it is a string, not blank.
+//   - Every value has the type and shape of its row.
+//   - A string that must be unique holds no control character (v1.3.0's rule
+//     for userName, read from the uniqueness column).
+func Validate(d doc.Doc, t *scim.ResourceType) error { return ValidateChange(d, nil, t) }
+
+// ValidateChange is Validate for a resource that replaces a stored one. The
+// gateway checks what a request writes, not what a store already holds: a
+// value that is the same in prev is not checked for type and shape again.
+//
+// Without that rule one odd value in a stored extension would refuse every
+// later change to that extension, also the change that repairs it. v1 kept
+// the enterprise extension as a map and checked nothing in it, so such
+// values are in real stores (scim/testdata/v1stored). Required attributes
+// are checked whatever prev holds.
+func ValidateChange(d, prev doc.Doc, t *scim.ResourceType) error {
+	strict := Options{Type: t, Quirks: quirk.Strict}
+	check := func(rows []*scim.Attribute, m, was map[string]any, prefix string) error {
+		for _, a := range rows {
+			v, has := m[a.Name]
+			s, isString := v.(string)
+			if a.Required && (!has || doc.Empty(v) || isString && strings.TrimSpace(s) == "") {
+				return invalid("attribute %s%s is required", prefix, a.Name)
+			}
+			if !has || a.Mutability == scim.ReadOnly {
+				continue
+			}
+			if old, had := was[a.Name]; had && doc.Equal(old, v) {
+				continue // stored like this before the request; not this request's to answer for
+			}
+			if _, err := strict.Value(a, v, prefix+a.Name); err != nil {
+				return err
+			}
+			if isString && a.Uniqueness != scim.UniqueNone && strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+				return invalid("attribute %s%s holds a control character", prefix, a.Name)
+			}
+		}
+		return nil
+	}
+	if err := check(t.Schema.Attributes, d, prev, ""); err != nil {
+		return err
+	}
+	for _, e := range t.Extensions {
+		v, has := d[e.Schema.ID]
+		if e.Required && (!has || doc.Empty(v)) {
+			return invalid("extension %s is required", e.Schema.ID)
+		}
+		if m, decoded := v.(map[string]any); decoded { // raw: the engine did not touch it
+			var was map[string]any
+			switch old := prev[e.Schema.ID].(type) {
+			case map[string]any:
+				was = old
+			case json.RawMessage:
+				if decoded, err := doc.Decode(old); err == nil { // a copy: prev stays as the store returned it
+					was, _ = decoded.(map[string]any)
+					Stored(was, e.Schema.Attributes)
+				}
+			}
+			if err := check(e.Schema.Attributes, m, was, e.Schema.ID+":"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Stored reads extension data that came from a store the way the typed
+// view of the enterprise extension does (scim.EnterpriseUser): a number or
+// a boolean where the row says string is its text, and a string where the
+// row is one complex value with a "value" is that value. It changes m in
+// place, once, when the engine opens an extension to write to it; the data
+// is then stored in the form the schema describes. What has no such reading
+// (an object for a string, a list for one value) stays as it is.
+func Stored(m map[string]any, rows []*scim.Attribute) {
+	for _, a := range rows {
+		if a.MultiValued {
+			continue
+		}
+		for key, v := range m {
+			if !strings.EqualFold(key, a.Name) {
+				continue
+			}
+			switch a.Type {
+			case scim.String:
+				if text, ok := textOf(v); ok {
+					m[key] = text
+				}
+			case scim.Complex:
+				if s, isString := v.(string); isString && a.Sub("value") != nil {
+					m[key] = map[string]any{"value": s}
+				} else if obj, isObject := v.(map[string]any); isObject {
+					Stored(obj, a.SubAttributes)
+				}
+			}
+		}
+	}
+}
+
+// textOf is the text of a JSON number or boolean
+func textOf(v any) (string, bool) {
+	switch x := v.(type) {
+	case bool:
+		return strconv.FormatBool(x), true
+	case int64:
+		return strconv.FormatInt(x, 10), true
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64), true
+	case json.Number:
+		return x.String(), true
+	}
+	return "", false
+}
+
+// StripNever removes from a document that came from a store everything
+// whose row says it is never returned. The codec of User already leaves the
+// password out; this covers what a schema table adds: a never-returned
+// attribute of an extension, or of a resource type the gateway has no
+// struct for. After it, nothing downstream can see such a value: not a
+// response, a filter, a sort, a hash, a comparison or a later Replace.
+func StripNever(d doc.Doc, t *scim.ResourceType) {
+	strip := func(rows []*scim.Attribute, m map[string]any) {
+		for _, a := range rows {
+			if a.Returned == scim.ReturnedNever {
+				delete(m, a.Name)
+				continue
+			}
+			for _, sub := range a.SubAttributes {
+				if sub.Returned != scim.ReturnedNever {
+					continue
+				}
+				switch v := m[a.Name].(type) {
+				case map[string]any:
+					delete(v, sub.Name)
+				case []any:
+					for _, e := range v {
+						if obj, ok := e.(map[string]any); ok {
+							delete(obj, sub.Name)
+						}
+					}
+				}
+			}
+		}
+	}
+	strip(t.Schema.Attributes, d)
+	for _, e := range t.Extensions {
+		never := false
+		for _, a := range e.Schema.Attributes {
+			never = never || a.Returned == scim.ReturnedNever
+			for _, sub := range a.SubAttributes {
+				never = never || sub.Returned == scim.ReturnedNever
+			}
+		}
+		if !never {
+			continue // most extensions: stays raw, costs nothing
+		}
+		if ext, ok := doc.Extension(d, e.Schema.ID); ok {
+			strip(e.Schema.Attributes, ext)
+		}
+	}
+}

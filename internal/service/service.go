@@ -1,0 +1,567 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"math/rand/v2"
+	"strings"
+	"time"
+
+	"github.com/marcelom97/scimgateway/v2/internal/doc"
+	"github.com/marcelom97/scimgateway/v2/internal/patch"
+	"github.com/marcelom97/scimgateway/v2/internal/quirk"
+	"github.com/marcelom97/scimgateway/v2/internal/schema"
+	"github.com/marcelom97/scimgateway/v2/internal/scimerr"
+	"github.com/marcelom97/scimgateway/v2/scim"
+)
+
+// Service runs operations on kinds. Its settings are fixed by New: there
+// are no setters. The only state that changes while it serves is the set of
+// resources that requests are queued for, which is empty when it is idle.
+type Service struct {
+	quirks             quirk.Set
+	writeTimeout       time.Duration
+	maxPatchOperations int
+	maxPatchValues     int
+	maxPageSize        int
+	defaultPageSize    int
+	logger             *slog.Logger
+	locks              keyed
+}
+
+// Options configures a Service. Zero fields take the defaults.
+type Options struct {
+	// Strict turns every client tolerance off. It is for tests of the
+	// quirk table; the gateway has no public switch for it in v2.0.
+	Strict             bool
+	WriteTimeout       time.Duration // default 10 s
+	MaxPatchOperations int           // default 1000
+	MaxPatchValues     int           // default 10000
+	MaxPageSize        int           // default 1000
+	DefaultPageSize    int           // default 100
+	Logger             *slog.Logger
+}
+
+// New returns a service.
+func New(o Options) *Service {
+	def := func(v, d int) int {
+		if v <= 0 {
+			return d
+		}
+		return v
+	}
+	s := &Service{
+		quirks: quirk.Tolerant, writeTimeout: o.WriteTimeout, logger: o.Logger,
+		maxPatchOperations: def(o.MaxPatchOperations, 1000), maxPatchValues: def(o.MaxPatchValues, 10000),
+		maxPageSize: def(o.MaxPageSize, 1000), defaultPageSize: def(o.DefaultPageSize, 100),
+	}
+	if o.Strict {
+		s.quirks = quirk.Strict
+	}
+	if s.writeTimeout <= 0 {
+		s.writeTimeout = 10 * time.Second
+	}
+	if s.logger == nil {
+		s.logger = slog.New(slog.DiscardHandler)
+	}
+	return s
+}
+
+// Precondition is what the client asked for with If-Match. The zero value
+// is no precondition, which is what Entra ID and Okta send.
+type Precondition struct {
+	// Any is If-Match: *, which holds when the resource exists
+	Any bool
+	// Tags are the versions the client named, with W/ and quotes removed
+	Tags []string
+}
+
+// ParseIfMatch reads an If-Match header, or the version of a bulk
+// operation: a list of entity tags, each a quoted string with an optional
+// W/ in front, or *. A comma inside the quotes belongs to the tag. Weak
+// and strong tags compare alike: RFC 7644 shows If-Match with weak tags,
+// which under RFC 9110's strong comparison would never match. A tag
+// without quotes is accepted as it is, as v1's bulk accepted a bare version.
+func ParseIfMatch(header string) Precondition {
+	var p Precondition
+	for rest := strings.TrimSpace(header); rest != ""; rest = strings.TrimLeft(rest, ", \t") {
+		switch {
+		case rest[0] == '*':
+			p.Any, rest = true, rest[1:]
+		case strings.HasPrefix(rest, `W/"`) || rest[0] == '"':
+			rest = strings.TrimPrefix(rest, "W/")[1:]
+			end := strings.IndexByte(rest, '"')
+			if end < 0 {
+				end = len(rest)
+			}
+			p.Tags = append(p.Tags, rest[:end])
+			rest = strings.TrimPrefix(rest[end:], `"`)
+		default:
+			end := strings.IndexByte(rest, ',')
+			if end < 0 {
+				end = len(rest)
+			}
+			p.Tags = append(p.Tags, strings.TrimSpace(rest[:end]))
+			rest = rest[end:]
+		}
+	}
+	return p
+}
+
+// pinned reports whether the client named versions. Only then is a lost
+// race the client's to hear about.
+func (p Precondition) pinned() bool { return len(p.Tags) > 0 && !p.Any }
+
+func (p Precondition) allows(version string) bool {
+	if !p.pinned() {
+		return true
+	}
+	for _, tag := range p.Tags {
+		if tag == version && version != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// Result is the outcome of an operation on one resource.
+type Result struct {
+	// Doc is the resource as stored. It is nil when a write returns no body
+	// (a PATCH of a group through a member store), which is a 204.
+	Doc     doc.Doc
+	Version string
+	// Changed is false for a PATCH that changed nothing: no write was made
+	// and the version is the one that was read.
+	Changed bool
+	// Attempts is the number of read-modify-write rounds the write took
+	Attempts int
+}
+
+func (s *Service) patchOptions(k *Kind) patch.Options {
+	return patch.Options{Type: k.Type, Quirks: s.quirks, MaxOperations: s.maxPatchOperations, MaxValues: s.maxPatchValues}
+}
+
+func (s *Service) schemaOptions(k *Kind) schema.Options {
+	return schema.Options{Type: k.Type, Quirks: s.quirks}
+}
+
+// ParseOptions returns how filters and paths of a request for this kind
+// are parsed: bound to its type, with the tolerances of the quirk table.
+func (s *Service) ParseOptions(k *Kind) scim.ParseOptions {
+	return scim.ParseOptions{
+		Type:           k.Type,
+		Strict:         !s.quirks.Has(quirk.UnknownAttribute),
+		StringBooleans: s.quirks.Has(quirk.StringBoolean),
+	}
+}
+
+// DecodePatch reads a PatchOp body for a kind.
+func (s *Service) DecodePatch(k *Kind, body []byte) ([]patch.Op, error) {
+	return patch.Decode(body, s.patchOptions(k))
+}
+
+// Get returns one resource.
+func (s *Service) Get(ctx context.Context, k *Kind, id string, want scim.Projection) (Result, error) {
+	d, err := k.Store.Get(ctx, id, want)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Doc: d, Version: d.Version()}, nil
+}
+
+// Create stores a new resource from a request body.
+func (s *Service) Create(ctx context.Context, k *Kind, body map[string]any) (Result, error) {
+	d, err := schema.Normalize(body, s.schemaOptions(k))
+	if err != nil {
+		return Result{}, err
+	}
+	schema.Defaults(d, k.Type)
+	if err := schema.Validate(d, k.Type); err != nil {
+		return Result{}, err
+	}
+	stored, err := k.Store.Create(ctx, d)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Doc: stored, Version: stored.Version(), Changed: true, Attempts: 1}, nil
+}
+
+// Delete removes a resource. It does not read it first when the client
+// named at most one version: the store compares it.
+func (s *Service) Delete(ctx context.Context, k *Kind, id string, pre Precondition) error {
+	expected := ""
+	switch {
+	case k.Caps.NoVersions && pre.pinned():
+		return scim.ErrVersionMismatch // no version can match
+	case pre.pinned() && len(pre.Tags) == 1:
+		expected = pre.Tags[0]
+	case pre.pinned(): // several versions: find out which one holds, then pin it
+		cur, err := k.Store.Get(ctx, id, scim.Only("id"))
+		if err != nil {
+			return err
+		}
+		if expected = cur.Version(); !pre.allows(expected) {
+			return scim.ErrVersionMismatch
+		}
+	}
+	err := k.Store.Delete(ctx, id, expected)
+	if pre.Any && errors.Is(err, scim.ErrNotFound) {
+		return scim.ErrVersionMismatch // If-Match: * is false for a resource that is not there (RFC 9110 13.1.1)
+	}
+	return err
+}
+
+// ListRequest is a list query as the client sent it, parsed and bound.
+type ListRequest struct {
+	Filter     scim.Filter
+	Sort       *scim.Sort
+	StartIndex int  // as sent; below 1 means 1
+	Count      int  // as sent; below 0 means 0
+	HasCount   bool // false: the default page size
+	Attributes scim.Projection
+	// Location is the URL prefix of this kind's resources, for folding
+	// filters on meta.location
+	Location string
+}
+
+// ListResult is one page with what the response needs to say about it.
+type ListResult struct {
+	Docs       []doc.Doc
+	Total      int
+	StartIndex int
+}
+
+// List answers a list query. The store returns the exact page; the service
+// only normalises the request, refuses what the store did not declare, and
+// answers by itself the conditions on attributes the gateway owns.
+func (s *Service) List(ctx context.Context, k *Kind, r ListRequest) (ListResult, error) {
+	q := scim.Query{Filter: r.Filter, Sort: r.Sort, StartIndex: max(r.StartIndex, 1), Count: s.defaultPageSize, Attributes: r.Attributes}
+	if r.HasCount {
+		q.Count = max(r.Count, 0)
+	}
+	q.Count = min(q.Count, s.maxPageSize)
+	if k.Caps.MaxCount > 0 {
+		q.Count = min(q.Count, k.Caps.MaxCount)
+	}
+	if q.Sort != nil && !k.Caps.Sort {
+		return ListResult{}, scim.Errorf(scim.ErrInvalidValue, "sorting is not supported for %s", k.Type.Name)
+	}
+	out := ListResult{StartIndex: q.StartIndex}
+	folded, always, never := foldOwned(q.Filter, k.Type, r.Location)
+	switch {
+	case never:
+		return out, nil // no resource of this kind can match: the store is not asked
+	case always:
+		q.Filter = nil
+	default:
+		q.Filter = folded
+	}
+	page, err := k.Store.List(ctx, q)
+	if err != nil {
+		return ListResult{}, err
+	}
+	out.Docs, out.Total = page.Docs, page.Total
+	return out, nil
+}
+
+// Patch applies the operations of a PATCH request.
+func (s *Service) Patch(ctx context.Context, k *Kind, id string, ops []patch.Op, pre Precondition) (Result, error) {
+	o := s.patchOptions(k)
+	apply := func(ops []patch.Op) func(doc.Doc) (doc.Doc, error) {
+		return func(cur doc.Doc) (doc.Doc, error) {
+			next, err := patch.Apply(cur, ops, o)
+			if err != nil {
+				return nil, err
+			}
+			return next, schema.ValidateChange(next, cur, k.Type)
+		}
+	}
+	replace := func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error) {
+		return k.Store.Replace(ctx, id, next, expected)
+	}
+	if k.Members == nil {
+		return s.update(ctx, k, id, pre, scim.Projection{}, false, apply(ops), replace)
+	}
+
+	// The backend has a member store: membership never travels as a list.
+	m, err := patch.SplitMembers(ops)
+	if err != nil {
+		return Result{}, err
+	}
+	withoutMembers := scim.Except("members")
+	// No path below ever holds the member list, so none can answer with the
+	// whole resource. A PATCH of such a group answers 204 with its ETag,
+	// which RFC 7644 section 3.5.2 allows and Entra ID expects; when the
+	// request names attributes, the handler reads them with one Get.
+	noBody := func(res Result, err error) (Result, error) {
+		res.Doc = nil
+		return res, err
+	}
+	switch {
+	case !m.Touched:
+		// Other attributes only. Read the group without its members;
+		// Replace leaves the membership as it is.
+		return noBody(s.update(ctx, k, id, pre, withoutMembers, false, apply(m.Rest), replace))
+
+	case m.Simple && len(m.Rest) == 0 && len(pre.Tags) <= 1:
+		// Members only, named by value: one call, no read, no queue. The
+		// change is idempotent and commutes with other such changes, so it
+		// needs no version of its own and there is nothing to retry.
+		change := m.Change
+		if pre.pinned() {
+			change.ExpectedVersion = pre.Tags[0]
+		}
+		g, err := k.Members.ChangeMembers(ctx, id, change)
+		if pre.Any && errors.Is(err, scim.ErrNotFound) {
+			err = scim.ErrVersionMismatch
+		}
+		if err != nil {
+			return Result{}, err
+		}
+		stored, err := s.memberResult(k, g)
+		return noBody(Result{Doc: stored, Version: stored.Version(), Changed: true, Attempts: 1}, err)
+
+	case m.Simple:
+		// Members by value and other attributes: read without members,
+		// then one atomic write of both.
+		return noBody(s.update(ctx, k, id, pre, withoutMembers, true, apply(m.Rest), s.changeMembers(k, id, m.Change, true)))
+	}
+	// Members addressed in a way that needs the list, such as
+	// members[display eq "x"]: read everything, apply in memory, and set
+	// the whole list in one atomic write.
+	return noBody(s.update(ctx, k, id, pre, scim.Projection{}, true, apply(ops), func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error) {
+		members := doc.ListToMembers(next["members"])
+		return s.changeMembers(k, id, scim.MemberChange{ReplaceAll: true, Add: members}, true)(ctx, next, expected)
+	}))
+}
+
+// memberResult passes what a member store returned through the same
+// boundary as what a group store returns
+func (s *Service) memberResult(k *Kind, g *scim.Group) (doc.Doc, error) {
+	if g == nil {
+		return nil, scimerr.Contract("ChangeMembers returned no group and no error")
+	}
+	d, err := doc.Groups.From(g)
+	if err != nil {
+		return nil, scimerr.Contract("ChangeMembers returned a group the gateway cannot read: %v", err)
+	}
+	if !k.Caps.NoVersions && (d.Version() == "" || !validVersion(d.Version())) {
+		return nil, scimerr.Contract("ChangeMembers returned meta.version %q", d.Version())
+	}
+	schema.StripNever(d, k.Type)
+	schema.SetSchemas(d, k.Type)
+	return d, nil
+}
+
+// changeMembers returns the write step of a read-modify-write that ends in
+// the member store
+func (s *Service) changeMembers(k *Kind, id string, change scim.MemberChange, withAttributes bool) func(context.Context, doc.Doc, string) (doc.Doc, error) {
+	return func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error) {
+		c := change
+		c.ExpectedVersion = expected
+		if withAttributes {
+			g, err := doc.Groups.To(next)
+			if err != nil {
+				return nil, err
+			}
+			g.Members = nil
+			c.Attributes = g
+		}
+		stored, err := k.Members.ChangeMembers(ctx, id, c)
+		if err != nil {
+			return nil, err
+		}
+		return s.memberResult(k, stored)
+	}
+}
+
+// Replace handles PUT: the stored resource and the request are merged by
+// the mutability column, then written like a PATCH result.
+func (s *Service) Replace(ctx context.Context, k *Kind, id string, body map[string]any, pre Precondition) (Result, error) {
+	sent, err := schema.Normalize(body, s.schemaOptions(k))
+	if err != nil {
+		return Result{}, err
+	}
+	merge := func(cur doc.Doc) (doc.Doc, error) {
+		next, err := mergeForPut(cur, sent, k.Type)
+		if err != nil {
+			return nil, err
+		}
+		return next, schema.ValidateChange(next, cur, k.Type)
+	}
+	if k.Members == nil {
+		return s.update(ctx, k, id, pre, scim.Projection{}, false, merge, func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error) {
+			return k.Store.Replace(ctx, id, next, expected)
+		})
+	}
+	// One atomic call sets the attributes and the whole member list. The
+	// response is what the store returned plus the members the request set:
+	// a PUT answers with the resource, and nothing is read back for it.
+	members := doc.ListToMembers(sent["members"])
+	res, err := s.update(ctx, k, id, pre, scim.Except("members"), true, merge, s.changeMembers(k, id, scim.MemberChange{ReplaceAll: true, Add: members}, true))
+	if err == nil && len(members) > 0 {
+		res.Doc["members"] = doc.MembersToList(members)
+	}
+	return res, err
+}
+
+// update is the read-modify-write loop that every change to an existing
+// resource goes through. PATCH and PUT differ only in change and write.
+//
+//  0. Wait for this resource's turn in this process (see keyed). The whole
+//     loop, the wait included, has Limits.WriteTimeout to finish.
+//  1. Read the resource. Its meta.version is the version of this round.
+//  2. If the client named versions (If-Match) and none is this one: 412,
+//     before any work.
+//  3. Compute the new state on a copy. An error here writes nothing.
+//  4. If nothing changed, answer with what was read: no write, same version.
+//  5. Write with the version of step 1 as the expected version. The store
+//     compares and writes in one step.
+//  6. If the store reports a version mismatch, a writer outside this
+//     process wrote between steps 1 and 5: another replica, or the
+//     backend's own users.
+//     - The client named a version: it no longer holds. 412.
+//     - Otherwise the check guarded the gateway's own read-modify-write and
+//     is not the client's to hear about: pause, and go back to step 1. The
+//     pause is random, between nothing and the time the lost round took,
+//     doubling with each round, so that replicas that collide fall out of
+//     step whatever the store's latency is. When the time is up: 429 with
+//     Retry-After.
+//
+// Without step 5's version, moving PATCH from the store into the gateway
+// would lose updates: two requests that each add a member would both read
+// the same list, and the second Replace would drop the first one's member.
+// Without step 0, they would be safe and slow: every request of a burst
+// would lose to one winner per round.
+func (s *Service) update(
+	ctx context.Context, k *Kind, id string, pre Precondition, want scim.Projection, always bool,
+	change func(cur doc.Doc) (doc.Doc, error),
+	write func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error),
+) (Result, error) {
+	if k.Caps.NoVersions && pre.pinned() {
+		return Result{}, scim.ErrVersionMismatch // the store has no version that could match
+	}
+	// The time limit bounds waiting and retrying, not one call to the
+	// store: a store that is slow is not "contended", and its calls keep
+	// the request's own context.
+	deadline := time.Now().Add(s.writeTimeout)
+	contended := func() error {
+		s.logger.WarnContext(ctx, "write gave up", "resourceType", k.Type.Name, "id", id, "after", s.writeTimeout)
+		return scim.Errorf(scimerr.ErrContention, "%s %s is being changed by other requests", k.Type.Name, id)
+	}
+	waiting, stop := context.WithDeadline(ctx, deadline)
+	release, err := s.locks.acquire(waiting, k.Scope+"\x00"+k.Type.Name+"\x00"+id)
+	stop()
+	if err != nil {
+		if ctx.Err() == nil {
+			return Result{}, contended()
+		}
+		return Result{}, err
+	}
+	defer release()
+
+	for attempt := 1; ; attempt++ {
+		started := time.Now()
+		cur, err := k.Store.Get(ctx, id, want)
+		if pre.Any && errors.Is(err, scim.ErrNotFound) {
+			return Result{}, scim.ErrVersionMismatch // If-Match: * is false for a resource that is not there
+		}
+		if err != nil {
+			return Result{}, err
+		}
+		version := cur.Version()
+		if version == "" && !k.Caps.NoVersions {
+			// No silent fallback: an unversioned write would be a lost
+			// update waiting to happen. A store that has no version says so
+			// with Capabilities.NoVersions and gets what that documents.
+			return Result{}, scimerr.Contract("%s %s has no meta.version; a store sets one (a counter, or inmem.ContentVersion) or declares Capabilities.NoVersions", k.Type.Name, id)
+		}
+		if !pre.allows(version) {
+			return Result{}, scim.ErrVersionMismatch
+		}
+		next, err := change(cur)
+		if err != nil {
+			return Result{}, err
+		}
+		if !always && doc.Equal(cur, next) {
+			return Result{Doc: cur, Version: version, Attempts: attempt}, nil
+		}
+		stored, err := write(ctx, next, version)
+		switch {
+		case err == nil:
+			return Result{Doc: stored, Version: stored.Version(), Changed: true, Attempts: attempt}, nil
+		case !errors.Is(err, scim.ErrVersionMismatch):
+			return Result{}, err
+		case pre.pinned():
+			return Result{}, err
+		}
+		// Full jitter, scaled from what the lost round cost against this
+		// store, doubling per round and capped at a second.
+		ceiling := min(time.Since(started)<<min(attempt-1, 10), time.Second)
+		pause := time.Duration(rand.Int64N(int64(ceiling) + 1))
+		if time.Now().Add(pause).After(deadline) {
+			return Result{}, contended()
+		}
+		select {
+		case <-ctx.Done():
+			return Result{}, ctx.Err()
+		case <-time.After(pause):
+		}
+	}
+}
+
+// mergeForPut computes the state a PUT asks for (RFC 7644 section 3.5.1):
+// a read-only attribute keeps its stored value whatever the request holds,
+// an immutable attribute must match the stored value if it has one, and
+// everything else comes from the request, so an attribute the request
+// leaves out is cleared. sent is already normalised: it holds no read-only
+// attribute and nothing the type does not hold.
+//
+// TODO(v2 alpha.2): merge read-only and immutable sub-attributes inside a
+// registered extension; this handles top-level attributes.
+func mergeForPut(cur, sent doc.Doc, t *scim.ResourceType) (doc.Doc, error) {
+	next := make(doc.Doc, len(sent))
+	for key, v := range sent {
+		next[key] = v
+	}
+	rows := append(t.Common(), t.Schema.Attributes...)
+	for _, a := range rows {
+		stored, has := cur[a.Name]
+		switch a.Mutability {
+		case scim.ReadOnly:
+			if has {
+				next[a.Name] = stored
+			} else {
+				delete(next, a.Name)
+			}
+		case scim.Immutable:
+			if value, ok := sent[a.Name]; has && ok && !doc.Equal(stored, value) {
+				return nil, scim.Errorf(scimerr.ErrMutability, "attribute %s cannot be changed once it is set", a.Name)
+			}
+		}
+	}
+	// Extension data the client did not send and the type does not register
+	// is the backend's or another client's: a PUT from a client that does
+	// not know an extension does not clear it.
+	for key, v := range cur {
+		if _, sentIt := next[key]; !sentIt && len(key) > 4 && strings.EqualFold(key[:4], "urn:") && t.SchemaFor(key) == nil {
+			next[key] = v
+		}
+	}
+	schema.SetSchemas(next, t)
+	return next, nil
+}
+
+// Matches reports whether an If-None-Match list holds the version.
+func (p Precondition) Matches(version string) bool {
+	if p.Any {
+		return true
+	}
+	for _, tag := range p.Tags {
+		if tag == version {
+			return true
+		}
+	}
+	return false
+}

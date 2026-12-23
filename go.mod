@@ -1,5 +1,3 @@
-module github.com/marcelom97/scimgateway
+module github.com/marcelom97/scimgateway/v2
 
-go 1.25
-
-require github.com/google/uuid v1.6.0
+go 1.27

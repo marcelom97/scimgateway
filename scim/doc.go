@@ -1,18 +1,21 @@
-// Package scim implements the SCIM 2.0 protocol: the resource types (User,
-// Group), filters, PATCH, attribute selection, sorting and paging, bulk,
-// search, ETags, discovery and SCIM errors.
+// Package scim is the vocabulary of the gateway: the resource types, the
+// contract a backend implements, the errors it returns, the schema tables,
+// and the parsers for filters and attribute paths.
 //
-// Plugin authors use its resource types and errors, and helpers that do the
-// protocol work in memory: ProcessListQuery filters, sorts and pages a list
-// as the gateway would, and PatchProcessor applies a PATCH request to a
-// resource. Return scim.ErrNotFound for a missing resource and
-// scim.ErrUniqueness for a taken name; any *SCIMError is sent to the client
-// as it is.
+// It is a leaf: it imports nothing from this module and nothing from
+// net/http, so a backend that imports only this package pulls in no server
+// code. The engine that filters, patches and pages lives in internal
+// packages; the helpers that run it over values held in memory are in
+// package scim/inmem.
 //
-// The optional interfaces UserQuerier, GroupQuerier, UserReplacer and
-// GroupReplacer let a plugin filter and page in its backend, and replace a
-// resource in one write.
+// # The contract in one paragraph
 //
-// Server is the HTTP handler the gateway mounts; most programs use package
-// scimgateway instead of creating one.
+// A backend is a [Backend] value: a [Store] for users, a Store for groups,
+// optionally a [MemberStore] for groups too large to load, and optionally
+// further resource types. A Store has six required methods and no optional
+// ones. The gateway applies PATCH and PUT itself: it reads the resource,
+// computes the new state, and calls Replace with the version it read. The
+// store compares that version and writes in one step, and the gateway
+// retries a lost race when the client sent no precondition. A store never
+// sees a PATCH operation.
 package scim
