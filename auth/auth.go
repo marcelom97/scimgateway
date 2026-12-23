@@ -14,10 +14,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/marcelom97/scimgateway/v2/scim"
-	"slices"
 )
 
 // Principal is the authenticated caller of a request.
