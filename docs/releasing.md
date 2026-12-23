@@ -10,7 +10,7 @@ For maintainers. A version of a Go module is published by its tag and can never 
 
 The workflow shows what changed in the Go API since the last release. When it fails, use **Re-run failed jobs** on that run. That takes the same commit and goes on where it stopped, also after the tag is made. A new run takes the newest commit of the branch, and refuses a version that has its tag on an older one.
 
-`v2.0.0` must be its last release candidate. Only Markdown files may differ.
+`v2.0.0` must be its last release candidate. Only Markdown files may differ, and the modules that are not part of the core, such as `contrib/sqlfilter` and the examples.
 
 ## The filter module
 
