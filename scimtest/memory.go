@@ -1,8 +1,6 @@
 package scimtest
 
 import (
-	"strings"
-
 	"github.com/marcelom97/scimgateway/v2/internal/memstore"
 	"github.com/marcelom97/scimgateway/v2/scim"
 )
@@ -40,7 +38,7 @@ func NewMemoryBackend(types ...*scim.ResourceType) *MemoryBackend {
 	}
 	b.users = memstore.NewTable(memstore.Config[scim.User]{
 		Head:   func(u *scim.User) (*string, **scim.Meta) { return &u.ID, &u.Meta },
-		Unique: func(u *scim.User) string { return strings.ToLower(u.UserName) },
+		Unique: func(u *scim.User) string { return scim.Fold(u.UserName) },
 		Keep: func(stored, next *scim.User) error {
 			if next.Password == "" {
 				next.Password = stored.Password

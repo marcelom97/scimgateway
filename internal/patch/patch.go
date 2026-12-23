@@ -364,7 +364,7 @@ func (o Options) plain(values map[string]any) map[string]any {
 	out, core := o.fields(""), o.fields("")
 	o.spread(values, out, core)
 	for name, v := range core.values {
-		if _, has := out.keys[doc.Fold(name)]; !has {
+		if _, has := out.keys[scim.Fold(name)]; !has {
 			out.put(name, v)
 		}
 	}
@@ -402,7 +402,7 @@ func (o Options) fields(urn string) fields {
 }
 
 func (f fields) put(name string, v any) {
-	folded := doc.Fold(name)
+	folded := scim.Fold(name)
 	if have, twice := f.keys[folded]; twice {
 		if row, _, known := f.o.Type.Lookup(f.urn, name, ""); !known || name != row.Name {
 			return
@@ -603,7 +603,7 @@ func (a *applier) drop(schemaURN string) {
 // request touches it, so that the stored document is never written to
 func (a *applier) own(c map[string]any, schemaURN, name string) (id, key string, value any) {
 	key = a.spelled(c, schemaURN, name)
-	id = doc.Fold(schemaURN + "\x00" + key)
+	id = scim.Fold(schemaURN + "\x00" + key)
 	value = c[key]
 	if !a.owned[id] && value != nil {
 		value = doc.Copy(value)
@@ -620,11 +620,11 @@ func (a *applier) spelled(c map[string]any, schemaURN, name string) string {
 	if _, has := c[name]; has {
 		return name
 	}
-	container := doc.Fold(schemaURN)
+	container := scim.Fold(schemaURN)
 	if a.names[container] == nil {
 		a.names[container] = spellings(c)
 	}
-	names, folded := a.names[container], doc.Fold(name)
+	names, folded := a.names[container], scim.Fold(name)
 	if key, known := names[folded]; known {
 		if _, has := c[key]; has {
 			return key
@@ -638,7 +638,7 @@ func (a *applier) spelled(c map[string]any, schemaURN, name string) string {
 func spellings(m map[string]any) map[string]string {
 	names := make(map[string]string, len(m))
 	for k := range m {
-		names[doc.Fold(k)] = k
+		names[scim.Fold(k)] = k
 	}
 	return names
 }
@@ -728,7 +728,7 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 		if len(gone) > 0 {
 			names := spellings(into)
 			for _, name := range gone {
-				if key, has := names[doc.Fold(name)]; has {
+				if key, has := names[scim.Fold(name)]; has {
 					delete(into, key)
 				}
 			}

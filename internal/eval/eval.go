@@ -249,7 +249,7 @@ func test(op scim.Op, v, want any, exact, isTime bool) bool {
 			}
 		}
 		if !exact {
-			a, b = strings.ToLower(a), strings.ToLower(b)
+			a, b = scim.Fold(a), scim.Fold(b)
 		}
 		switch op {
 		case scim.OpCo:

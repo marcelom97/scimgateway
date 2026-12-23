@@ -1028,3 +1028,162 @@ func TestAMemberStoreKeepsWhatIsNeverReturned(t *testing.T) {
 		}
 	}
 }
+
+// rewrites answers a list with another filter than it was asked for: what a
+// mistake in a translation to a query language amounts to
+type rewrites struct {
+	users
+	node func(scim.Filter) scim.Filter
+}
+
+func (m rewrites) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
+	q.Filter = m.rewrite(q.Filter)
+	return m.users.List(ctx, q)
+}
+
+func (m rewrites) rewrite(f scim.Filter) scim.Filter {
+	switch x := f.(type) {
+	case nil:
+		return nil
+	case scim.And:
+		f = scim.And{Left: m.rewrite(x.Left), Right: m.rewrite(x.Right)}
+	case scim.Or:
+		f = scim.Or{Left: m.rewrite(x.Left), Right: m.rewrite(x.Right)}
+	case scim.Not:
+		f = scim.Not{Term: m.rewrite(x.Term)}
+	}
+	return m.node(f)
+}
+
+// pagesFirst cuts the page and filters what is on it
+type pagesFirst struct{ users }
+
+func (m pagesFirst) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
+	if q.Filter == nil {
+		return m.users.List(ctx, q)
+	}
+	whole := q
+	whole.StartIndex, whole.Count = 1, 1000
+	all, err := m.users.List(ctx, whole)
+	if err != nil {
+		return all, err
+	}
+	filter := q.Filter
+	q.Filter = nil
+	page, err := m.users.List(ctx, q)
+	left := page.Resources[:0]
+	for _, u := range page.Resources {
+		if ok, _ := inmem.Match(filter, u); ok {
+			left = append(left, u)
+		}
+	}
+	return scim.Page[scim.User]{Resources: left, Total: all.Total}, err
+}
+
+// The mistakes a store makes when it translates a filter. Each answers most
+// filters as the gateway would.
+func TestTheKitCatchesWrongFilters(t *testing.T) {
+	compare := func(change func(scim.Compare) scim.Filter) func(scim.Filter) scim.Filter {
+		return func(f scim.Filter) scim.Filter {
+			if c, ok := f.(scim.Compare); ok {
+				return change(c)
+			}
+			return f
+		}
+	}
+	for name, node := range map[string]func(scim.Filter) scim.Filter{
+		"ne does not match a missing value, as <> in SQL": compare(func(c scim.Compare) scim.Filter {
+			if c.Op == scim.OpNe && c.Value != nil {
+				return scim.And{Left: c, Right: scim.Present{Path: c.Path}}
+			}
+			return c
+		}),
+		"not does not match a missing value, as NOT in SQL": func(f scim.Filter) scim.Filter {
+			if n, ok := f.(scim.Not); ok {
+				if c, ok := n.Term.(scim.Compare); ok && c.Value != nil && c.Op != scim.OpNe {
+					return scim.And{Left: n, Right: scim.Present{Path: c.Path}}
+				}
+			}
+			return f
+		},
+		"% in a value is a wildcard": compare(func(c scim.Compare) scim.Filter {
+			if text, _ := c.Value.(string); c.Op == scim.OpCo && strings.Contains(text, "%") {
+				return scim.Present{Path: c.Path}
+			}
+			return c
+		}),
+		"the terms of a value path may match two values": func(f scim.Filter) scim.Filter {
+			if v, ok := f.(scim.ValuePath); ok {
+				if and, ok := v.Where.(scim.And); ok {
+					return scim.And{Left: scim.ValuePath{Path: v.Path, Where: and.Left}, Right: scim.ValuePath{Path: v.Path, Where: and.Right}}
+				}
+			}
+			return f
+		},
+		"ne on a list asks for any other value": compare(func(c scim.Compare) scim.Filter {
+			if c.Op == scim.OpNe && c.Path.Attr.MultiValued && c.Path.Sub == "value" && c.Value != nil {
+				return scim.ValuePath{Path: scim.AttrPath{Name: c.Path.Name, Attr: c.Path.Attr}, Where: c}
+			}
+			return c
+		}),
+		"id compares without case": compare(func(c scim.Compare) scim.Filter {
+			c.Path.Attr.CaseExact = c.Path.Attr.CaseExact && c.Path.Name != "id"
+			return c
+		}),
+		"title compares with case": compare(func(c scim.Compare) scim.Filter {
+			c.Path.Attr.CaseExact = c.Path.Attr.CaseExact || c.Path.Name == "title"
+			return c
+		}),
+		"a flag that is missing is not false": compare(func(c scim.Compare) scim.Filter {
+			if c.Path.Sub == "primary" && c.Op == scim.OpEq && c.Value == false {
+				return scim.Compare{Path: c.Path, Op: scim.OpEq, Value: "never"}
+			}
+			return c
+		}),
+		"ge is gt": compare(func(c scim.Compare) scim.Filter {
+			if c.Op == scim.OpGe {
+				c.Op = scim.OpGt
+			}
+			return c
+		}),
+		"or is and": func(f scim.Filter) scim.Filter {
+			if or, ok := f.(scim.Or); ok {
+				return scim.And(or)
+			}
+			return f
+		},
+		"an extension is not looked at": compare(func(c scim.Compare) scim.Filter {
+			if c.Path.Schema != "" {
+				return scim.Compare{Path: c.Path, Op: scim.OpEq, Value: "never"}
+			}
+			return c
+		}),
+	} {
+		wrong := func(b users) users { return rewrites{b, node} }
+		reports(t, name, wrong)
+	}
+	reports(t, "the page is cut before the filter", func(b users) users { return pagesFirst{b} })
+	refuses := scimtest.Check(func() scim.Backend {
+		return scim.Backend{Users: hooked{users: scimtest.NewMemoryBackend().Users, list: func(q scim.Query) error {
+			if q.Filter != nil && !strings.HasPrefix(q.Filter.String(), "userName eq") {
+				return scim.ErrInvalidFilter
+			}
+			return nil
+		}}}
+	}, scimtest.WithoutPasswordCheck())
+	if len(refuses) != 0 {
+		t.Errorf("a store that refuses what it cannot answer: %v", refuses)
+	}
+}
+
+func reports(t *testing.T, name string, wrong func(users) users) {
+	t.Helper()
+	findings := scimtest.Check(func() scim.Backend { return scim.Backend{Users: wrong(scimtest.NewMemoryBackend().Users)} }, scimtest.WithoutPasswordCheck())
+	for _, f := range findings {
+		if f.Check == "User/every filter is answered exactly or refused" {
+			t.Logf("%s: %s", name, f.Detail)
+			return
+		}
+	}
+	t.Errorf("%s: the kit did not notice; it reported %v", name, findings)
+}

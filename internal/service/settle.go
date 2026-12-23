@@ -26,10 +26,10 @@ func mergeForPut(cur, sent doc.Doc, body map[string]any, t *scim.ResourceType) (
 	// nothing for it does.
 	named := make(map[string]bool, len(body)) // also when the value is null
 	for key := range body {
-		named[doc.Fold(key)] = true
+		named[scim.Fold(key)] = true
 	}
 	for key, v := range cur {
-		if isURN(key) && !named[doc.Fold(key)] && t.SchemaFor(key) == nil {
+		if isURN(key) && !named[scim.Fold(key)] && t.SchemaFor(key) == nil {
 			next[key] = v
 		}
 	}

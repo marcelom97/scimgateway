@@ -131,7 +131,7 @@ func compareKeys(a, b any, exact, isTime bool) int {
 			}
 		}
 		if !exact {
-			x, y = strings.ToLower(x), strings.ToLower(y)
+			x, y = scim.Fold(x), scim.Fold(y)
 		}
 		return strings.Compare(x, y)
 	case bool:

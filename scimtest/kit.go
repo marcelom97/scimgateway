@@ -140,6 +140,7 @@ func Check(newBackend func() scim.Backend, opts ...Option) []Finding {
 		out = append(out, checkStore(c, s)...)
 		out = append(out, checkCollision(c, userSubject(newBackend()))...)
 		out = append(out, checkSort(c, userSubject(newBackend()))...)
+		out = append(out, checkFilters(c, userSubject(newBackend()))...)
 		out = append(out, checkState(c, userSubject(newBackend()))...)
 		out = append(out, checkNever(c, userSubject(newBackend()), nil)...)
 		out = append(out, checkUsers(c, newBackend())...)
@@ -148,6 +149,7 @@ func Check(newBackend func() scim.Backend, opts ...Option) []Finding {
 		out = append(out, checkStore(c, groupSubject(b))...)
 		out = append(out, checkCollision(c, groupSubject(newBackend()))...)
 		out = append(out, checkSort(c, groupSubject(newBackend()))...)
+		out = append(out, checkFilters(c, groupSubject(newBackend()))...)
 		out = append(out, checkState(c, groupSubject(newBackend()))...)
 		n := newBackend()
 		var members func(context.Context, string, *scim.Group) error
