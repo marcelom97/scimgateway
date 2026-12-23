@@ -535,17 +535,16 @@ func (h hangs) Replace(ctx context.Context, id string, g *scim.Group, o scim.Rep
 	return h.Store.Replace(ctx, id, g, o)
 }
 
-// TestAStuckCallDoesNotBlockTheResource, at the default settings: one
-// request's call to the store hangs. The queue is a courtesy, and the
-// version check is what keeps updates, so the others wait a moment and go
-// on. When a turn had no end, each of them waited out WriteTimeout and was
+// TestAStuckCallDoesNotBlockTheResource: one request's call to the store
+// hangs. The queue is a courtesy, and the version check is what keeps
+// updates, so the others wait for the end of its turn and go on. When a turn had no end, each of them waited out WriteTimeout and was
 // answered 429, although the store would have served them at once.
 func TestAStuckCallDoesNotBlockTheResource(t *testing.T) {
 	const healthy = 8
 	backend := scimtest.NewMemoryBackend()
 	store := hangs{backend.Groups, make(chan struct{})}
 	k := groupKind(store)
-	svc := service.New(service.Options{})
+	svc := service.New(service.Options{WriteTimeout: 2 * time.Second}) // a turn is a second
 	id := newGroup(t, svc, k)
 
 	stuck := make(chan error, 1)
@@ -640,7 +639,7 @@ func TestALosingRequestDoesNotHoldUpItsReplica(t *testing.T) {
 // TestAWaitIsBoundedByTime: a request whose turn does not come within
 // Limits.WriteTimeout is answered 429 with Retry-After, without having
 // called the store. Every read hangs here, so each turn runs to its limit,
-// a tenth of WriteTimeout, and the end of a long line is out of time.
+// half of WriteTimeout, and the end of a long line is out of time.
 func TestAWaitIsBoundedByTime(t *testing.T) {
 	const requests = 30
 	backend := scimtest.NewMemoryBackend()
@@ -673,6 +672,26 @@ func TestAWaitIsBoundedByTime(t *testing.T) {
 	close(hold)
 	for range requests - 1 {
 		<-errs
+	}
+}
+
+// TestASlowStoreKeepsItsTurns: a store that needs a good part of the time a
+// request has still serves requests one after another. When a turn was a
+// tenth of WriteTimeout, each of these lost its turn while it was reading,
+// wrote to a group that had changed, and began again.
+func TestASlowStoreKeepsItsTurns(t *testing.T) {
+	const writers = 4
+	backend := scimtest.NewMemoryBackend()
+	p := newProbe(backend.Groups)
+	p.afterGet = func(context.Context) { time.Sleep(120 * time.Millisecond) }
+	k := groupKind(p)
+	svc := service.New(service.Options{WriteTimeout: time.Second})
+	id := newGroup(t, svc, k)
+	gets := p.gets.Load()
+	_, errs := patchAll([]*service.Service{svc}, []*service.Kind{k}, id, writers)
+	ok, first := succeeded(errs)
+	if reads := p.gets.Load() - gets; ok != writers || reads != writers || p.mismatches.Load() != 0 {
+		t.Errorf("%d of %d succeeded (%v) with %d reads, %d writes were refused as stale; want one read each and none refused", ok, writers, first, reads, p.mismatches.Load())
 	}
 }
 
@@ -725,15 +744,15 @@ func (s slowWrites) Replace(ctx context.Context, id string, g *scim.Group, _ sci
 // waits too long is told to try again.
 func TestWithoutVersionsATurnIsNotPassedOn(t *testing.T) {
 	backend := scimtest.NewMemoryBackend()
-	k := groupKind(slowWrites{backend.Groups, 60 * time.Millisecond})
-	svc := service.New(service.Options{WriteTimeout: 300 * time.Millisecond}) // a turn is 30 ms where it has a limit
+	k := groupKind(slowWrites{backend.Groups, 170 * time.Millisecond})
+	svc := service.New(service.Options{WriteTimeout: 300 * time.Millisecond}) // a turn is 150 ms where it has a limit
 	id := newGroup(t, svc, k)
-	_, errs := patchAll([]*service.Service{svc}, []*service.Kind{k}, id, 3)
-	if ok, first := succeeded(errs); ok != 3 {
-		t.Errorf("%d of 3 requests succeeded: %v", ok, first)
+	_, errs := patchAll([]*service.Service{svc}, []*service.Kind{k}, id, 2)
+	if ok, first := succeeded(errs); ok != 2 {
+		t.Errorf("%d of 2 requests succeeded: %v", ok, first)
 	}
-	if members := membersOf(t, backend.Groups, id); len(members) != 3 {
-		t.Errorf("3 requests answered success and the group has %d of 3 members", len(members))
+	if members := membersOf(t, backend.Groups, id); len(members) != 2 {
+		t.Errorf("2 requests answered success and the group has %d of 2 members", len(members))
 	}
 
 	// More than fit into the time: some are refused, none is lost

@@ -528,6 +528,55 @@ func TestIdentifiersAreEscaped(t *testing.T) {
 	}
 }
 
+// An id comes from the client. What no resource is called is answered
+// before a store sees it: a store that builds an upstream URL from an id is
+// one forgotten escape away from another resource.
+func TestIdentifiersAreOnePathSegment(t *testing.T) {
+	for id, reaches := range map[string]bool{
+		"a": true, "a%2Fb": true, "a%20b": true, "a:b": true, "...": true, "J%C3%B6rg": true,
+		"a/b": false, "../../admin/keys": false, "a//b": false, "a/.search": false, "%00": false, "a%0Ab": false, "%7F": false, "..": false, "%2E%2E": false, ".": false, "%FF": false,
+	} {
+		seen := false
+		backend := scimtest.NewMemoryBackend().Backend()
+		backend.Users = looks{backend.Users, func() { seen = true }}
+		gw := openGateway(t, backend, scimgateway.Limits{})
+		for _, method := range []string{"GET", "PUT", "PATCH", "DELETE"} {
+			seen = false
+			body := map[string]string{"PUT": `{"userName":"u"}`, "PATCH": patchHead + `{"op":"replace","path":"title","value":"t"}]}`}[method]
+			if got := call(gw, method, "/hr/Users/"+id, body); got.Code != 404 || seen != reaches {
+				t.Errorf("%s %q: %d, the store was asked: %v; want 404 and %v", method, id, got.Code, seen, reaches)
+			}
+			if method == "GET" {
+				continue
+			}
+			seen = false
+			op := `{"method":"` + method + `","path":"/Users/` + id + `"`
+			if body != "" {
+				op += `,"data":` + body
+			}
+			if got := bulk(t, gw, op+`}`)[0]; fmt.Sprint(got["status"])[0] != '4' || seen != reaches {
+				t.Errorf("bulk %s %q: %v, the store was asked: %v; want an error and %v", method, id, got, seen, reaches)
+			}
+		}
+	}
+}
+
+// looks tells when a store is asked for one resource
+type looks struct {
+	scim.Store[scim.User]
+	asked func()
+}
+
+func (l looks) Get(ctx context.Context, id string, o scim.GetOptions) (*scim.User, error) {
+	l.asked()
+	return l.Store.Get(ctx, id, o)
+}
+
+func (l looks) Delete(ctx context.Context, id string, o scim.DeleteOptions) error {
+	l.asked()
+	return l.Store.Delete(ctx, id, o)
+}
+
 // fixedID is a store whose backend chooses ids that are not URL-safe
 type fixedID struct {
 	scim.Store[scim.User]

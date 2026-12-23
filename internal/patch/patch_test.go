@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -409,7 +410,7 @@ func TestSplitMembers(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		m, err := patch.SplitMembers(ops)
+		m := patch.SplitMembers(ops)
 		var add []string
 		for _, r := range m.Change.Add {
 			add = append(add, r.Value)
@@ -466,15 +467,57 @@ func TestValuesOfAList(t *testing.T) {
 func TestErrorsNameTheOperation(t *testing.T) {
 	ops := `{"op":"replace","value":{"nickName":"a","title":"b"}},{"op":"add","path":"members","value":[{"display":"no value"}]}`
 	o := patch.Options{Type: scim.GroupType(), Quirks: quirk.Tolerant}
-	decoded, err := patch.Decode(body(ops), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := patch.SplitMembers(decoded); err == nil || !strings.Contains(err.Error(), "operation 2:") {
-		t.Errorf("SplitMembers: %v", err)
+	_, err := patch.Decode(body(ops), o)
+	if err == nil || !strings.Contains(err.Error(), "operation 2:") {
+		t.Errorf("Decode: %v", err)
 	}
 	_, err = apply(scim.UserType(), quirk.Tolerant, user(), `{"op":"replace","value":{"nickName":"a","title":"b"}},{"op":"replace","path":"active","value":"nope"}`)
 	if err == nil || !strings.Contains(err.Error(), "operation 2:") {
 		t.Errorf("Apply: %v", err)
+	}
+}
+
+// The resource an operation is applied to stays as it was read: the write
+// loop compares it with the result, and applies the operations again to a
+// newer one. That holds for what is inside it too, and for the operations.
+func TestApplyChangesNeitherTheResourceNorTheOperations(t *testing.T) {
+	const custom = "urn:acme:custom:1.0:User"
+	stored := func() doc.Doc {
+		d := user()
+		d["name"] = map[string]any{"givenName": "Barbara", "familyName": "Jensen"}
+		d[enterprise] = map[string]any{"department": "Sales", "manager": map[string]any{"value": "m1"}}
+		d[custom] = map[string]any{"badge": "red", "site": map[string]any{"floor": "1"}}
+		return d
+	}
+	o := patch.Options{Type: scim.UserType(), Quirks: quirk.Tolerant}
+	for _, ops := range []string{
+		`{"op":"replace","path":"name.givenName","value":"B"}`,
+		`{"op":"add","path":"name","value":{"middleName":"J"}}`,
+		`{"op":"replace","path":"emails[type eq \"work\"].value","value":"n@x"}`,
+		`{"op":"add","path":"emails[type eq \"work\"]","value":{"display":"Work"}}`,
+		`{"op":"add","path":"emails","value":[{"value":"h@x","type":"home","primary":true}]}`,
+		`{"op":"remove","path":"emails[type eq \"work\"].type"}`,
+		`{"op":"replace","path":"` + enterprise + `:department","value":"IT"}`,
+		`{"op":"replace","path":"` + enterprise + `:manager.value","value":"m2"}`,
+		`{"op":"remove","path":"` + enterprise + `:department"}`,
+		`{"op":"add","path":"` + enterprise + `","value":{"division":"D"}}`,
+		`{"op":"replace","path":"` + custom + `:badge","value":"blue"}`,
+		`{"op":"replace","path":"` + custom + `:site.floor","value":"2"}`,
+		`{"op":"add","path":"` + custom + `","value":{"site":{"floor":"3"}}},{"op":"replace","path":"` + custom + `:site.floor","value":"4"}`,
+		`{"op":"remove","path":"` + custom + `:badge"}`,
+	} {
+		decoded, err := patch.Decode(body(ops), o)
+		if err != nil {
+			t.Fatalf("%s: %v", ops, err)
+		}
+		cur := stored()
+		first, err := patch.Apply(cur, decoded, o)
+		if err != nil || !reflect.DeepEqual(cur, stored()) {
+			t.Errorf("%s: %v; the stored resource is now %v", ops, err, cur)
+		}
+		before := first.Clone()
+		if again, err := patch.Apply(stored(), decoded, o); err != nil || !doc.Equal(again, before) || !doc.Equal(first, before) {
+			t.Errorf("%s: applied again: %v (%v), at first: %v", ops, again, err, before)
+		}
 	}
 }

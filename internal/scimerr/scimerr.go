@@ -82,24 +82,38 @@ var table = []struct {
 	{scim.ErrNotFound, 404, "", "Resource not found"},
 }
 
-// Classify is the one rule: the status and scimType come from the kind of
-// the error. Anything without a known kind, including a context deadline,
-// is a 500 with a fixed body.
-//
-// The kind is the Kind of the outermost *scim.Error in the chain, or else
-// the first row of the table that errors.Is matches. The cause inside a
-// *scim.Error is never consulted. Only its Detail reaches the client; the
-// text of the error itself never does.
-func Classify(err error) Response {
+// Is reports whether an error is of a kind, and of none that comes before it
+// in the table. Code that acts on what a store returned asks this and not
+// errors.Is, which would find "not found" in an outage that mentions it.
+func Is(err, kind error) bool {
+	i, _ := find(err)
+	return i >= 0 && table[i].kind == kind
+}
+
+// find returns the row of the table for an error, or -1. The kind is the
+// Kind of the outermost *scim.Error in the chain, or else the first row that
+// errors.Is matches. The cause inside a *scim.Error is never consulted.
+func find(err error) (int, *scim.Error) {
 	var typed *scim.Error
 	kind := err
 	if errors.As(err, &typed) {
 		kind = typed.Kind
 	}
-	for _, row := range table {
-		if !errors.Is(kind, row.kind) {
-			continue
+	for i, row := range table {
+		if errors.Is(kind, row.kind) {
+			return i, typed
 		}
+	}
+	return -1, typed
+}
+
+// Classify is the one rule: the status and scimType come from the kind of
+// the error. Anything without a known kind, including a context deadline,
+// is a 500 with a fixed body. Only the Detail of a *scim.Error reaches the
+// client; the text of the error itself never does.
+func Classify(err error) Response {
+	if i, typed := find(err); i >= 0 {
+		row := table[i]
 		r := Response{Status: row.status, ScimType: row.scimType, Detail: row.detail}
 		if typed != nil {
 			if typed.Detail != "" {

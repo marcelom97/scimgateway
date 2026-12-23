@@ -132,6 +132,33 @@ func TestNeverReturnedValuesSurviveOtherWrites(t *testing.T) {
 	}
 }
 
+// A PUT that leaves an extension out that no schema describes does not know
+// it, and does not clear it. One that names it and has nothing for it does.
+func TestPutAndUnregisteredExtensions(t *testing.T) {
+	const urn = "urn:okta:custom:1.0:user"
+	for sent, kept := range map[string]bool{
+		``: true, `,"` + urn + `":{}`: false, `,"` + urn + `":null`: false, `,"` + urn + `":{"badge":null}`: false, `,"` + strings.ToUpper(urn) + `":null`: false,
+	} {
+		gw := openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{})
+		path := "/hr/Users/" + call(gw, "POST", "/hr/Users", `{"userName":"u","`+urn+`":{"badge":"red"}}`).body["id"].(string)
+		got := call(gw, "PUT", path, `{"userName":"u"`+sent+`}`)
+		if got.Code != 200 || (got.body[urn] != nil) != kept {
+			t.Errorf("PUT with %q: %d %s; want the extension kept: %v", sent, got.Code, got.Body, kept)
+		}
+	}
+}
+
+// A PUT answers with the members that are stored: each once
+func TestPutWithAMemberTwice(t *testing.T) {
+	gw := openGateway(t, sqlish.Open().For("acme"), scimgateway.Limits{})
+	path := "/hr/Groups/" + call(gw, "POST", "/hr/Groups", `{"displayName":"g"}`).body["id"].(string)
+	got := call(gw, "PUT", path, `{"displayName":"g","members":[{"value":"b"},{"value":"b"},{"value":"c"}]}`)
+	members, _ := got.body["members"].([]any)
+	if stored := call(gw, "GET", path, "").body["members"].([]any); got.Code != 200 || len(members) != 2 || len(stored) != 2 {
+		t.Errorf("%d: answered with %v, stored %v", got.Code, members, stored)
+	}
+}
+
 // However a client spells the members attribute, a backend with a member
 // store and one without end up with the same members
 func TestMemberSpellings(t *testing.T) {

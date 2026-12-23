@@ -177,7 +177,47 @@ func Decode(body []byte, o Options) ([]Op, error) {
 		}
 		ops = append(ops, op)
 	}
-	return ops, nil
+	return o.memberLists(ops)
+}
+
+// memberLists reads the values of the operations on the whole member list of
+// a group, once for both kinds of backend: one that keeps the members in the
+// group, and one that is told what to add and remove. A member is known by
+// its value, so one without a value cannot be added, and names nobody to
+// remove. An operation that names nothing a member has does nothing.
+func (o Options) memberLists(ops []Op) ([]Op, error) {
+	out := ops[:0]
+	for _, op := range ops {
+		row, _, known := o.Type.Lookup("", "members", "")
+		p := op.Path
+		if !known || p.Schema != "" || p.Sub != "" || p.Where != nil || !strings.EqualFold(p.Name, row.Name) || doc.Empty(op.Value) {
+			out = append(out, op)
+			continue
+		}
+		sent, isList := op.Value.([]any)
+		if !isList { // one member, without a list around it
+			sent = []any{op.Value}
+		}
+		v, err := o.schema().Value(row, sent, row.Name)
+		if err != nil {
+			return nil, op.failed(err)
+		}
+		list, _ := v.([]any)
+		if doc.Empty(list) {
+			continue
+		}
+		members := []any{}
+		for _, m := range list {
+			if obj, _ := m.(map[string]any); !doc.Empty(obj["value"]) && obj["value"] != "" {
+				members = append(members, m)
+			} else if op.Kind != Remove {
+				return nil, op.failed(scim.Errorf(scim.ErrInvalidValue, "a member needs a value"))
+			}
+		}
+		op.Value = members
+		out = append(out, op)
+	}
+	return out, nil
 }
 
 // clearsHidden reports whether an operation takes away a value that is never
@@ -553,7 +593,8 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 	}
 	row, subRow, _ := t.Lookup(p.Schema, p.Name, p.Sub)
 	whole := p.Where == nil && p.Sub == ""
-	if kind == Remove && !(whole && (row == nil || row.MultiValued) && a.o.Quirks.Has(quirk.RemoveWithValue)) {
+	selects := whole && (row == nil || row.MultiValued) && a.o.Quirks.Has(quirk.RemoveWithValue)
+	if kind == Remove && !selects {
 		value = nil // RFC 7644 gives remove no value; only a list of what to remove means something
 	}
 	gone, sent := cleared(row, value), value

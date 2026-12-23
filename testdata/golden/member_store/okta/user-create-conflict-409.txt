@@ -34,7 +34,7 @@ Location: https://scim.example.com/hr/Users/{id-1}
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-1}",
     "resourceType": "User",
-    "version": "1"
+    "version": "W/\"1\""
   },
   "name": {
     "familyName": "User",

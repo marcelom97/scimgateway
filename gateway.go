@@ -236,7 +236,7 @@ func (g *Gateway) mount(name, path string, shape scim.Shape, fixed *scim.Backend
 	types, caps := service.Types(shape) // the gateway's own frozen copies
 	m := &server.Mount{Name: name, Path: path, Auth: a, Types: types, Caps: caps, Members: shape.Members, Resolve: per.Resolve, AllowNoTenant: per.AllowNoTenant}
 	if fixed != nil {
-		m.Kinds = service.Bind(*fixed, types, caps, name)
+		m.Kinds = service.Bind(*fixed, types, caps, name, "")
 	}
 	if strings.Contains(name, "_") {
 		g.server.Logger.Warn("mount name has an underscore, which Okta does not accept in a base URL", "mount", name)
@@ -333,7 +333,7 @@ func narrowing(base, t *scim.ResourceType) error {
 			}
 			switch {
 			case b == nil:
-				return fmt.Errorf("attribute %s%s is not part of scim.%s; put it in an extension schema", path, a.Name, base0(path, t))
+				return fmt.Errorf("attribute %s%s is not part of scim.%s; put it in an extension schema", path, a.Name, t.Name)
 			case a.Type != b.Type || a.MultiValued != b.MultiValued:
 				return fmt.Errorf("attribute %s%s: the type cannot be changed", path, a.Name)
 			case b.Mutability != scim.ReadWrite && a.Mutability != b.Mutability:
@@ -449,8 +449,6 @@ func defaults(t *scim.ResourceType) error {
 	}
 	return nil
 }
-
-func base0(_ string, t *scim.ResourceType) string { return t.Name }
 
 // ServeHTTP routes /<name>/... to the backend mounted under that name.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {

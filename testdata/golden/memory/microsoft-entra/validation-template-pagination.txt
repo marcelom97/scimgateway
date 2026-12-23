@@ -11,7 +11,7 @@ Location: https://scim.example.com/hr/Users/{id-1}
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-1}",
     "resourceType": "User",
-    "version": "1"
+    "version": "W/\"1\""
   },
   "schemas": [
     "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -32,7 +32,7 @@ Location: https://scim.example.com/hr/Users/{id-2}
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-2}",
     "resourceType": "User",
-    "version": "1"
+    "version": "W/\"1\""
   },
   "schemas": [
     "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -53,7 +53,7 @@ Location: https://scim.example.com/hr/Users/{id-3}
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-3}",
     "resourceType": "User",
-    "version": "1"
+    "version": "W/\"1\""
   },
   "schemas": [
     "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -74,7 +74,7 @@ Location: https://scim.example.com/hr/Users/{id-4}
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-4}",
     "resourceType": "User",
-    "version": "1"
+    "version": "W/\"1\""
   },
   "schemas": [
     "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -95,7 +95,7 @@ Location: https://scim.example.com/hr/Users/{id-5}
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-5}",
     "resourceType": "User",
-    "version": "1"
+    "version": "W/\"1\""
   },
   "schemas": [
     "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -116,7 +116,7 @@ Location: https://scim.example.com/hr/Users/{id-6}
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-6}",
     "resourceType": "User",
-    "version": "1"
+    "version": "W/\"1\""
   },
   "schemas": [
     "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -137,7 +137,7 @@ Location: https://scim.example.com/hr/Users/{id-7}
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-7}",
     "resourceType": "User",
-    "version": "1"
+    "version": "W/\"1\""
   },
   "schemas": [
     "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -158,7 +158,7 @@ Location: https://scim.example.com/hr/Users/{id-8}
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-8}",
     "resourceType": "User",
-    "version": "1"
+    "version": "W/\"1\""
   },
   "schemas": [
     "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -179,7 +179,7 @@ Location: https://scim.example.com/hr/Users/{id-9}
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-9}",
     "resourceType": "User",
-    "version": "1"
+    "version": "W/\"1\""
   },
   "schemas": [
     "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -200,7 +200,7 @@ Location: https://scim.example.com/hr/Users/{id-10}
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-10}",
     "resourceType": "User",
-    "version": "1"
+    "version": "W/\"1\""
   },
   "schemas": [
     "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -221,7 +221,7 @@ Location: https://scim.example.com/hr/Users/{id-11}
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-11}",
     "resourceType": "User",
-    "version": "1"
+    "version": "W/\"1\""
   },
   "schemas": [
     "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -242,7 +242,7 @@ Content-Type: application/scim+json
         "lastModified": "{time}",
         "location": "https://scim.example.com/hr/Users/{id-1}",
         "resourceType": "User",
-        "version": "1"
+        "version": "W/\"1\""
       },
       "schemas": [
         "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -271,7 +271,7 @@ Content-Type: application/scim+json
         "lastModified": "{time}",
         "location": "https://scim.example.com/hr/Users/{id-1}",
         "resourceType": "User",
-        "version": "1"
+        "version": "W/\"1\""
       },
       "schemas": [
         "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -286,7 +286,7 @@ Content-Type: application/scim+json
         "lastModified": "{time}",
         "location": "https://scim.example.com/hr/Users/{id-2}",
         "resourceType": "User",
-        "version": "1"
+        "version": "W/\"1\""
       },
       "schemas": [
         "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -301,7 +301,7 @@ Content-Type: application/scim+json
         "lastModified": "{time}",
         "location": "https://scim.example.com/hr/Users/{id-3}",
         "resourceType": "User",
-        "version": "1"
+        "version": "W/\"1\""
       },
       "schemas": [
         "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -316,7 +316,7 @@ Content-Type: application/scim+json
         "lastModified": "{time}",
         "location": "https://scim.example.com/hr/Users/{id-4}",
         "resourceType": "User",
-        "version": "1"
+        "version": "W/\"1\""
       },
       "schemas": [
         "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -331,7 +331,7 @@ Content-Type: application/scim+json
         "lastModified": "{time}",
         "location": "https://scim.example.com/hr/Users/{id-5}",
         "resourceType": "User",
-        "version": "1"
+        "version": "W/\"1\""
       },
       "schemas": [
         "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -360,7 +360,7 @@ Content-Type: application/scim+json
         "lastModified": "{time}",
         "location": "https://scim.example.com/hr/Users/{id-6}",
         "resourceType": "User",
-        "version": "1"
+        "version": "W/\"1\""
       },
       "schemas": [
         "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -375,7 +375,7 @@ Content-Type: application/scim+json
         "lastModified": "{time}",
         "location": "https://scim.example.com/hr/Users/{id-7}",
         "resourceType": "User",
-        "version": "1"
+        "version": "W/\"1\""
       },
       "schemas": [
         "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -390,7 +390,7 @@ Content-Type: application/scim+json
         "lastModified": "{time}",
         "location": "https://scim.example.com/hr/Users/{id-8}",
         "resourceType": "User",
-        "version": "1"
+        "version": "W/\"1\""
       },
       "schemas": [
         "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -405,7 +405,7 @@ Content-Type: application/scim+json
         "lastModified": "{time}",
         "location": "https://scim.example.com/hr/Users/{id-9}",
         "resourceType": "User",
-        "version": "1"
+        "version": "W/\"1\""
       },
       "schemas": [
         "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -420,7 +420,7 @@ Content-Type: application/scim+json
         "lastModified": "{time}",
         "location": "https://scim.example.com/hr/Users/{id-10}",
         "resourceType": "User",
-        "version": "1"
+        "version": "W/\"1\""
       },
       "schemas": [
         "urn:ietf:params:scim:schemas:core:2.0:User"

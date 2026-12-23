@@ -32,7 +32,7 @@ type MemberOps struct {
 // without a path, which Decode has already made one of the others. In v1
 // every plugin that could not afford to load a large group wrote this
 // function itself.
-func SplitMembers(ops []Op) (MemberOps, error) {
+func SplitMembers(ops []Op) MemberOps {
 	out := MemberOps{Simple: true}
 	f := folder{add: map[string]scim.MemberRef{}, remove: map[string]bool{}}
 	for _, op := range ops {
@@ -54,10 +54,7 @@ func SplitMembers(ops []Op) (MemberOps, error) {
 		case op.Kind == Remove && op.Value == nil:
 			f.replaceAll(nil)
 		default:
-			refs, err := refsOf(op.Value)
-			if err != nil {
-				return out, op.failed(err)
-			}
+			refs := doc.ListToMembers(op.Value) // Decode has read them
 			switch op.Kind {
 			case Add:
 				f.adds(refs)
@@ -73,7 +70,7 @@ func SplitMembers(ops []Op) (MemberOps, error) {
 		}
 	}
 	out.Change = f.change()
-	return out, nil
+	return out
 }
 
 // folder keeps the net change of a sequence of member operations
@@ -124,26 +121,6 @@ func (f *folder) change() scim.MemberChange {
 		}
 	}
 	return c
-}
-
-// refsOf reads the value of a member operation: one member or a list
-func refsOf(v any) ([]scim.MemberRef, error) {
-	if v == nil {
-		return nil, nil
-	}
-	if _, isList := v.([]any); !isList {
-		v = []any{v}
-	}
-	refs := doc.ListToMembers(v)
-	if len(refs) != len(v.([]any)) {
-		return nil, scim.Errorf(scim.ErrInvalidValue, "a member is an object with a value")
-	}
-	for _, r := range refs {
-		if r.Value == "" {
-			return nil, scim.Errorf(scim.ErrInvalidValue, "a member needs a value")
-		}
-	}
-	return refs, nil
 }
 
 // valuesEqual reads a filter made only of value eq "x" terms joined by or

@@ -41,8 +41,9 @@ func NewMemoryBackend() *MemoryBackend {
 		Hide: func(u *scim.User) { u.Password = "" },
 	})
 	b.Groups = memstore.NewTable(memstore.Config[scim.Group]{
-		Head:   func(g *scim.Group) (*string, **scim.Meta) { return &g.ID, &g.Meta },
-		Unique: func(g *scim.Group) string { return strings.ToLower(g.DisplayName) },
+		// No Unique: a directory can hold two groups with one name, and
+		// Entra ID provisions both
+		Head: func(g *scim.Group) (*string, **scim.Meta) { return &g.ID, &g.Meta },
 		Keep: func(stored, next *scim.Group) error {
 			return scim.KeepNeverReturned(b.GroupType, stored.Extensions, &next.Extensions)
 		},

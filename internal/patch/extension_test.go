@@ -131,9 +131,9 @@ func TestSplitMembersSeesTheCoreURN(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		m, err := patch.SplitMembers(ops)
-		if err != nil || !m.Touched || !m.Simple || len(m.Change.Add) != 1 || m.Change.Add[0].Value != "u1" {
-			t.Errorf("%s: %+v (%v), want one member added", name, m, err)
+		m := patch.SplitMembers(ops)
+		if !m.Touched || !m.Simple || len(m.Change.Add) != 1 || m.Change.Add[0].Value != "u1" {
+			t.Errorf("%s: %+v, want one member added", name, m)
 		}
 		if name != "a path" {
 			next, err := patch.Apply(group(), m.Rest, o)

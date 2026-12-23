@@ -13,22 +13,34 @@ import (
 // mergeForPut computes the state a PUT asks for (RFC 7644 section 3.5.1):
 // what the request holds, and of what is stored the part that is not the
 // client's to clear. sent is already normalised: it holds no read-only
-// attribute and nothing the type does not hold. It serves every round of
-// the write loop and is not changed.
-func mergeForPut(cur, sent doc.Doc, t *scim.ResourceType) (doc.Doc, error) {
+// attribute and nothing the type does not hold. body is the request as it
+// was decoded. Both serve every round of the write loop and are not changed.
+func mergeForPut(cur, sent doc.Doc, body map[string]any, t *scim.ResourceType) (doc.Doc, error) {
 	next := make(doc.Doc, len(sent))
 	for key, v := range sent {
 		next[key] = v
 	}
 	// Extension data the client did not send and the type does not register
 	// is the backend's or another client's: a PUT from a client that does
-	// not know an extension does not clear it.
+	// not know an extension does not clear it. One that names it and sends
+	// nothing for it does.
 	for key, v := range cur {
-		if _, sentIt := next[key]; !sentIt && isURN(key) && t.SchemaFor(key) == nil {
+		if !names(body, key) && isURN(key) && t.SchemaFor(key) == nil {
 			next[key] = v
 		}
 	}
 	return next, settle(cur, next, t)
+}
+
+// names reports whether an object has a member of this name, in any case and
+// also when its value is null
+func names(obj map[string]any, name string) bool {
+	for key := range obj {
+		if strings.EqualFold(key, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // settle puts back into next, the state a request asks for, what a client

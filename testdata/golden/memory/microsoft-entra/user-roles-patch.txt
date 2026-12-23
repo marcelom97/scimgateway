@@ -13,7 +13,7 @@ Location: https://scim.example.com/hr/Users/{id-1}
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-1}",
     "resourceType": "User",
-    "version": "1"
+    "version": "W/\"1\""
   },
   "roles": [
     {
@@ -42,7 +42,7 @@ ETag: W/"2"
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-1}",
     "resourceType": "User",
-    "version": "2"
+    "version": "W/\"2\""
   },
   "roles": [
     {
@@ -77,7 +77,7 @@ ETag: W/"3"
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-1}",
     "resourceType": "User",
-    "version": "3"
+    "version": "W/\"3\""
   },
   "roles": [
     {
@@ -111,7 +111,7 @@ ETag: W/"3"
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-1}",
     "resourceType": "User",
-    "version": "3"
+    "version": "W/\"3\""
   },
   "roles": [
     {

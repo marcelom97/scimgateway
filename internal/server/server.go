@@ -81,10 +81,6 @@ const (
 	contentType  = "application/scim+json"
 )
 
-// Reserved are the path segments under a mount that are not resource
-// types. No resource type may use one as its endpoint.
-var Reserved = map[string]bool{"ServiceProviderConfig": true, "ResourceTypes": true, "Schemas": true, "Bulk": true, ".search": true, "Me": true}
-
 var discovery = map[string]bool{"ServiceProviderConfig": true, "ResourceTypes": true, "Schemas": true}
 
 // Serve answers one request to a mount. rest is the escaped path after the
@@ -159,9 +155,9 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 		s.fail(w, r, m, scim.Errorf(scim.ErrNotFound, "no such endpoint"))
 		return
 	}
-	id, err := url.PathUnescape(escapedID)
+	id, err := service.ParseID(escapedID)
 	if err != nil {
-		s.fail(w, r, m, scim.Errorf(scim.ErrNotFound, "no such resource"))
+		s.fail(w, r, m, err)
 		return
 	}
 	location := s.BaseURL + m.Path + k.Type.Endpoint + "/"
@@ -286,11 +282,7 @@ func (s *Server) kindsFor(ctx context.Context, m *Mount, caller auth.Principal) 
 	if shape.Members != m.Members {
 		return nil, scimerr.Contract("mount %q: the resolved backend's member store differs from the declared shape", m.Name)
 	}
-	scope := m.Name + "\x00" + caller.Tenant
-	if caller.Tenant == "" { // AllowNoTenant: the subject is all that tells callers apart
-		scope += "\x00" + caller.Subject
-	}
-	return service.Bind(backend, m.Types, m.Caps, scope), nil
+	return service.Bind(backend, m.Types, m.Caps, m.Name, caller.Tenant), nil
 }
 
 // limitBody gives the client BodyReadTimeout from now to send the body. It
@@ -603,7 +595,8 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request, m *Mount, status i
 }
 
 // stamp builds the representation of a resource: what the gateway sets
-// (meta.resourceType, meta.location, every $ref), and of the rest what the
+// (meta.resourceType, meta.location, every $ref, and meta.version as the
+// ETag, which RFC 7643 section 3.1 says it is), and of the rest what the
 // selection keeps. Nothing that is never returned can be in d: the boundary
 // to the store removed it.
 func (s *Server) stamp(d doc.Doc, m *Mount, t *scim.ResourceType, location string, want selection) map[string]any {
@@ -619,6 +612,9 @@ func (s *Server) stamp(d doc.Doc, m *Mount, t *scim.ResourceType, location strin
 		for k, v := range stored {
 			meta[k] = v
 		}
+	}
+	if version := d.Version(); version != "" {
+		meta["version"] = etag(version)
 	}
 	meta["resourceType"] = t.Name
 	meta["location"] = location

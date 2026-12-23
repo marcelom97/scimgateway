@@ -47,6 +47,10 @@ import (
 // one plain value, alone or in an object that is not in a list; a schema
 // that says otherwise cannot be mounted.
 //
+// A filter cannot ask for such a value. It can ask for the extension that
+// holds it: "urn:example:User pr" may find a user who has nothing else in
+// that extension. The value itself stays unknown.
+//
 // # Versions
 //
 // Every resource a store returns carries [Meta.Version], unless the store
@@ -72,11 +76,16 @@ import (
 // Methods are called from many goroutines. The context is the request's and
 // is the same for every call one request makes. Within one process the
 // gateway runs the read-modify-write of one resource one request at a time,
-// as long as a request takes no more than a tenth of Limits.WriteTimeout;
+// as long as a request takes no more than half of Limits.WriteTimeout;
 // the store's version check is what protects a slower one, and all of them
 // across processes.
 type Store[T any] interface {
 	// Get returns the resource with this id, or ErrNotFound.
+	//
+	// An id, here and below, is what the client put into the URL. The
+	// gateway passes on only what could be one: text without control
+	// characters that is not "." or "..". It can hold a slash or a quote:
+	// escape it in a URL, and pass it to a database as a parameter.
 	//
 	// o.Attributes says what the caller needs. A store may leave out the
 	// rest, to skip what is costly to read, such as the members of a group.
@@ -179,7 +188,8 @@ type Capabilities struct {
 	// writer wins and a concurrent change can be lost. Inside the process
 	// the writes of one resource wait for each other, without a time limit
 	// for the one that is running: when a call to the store hangs, the
-	// others answer 429 after Limits.WriteTimeout. A store that returns
+	// others answer 429 after Limits.WriteTimeout. That holds across the
+	// mounts of one Gateway, not across two Gateways. A store that returns
 	// no version without declaring this gets 500 for every PATCH and PUT.
 	NoVersions bool
 }

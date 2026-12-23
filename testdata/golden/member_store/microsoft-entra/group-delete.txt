@@ -12,7 +12,7 @@ Location: https://scim.example.com/hr/Groups/{id-1}
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Groups/{id-1}",
     "resourceType": "Group",
-    "version": "1"
+    "version": "W/\"1\""
   },
   "schemas": [
     "urn:ietf:params:scim:schemas:core:2.0:Group"

@@ -55,8 +55,8 @@ type userRow struct {
 
 type groupRow struct {
 	tenant, id  string
-	displayName string // UNIQUE (tenant_id, lower(display_name))
-	externalID  string
+	displayName string // not unique: Entra ID provisions groups that share a name
+	externalID  string // UNIQUE (tenant_id, external_id) WHERE external_id <> ''
 	version     int64
 	created     time.Time
 	updated     time.Time
@@ -420,9 +420,9 @@ func (g groups) List(_ context.Context, q scim.Query) (scim.Page[scim.Group], er
 	return inmem.List(all, q)
 }
 
-func (g groups) taken(name, id string) bool {
+func (g groups) taken(externalID, id string) bool {
 	for _, row := range g.groups {
-		if row.tenant == g.tenant && row.id != id && strings.EqualFold(row.displayName, name) {
+		if row.tenant == g.tenant && row.id != id && externalID != "" && row.externalID == externalID {
 			return true
 		}
 	}
@@ -450,8 +450,8 @@ func (g groups) Create(_ context.Context, group *scim.Group) (*scim.Group, error
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.stats.Transactions++
-	if g.taken(group.DisplayName, "") {
-		return nil, scim.Errorf(scim.ErrUniqueness, "displayName is already in use")
+	if g.taken(group.ExternalID, "") {
+		return nil, scim.Errorf(scim.ErrUniqueness, "externalId is already in use")
 	}
 	now := time.Now().UTC()
 	row := &groupRow{tenant: g.tenant, id: newID(), version: 1, created: now, updated: now}
@@ -483,7 +483,7 @@ func (g groups) Replace(_ context.Context, id string, group *scim.Group, o scim.
 
 // check is the WHERE clause of the UPDATE of a group row, shared by Replace
 // and ChangeMembers: the row exists, has the expected version, and the new
-// name is free. It writes nothing, so a refusal has no effect.
+// external id is free. It writes nothing, so a refusal has no effect.
 func (g groups) check(id string, attributes *scim.Group, expected string) (*groupRow, error) {
 	row, ok := g.groups[g.key(id)]
 	switch {
@@ -491,8 +491,8 @@ func (g groups) check(id string, attributes *scim.Group, expected string) (*grou
 		return nil, scim.ErrNotFound
 	case stale(expected, row.version):
 		return nil, scim.ErrVersionMismatch
-	case attributes != nil && g.taken(attributes.DisplayName, id):
-		return nil, scim.Errorf(scim.ErrUniqueness, "displayName is already in use")
+	case attributes != nil && g.taken(attributes.ExternalID, id):
+		return nil, scim.Errorf(scim.ErrUniqueness, "externalId is already in use")
 	}
 	g.stats.GroupRowsRead++
 	return row, nil

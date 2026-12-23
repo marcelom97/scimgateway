@@ -89,9 +89,7 @@ func BenchmarkMemberStore_SplitAddOneMember(b *testing.B) {
 	ops, _ := decode(b, `{"op":"add","path":"members","value":[{"value":"new"}]}`)
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := patch.SplitMembers(ops); err != nil {
-			b.Fatal(err)
-		}
+		_ = patch.SplitMembers(ops)
 	}
 }
 

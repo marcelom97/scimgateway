@@ -179,21 +179,21 @@ func TestLargeGroupCost(t *testing.T) {
 	}
 }
 
-// TestRenameAndMembersAreOneWrite: a PATCH that renames a group and adds
-// a member is one atomic call to the member store. When the name is taken,
-// the member is not added either (RFC 7644 section 3.5.2: a PATCH is
-// atomic). With two store calls, one for the name and one for the members,
-// the second could fail after the first was stored.
-func TestRenameAndMembersAreOneWrite(t *testing.T) {
+// TestAttributesAndMembersAreOneWrite: a PATCH that changes attributes of a
+// group and adds a member is one atomic call to the member store. When the
+// external id is taken, the member is not added either (RFC 7644 section
+// 3.5.2: a PATCH is atomic). With two store calls, one for the attributes
+// and one for the members, the second could fail after the first was stored.
+func TestAttributesAndMembersAreOneWrite(t *testing.T) {
 	store := sqlish.Open()
 	h := gateway(t, store)
 	group := largeGroup(t, store, 3)
-	if _, err := store.For("acme").Groups.Create(context.Background(), &scim.Group{DisplayName: "Taken"}); err != nil {
+	if _, err := store.For("acme").Groups.Create(context.Background(), &scim.Group{DisplayName: "Everyone", ExternalID: "taken"}); err != nil {
 		t.Fatal(err)
 	}
 	body := `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[
 		{"op":"add","path":"members","value":[{"value":"new-1"}]},
-		{"op":"replace","path":"displayName","value":"Taken"}]}`
+		{"op":"replace","value":{"displayName":"New","externalId":"taken"}}]}`
 	got := do(t, h, "token-acme", "PATCH", "/scim/Groups/"+group.ID, body)
 	if got.status != 409 {
 		t.Fatalf("status %d, want 409", got.status)

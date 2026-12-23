@@ -27,7 +27,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/marcelom97/scimgateway/v2/internal/patch"
@@ -138,8 +137,8 @@ func (x *run) one(ctx context.Context, op Operation) Result {
 			k = candidate
 		}
 	}
-	id, err := url.PathUnescape(segment)
-	named := k != nil && err == nil && !strings.Contains(segment, "/")
+	id, err := service.ParseID(segment)
+	named := k != nil && err == nil
 	switch method {
 	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 	default:

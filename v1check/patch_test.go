@@ -121,10 +121,10 @@ var patchRules = map[string]func(c change) bool{
 	"null takes away an extension, also in an add": func(c change) bool {
 		return c.v1.refused("invalidValue") && c.v2.ok() && c.value == `{"`+enterprise+`":null}` && c.v2.body[enterprise] == nil
 	},
-	// v1 made a value of the filter alone: an e-mail address with a type and
-	// no address
+	// v1 made a value of the filter alone, an e-mail address with a type and
+	// no address, and a member without a value
 	"nothing to put creates nothing": func(c change) bool {
-		return c.bothOK() && strings.Contains(c.path+c.value, " eq ") && (c.value == "{}" || strings.Contains(c.value, "null")) && reflect.DeepEqual(c.before, c.v2.body)
+		return c.bothOK() && (strings.Contains(c.path+c.value, " eq ") || c.path == "members") && (c.value == "{}" || strings.Contains(c.value, "null")) && reflect.DeepEqual(c.before, c.v2.body)
 	},
 }
 

@@ -12,7 +12,7 @@ Location: https://scim.example.com/hr/Groups/{id-1}
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Groups/{id-1}",
     "resourceType": "Group",
-    "version": "1"
+    "version": "W/\"1\""
   },
   "schemas": [
     "urn:ietf:params:scim:schemas:core:2.0:Group"
@@ -40,7 +40,7 @@ Location: https://scim.example.com/hr/Users/{id-2}
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-2}",
     "resourceType": "User",
-    "version": "1"
+    "version": "W/\"1\""
   },
   "name": {
     "familyName": "familyName",
@@ -72,7 +72,7 @@ ETag: W/"2"
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Groups/{id-1}",
     "resourceType": "Group",
-    "version": "2"
+    "version": "W/\"2\""
   },
   "schemas": [
     "urn:ietf:params:scim:schemas:core:2.0:Group"
@@ -98,7 +98,7 @@ ETag: W/"2"
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Groups/{id-1}",
     "resourceType": "Group",
-    "version": "2"
+    "version": "W/\"2\""
   },
   "schemas": [
     "urn:ietf:params:scim:schemas:core:2.0:Group"

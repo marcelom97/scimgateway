@@ -19,7 +19,7 @@ Location: https://scim.example.com/hr/Users/{id-1}
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-1}",
     "resourceType": "User",
-    "version": "1"
+    "version": "W/\"1\""
   },
   "name": {
     "familyName": "familyName",
@@ -52,7 +52,7 @@ ETag: W/"2"
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-1}",
     "resourceType": "User",
-    "version": "2"
+    "version": "W/\"2\""
   },
   "name": {
     "familyName": "familyName",
@@ -85,7 +85,7 @@ ETag: W/"2"
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-1}",
     "resourceType": "User",
-    "version": "2"
+    "version": "W/\"2\""
   },
   "name": {
     "familyName": "familyName",
@@ -118,7 +118,7 @@ ETag: W/"2"
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-1}",
     "resourceType": "User",
-    "version": "2"
+    "version": "W/\"2\""
   },
   "name": {
     "familyName": "familyName",
@@ -151,7 +151,7 @@ ETag: W/"2"
     "lastModified": "{time}",
     "location": "https://scim.example.com/hr/Users/{id-1}",
     "resourceType": "User",
-    "version": "2"
+    "version": "W/\"2\""
   },
   "name": {
     "familyName": "familyName",

@@ -1,7 +1,6 @@
 package service
 
 import (
-	"net/url"
 	"strings"
 
 	"github.com/marcelom97/scimgateway/v2/internal/doc"
@@ -32,6 +31,8 @@ func undescribed(p scim.AttrPath) bool {
 //     extension URNs meet means "has data for one of these", which the store
 //     can answer. An extension nobody registered is only found by eq.
 //   - meta.location eq <url> names one id.
+//   - meta.version is compared with what the store keeps, which is what
+//     stands between the quotes of the ETag that a client was shown.
 //   - An attribute no schema describes has no value: the condition is what
 //     it is for a resource without the attribute, a constant. The same holds
 //     inside a value filter, for a sub-attribute of the element.
@@ -121,6 +122,12 @@ func foldOwned(f scim.Filter, t *scim.ResourceType, location string) (rest scim.
 			return constant(eval.Match(x, doc.Doc{}))
 		}
 		value, isString := x.Value.(string)
+		if isString && x.Path.Schema == "" && strings.EqualFold(x.Path.Name, "meta") && strings.EqualFold(x.Path.Sub, "version") {
+			if tag, weak := strings.CutPrefix(value, `W/"`); weak {
+				x.Value = strings.TrimSuffix(tag, `"`)
+			}
+			return x, false, false
+		}
 		switch owned(x.Path) {
 		case "resourceType":
 			return constant(isString && text(x.Op, t.Name, value))
@@ -151,7 +158,7 @@ func foldOwned(f scim.Filter, t *scim.ResourceType, location string) (rest scim.
 			}
 			return has, false, has == nil
 		case "location":
-			id, err := url.PathUnescape(strings.TrimPrefix(value, location))
+			id, err := ParseID(strings.TrimPrefix(value, location))
 			if !isString || x.Op != scim.OpEq || !strings.HasPrefix(value, location) || err != nil || id == "" {
 				return constant(false)
 			}

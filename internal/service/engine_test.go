@@ -283,3 +283,36 @@ func TestTheEngineIsGeneric(t *testing.T) {
 		t.Errorf("list: %d (%v); serialNumber compares with case, ports is an integer", page.Total, err)
 	}
 }
+
+// pages is a store whose List returns what it is told to
+type pages struct {
+	scim.Store[scim.User]
+	page scim.Page[scim.User]
+}
+
+func (p pages) List(context.Context, scim.Query) (scim.Page[scim.User], error) { return p.page, nil }
+
+// A page that contradicts itself is a bug of the backend, and a 500: a
+// client that pages by it would skip users, or never come to an end.
+func TestAPageMustAddUp(t *testing.T) {
+	one := func(id string) *scim.User {
+		return &scim.User{ID: id, UserName: id, Meta: &scim.Meta{Version: "1"}}
+	}
+	svc := service.New(service.Options{})
+	for name, c := range map[string]struct {
+		page scim.Page[scim.User]
+		ok   bool
+	}{
+		"right":                  {scim.Page[scim.User]{Total: 5, Resources: []*scim.User{one("a"), one("b")}}, true},
+		"more than was asked":    {scim.Page[scim.User]{Total: 5, Resources: []*scim.User{one("a"), one("b"), one("c")}}, false},
+		"more than there are":    {scim.Page[scim.User]{Total: 1, Resources: []*scim.User{one("a"), one("b")}}, false},
+		"less than none":         {scim.Page[scim.User]{Total: -1}, false},
+		"a resource that is nil": {scim.Page[scim.User]{Total: 2, Resources: []*scim.User{one("a"), nil}}, false},
+	} {
+		k := service.Kinds(scim.Backend{Users: pages{scimtest.NewMemoryBackend().Users, c.page}}, "test")[0]
+		_, err := svc.List(context.Background(), k, service.ListRequest{Count: 2, HasCount: true})
+		if (err == nil) != c.ok || err != nil && !errors.Is(err, scimerr.ErrContract) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
