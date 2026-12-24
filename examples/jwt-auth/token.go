@@ -79,7 +79,8 @@ var entraIssuer = regexp.MustCompile(`^https://login\.microsoftonline\.com/([0-9
 // Entra is the trust in one customer's Entra ID, in Microsoft's public cloud.
 // The portal shows the customer the three values, and the address of the keys.
 // Do not ask for that address: this server fetches it, and a customer could
-// name one inside your network. It follows from the issuer.
+// name one inside your network. It follows from the issuer. Make the trust of
+// a client once and keep it: it remembers the keys that it fetched.
 func Entra(issuer, audience, authorizedParty string) (*Trust, error) {
 	issuer = strings.ToLower(issuer)
 	tenant := entraIssuer.FindStringSubmatch(issuer)
@@ -216,37 +217,45 @@ func (e *tokenEndpoint) client(r *http.Request) (string, Client, *failure) {
 		id, secret = name, pass
 	}
 
-	c := e.clients[id] // the zero Client of an unknown id has no way in
+	c, known := e.clients[id]  // the zero Client of an unknown id has no way in
+	who := "an unknown client" // not the id: some send their secret in its place
+	if known {
+		who = fmt.Sprintf("client %q", id)
+	}
 	if assertion != "" {
 		if c.Trust == nil || r.PostForm.Get("client_assertion_type") != assertionType {
-			return refused(fmt.Errorf("client %q has no trust, or sent another type of assertion", id))
+			return refused(fmt.Errorf("%s: it has no trust, or sent another type of assertion", who))
 		}
-		switch err := c.Trust.verify(r.Context(), assertion); {
+		used, err := c.Trust.verify(r.Context(), assertion)
+		switch {
 		case errors.Is(err, scim.ErrUnavailable):
 			return "", Client{}, &failure{http.StatusServiceUnavailable, "temporarily_unavailable", "The keys of the identity provider cannot be fetched", err}
 		case err != nil:
-			return refused(fmt.Errorf("client %q: %w", id, err))
+			return refused(fmt.Errorf("%s: %w", who, err))
 		}
+		// The same id twice is an assertion that was used twice
+		e.logger.InfoContext(r.Context(), "assertion accepted", "client", id, "assertion", used)
 		return id, c, nil
 	}
 	hash := sha256.Sum256([]byte(secret))
 	if subtle.ConstantTimeCompare(hash[:], c.SecretHash[:]) != 1 {
-		return refused(fmt.Errorf("client %q: unknown, or a wrong secret", id))
+		return refused(fmt.Errorf("%s: a wrong secret", who))
 	}
 	if !time.Now().Before(c.SecretExpires) {
-		return refused(fmt.Errorf("client %q: its secret expired on %s", id, c.SecretExpires.Format(time.DateOnly)))
+		return refused(fmt.Errorf("%s: its secret expired on %s", who, c.SecretExpires.Format(time.DateOnly)))
 	}
 	return id, c, nil
 }
 
-// verify checks a JWT that stands in place of a secret
-func (t *Trust) verify(ctx context.Context, assertion string) error {
+// verify checks a JWT that stands in place of a secret, and returns its id
+func (t *Trust) verify(ctx context.Context, assertion string) (string, error) {
 	if err := t.check(); err != nil {
-		return err
+		return "", err
 	}
 	var c struct {
 		jwt.RegisteredClaims
 		AuthorizedParty string `json:"azp"`
+		TokenID         string `json:"uti"` // Entra ID has this and no jti
 	}
 	_, err := jwt.NewParser(
 		// Which of these it is, is up to the key: each takes its own type alone
@@ -261,15 +270,15 @@ func (t *Trust) verify(ctx context.Context, assertion string) error {
 		return t.Keys.Key(ctx, kid)
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
 	if c.AuthorizedParty != t.AuthorizedParty {
-		return fmt.Errorf("the authorized party is %q", c.AuthorizedParty)
+		return "", fmt.Errorf("the authorized party is %q", c.AuthorizedParty)
 	}
 	if c.IssuedAt == nil || c.ExpiresAt.Sub(c.IssuedAt.Time) > assertionLife {
-		return errors.New("it is good for too long, or does not say since when")
+		return "", errors.New("it is good for too long, or does not say since when")
 	}
-	return nil
+	return c.TokenID, nil
 }
 
 func (e *tokenEndpoint) refuse(w http.ResponseWriter, r *http.Request, f *failure) {

@@ -179,6 +179,7 @@ func TestClientSecret(t *testing.T) {
 		"a secret and an assertion": {with(url.Values{"client_assertion": {"x.y.z"}}), []func(*http.Request){encoded}, 400, "invalid_request"},
 		"not encoded":               {grant, []func(*http.Request){basic("okta", "S3cr3t%ZZtail")}, 401, "invalid_client"},
 		"a broken form":             {grant, []func(*http.Request){func(r *http.Request) { r.Body = io.NopCloser(strings.NewReader("client_secret=S3cr3t%ZZtail")) }}, 400, "invalid_request"},
+		"the secret as the id":      {with(url.Values{"client_id": {"swapped"}, "client_secret": {"okta"}}), nil, 401, "invalid_client"},
 		"a wrong secret, logged":    {with(url.Values{"client_id": {"okta"}, "client_secret": {"S3cr3t-guess"}}), nil, 401, "invalid_client"},
 		"twice":                     {with(url.Values{"client_id": {"okta", "okta"}, "client_secret": {theSecret}}), nil, 400, "invalid_request"},
 		"no grant type":             {url.Values{}, []func(*http.Request){encoded}, 400, "invalid_request"},
@@ -205,7 +206,7 @@ func TestClientSecret(t *testing.T) {
 		t.Error("the answer says which clients exist")
 	}
 	got := post(h, grant, encoded)
-	for _, secret := range []string{"a secret", url.QueryEscape(theSecret), "S3cr3t", "%ZZ", got.body["access_token"].(string)} {
+	for _, secret := range []string{"a secret", "swapped", url.QueryEscape(theSecret), "S3cr3t", "%ZZ", got.body["access_token"].(string)} {
 		if strings.Contains(logs.String(), secret) {
 			t.Errorf("%.20q is in the log", secret)
 		}
@@ -213,9 +214,9 @@ func TestClientSecret(t *testing.T) {
 	if !strings.Contains(logs.String(), "more than one kind") {
 		t.Error("the operator does not learn what was wrong with a request")
 	}
-	var c jwt.RegisteredClaims
+	var c claims
 	token, _, err := jwt.NewParser().ParseUnverified(got.body["access_token"].(string), &c)
-	if err != nil || c.ExpiresAt.Sub(c.IssuedAt.Time) != time.Hour || c.ID == "" || token.Header["typ"] != "at+jwt" {
+	if err != nil || c.ExpiresAt.Sub(c.IssuedAt.Time) != time.Hour || c.ID == "" || c.ClientID != "okta" || token.Header["typ"] != "at+jwt" {
 		t.Errorf("%+v, %v", c, err)
 	}
 	if got.body["token_type"] != "Bearer" || got.body["expires_in"] != float64(3600) {
@@ -252,7 +253,7 @@ func TestAssertion(t *testing.T) {
 	public := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
 	in := func(d time.Duration) int64 { return time.Now().Add(d).Unix() }
 	with := func(changes jwt.MapClaims) jwt.MapClaims {
-		c := jwt.MapClaims{"iss": "https://login.example.net/t1/v2.0", "aud": "workload-app", "azp": "provisioning-app", "iat": in(0), "nbf": in(0), "exp": in(time.Hour)}
+		c := jwt.MapClaims{"iss": "https://login.example.net/t1/v2.0", "aud": "workload-app", "azp": "provisioning-app", "uti": "id-of-the-assertion", "iat": in(0), "nbf": in(0), "exp": in(time.Hour)}
 		maps.Copy(c, changes)
 		maps.DeleteFunc(c, func(_ string, v any) bool { return v == nil })
 		return c
@@ -299,8 +300,12 @@ func TestAssertion(t *testing.T) {
 	if strings.Contains(logs.String(), good) || strings.Contains(logs.String(), good[strings.LastIndex(good, "."):]) {
 		t.Error("an assertion is in the log")
 	}
+	// What each was used for can be found by its id, also a second time
+	if n := strings.Count(logs.String(), "assertion=id-of-the-assertion"); n < 2 {
+		t.Errorf("%d accepted assertions are in the log with their id", n)
+	}
 	// A trust that did not come through NewTokenEndpoint turns no check off
-	if err := (&Trust{Audience: "workload-app", AuthorizedParty: "provisioning-app", Keys: p.keySet()}).verify(context.Background(), good); err == nil {
+	if _, err := (&Trust{Audience: "workload-app", AuthorizedParty: "provisioning-app", Keys: p.keySet()}).verify(context.Background(), good); err == nil {
 		t.Error("a trust without an issuer trusts everybody")
 	}
 }
@@ -309,12 +314,13 @@ func TestKeySet(t *testing.T) {
 	first, second := newRSA(t, 2048), newRSA(t, 2048)
 	weak := rsaJWK("weak", &rsa.PublicKey{N: new(big.Int).Lsh(big.NewInt(1), 1023), E: 65537})
 	huge := rsaJWK("huge", &rsa.PublicKey{N: new(big.Int).Lsh(big.NewInt(1), 100_000), E: 65537})
+	exponent := rsaJWK("exponent", &rsa.PublicKey{N: first.N, E: 1<<33 + 1})
 	odd := map[string]string{"kid": "two", "kty": "EC"} // a key this code cannot use
 	synctest.Test(t, func(t *testing.T) {
 		p := &provider{}
 		encrypts := rsaJWK("enc", &first.PublicKey)
 		encrypts["use"] = "enc"
-		p.set(false, rsaJWK("one", &first.PublicKey), weak, huge, encrypts, map[string]string{"kid": "odd", "kty": "EC"}, map[string]string{"kid": "bad", "kty": "RSA", "n": "%", "e": "AQAB"})
+		p.set(false, rsaJWK("one", &first.PublicKey), weak, huge, exponent, encrypts, map[string]string{"kid": "odd", "kty": "EC"}, map[string]string{"kid": "bad", "kty": "RSA", "n": "%", "e": "AQAB"})
 		s := p.keySet()
 		is := func(when, kid string, want *rsa.PublicKey, kind error) {
 			t.Helper()
@@ -340,7 +346,7 @@ func TestKeySet(t *testing.T) {
 		for range 5 {
 			is("not asked again", "invented", nil, scim.ErrUnavailable) // nobody knows
 		}
-		for _, kid := range []string{"weak", "huge", "enc", "odd", "bad", ""} {
+		for _, kid := range []string{"weak", "huge", "exponent", "enc", "odd", "bad", ""} {
 			time.Sleep(2 * time.Minute)
 			is("no key to use", kid, nil, nil)
 		}
@@ -401,31 +407,35 @@ func TestKeySet(t *testing.T) {
 }
 
 // Whoever uses a key that is known does not wait for a slow provider that
-// somebody else's invented key id made us ask
+// somebody else's invented key id made us ask. This one runs in real time: a
+// wait for a lock would stop the clock of synctest.
 func TestAKnownKeyDoesNotWait(t *testing.T) {
 	key := newRSA(t, 2048)
-	synctest.Test(t, func(t *testing.T) {
-		p := &provider{}
-		p.set(false, rsaJWK("one", &key.PublicKey))
-		s := p.keySet()
-		if _, err := s.Key(context.Background(), "one"); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(2 * time.Minute)
-		p.slow = 5 * time.Second
-		go func() { _, _ = s.Key(context.Background(), "invented") }()
-		synctest.Wait()
-		before := time.Now()
-		if _, err := s.Key(context.Background(), "one"); err != nil || time.Since(before) > 0 {
-			t.Errorf("waited %s, %v", time.Since(before), err)
-		}
-		time.Sleep(time.Minute)
+	p := &provider{}
+	p.set(false, rsaJWK("one", &key.PublicKey))
+	s := p.keySet()
+	if _, err := s.Key(context.Background(), "one"); err != nil {
+		t.Fatal(err)
+	}
+	p.slow, s.tried = time.Second, time.Time{}
+	var other sync.WaitGroup
+	other.Go(func() { _, _ = s.Key(context.Background(), "invented") })
+	time.Sleep(50 * time.Millisecond) // the other one is asking by now
+	before := time.Now()
+	if _, err := s.Key(context.Background(), "one"); err != nil || time.Since(before) > 500*time.Millisecond {
+		t.Errorf("waited %s, %v", time.Since(before), err)
+	}
+	other.Wait()
+	if p.asked != 2 {
+		t.Errorf("asked %d times: nobody else was asking", p.asked)
+	}
+}
 
-		// A provider that never answers is given up
-		p.slow = time.Hour
-		time.Sleep(2 * time.Minute)
-		before = time.Now()
-		if _, err := s.Key(context.Background(), "invented"); !errors.Is(err, scim.ErrUnavailable) || time.Since(before) > 10*time.Second {
+func TestAProviderThatNeverAnswers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &provider{slow: time.Hour}
+		before := time.Now()
+		if _, err := p.keySet().Key(context.Background(), "one"); !errors.Is(err, scim.ErrUnavailable) || time.Since(before) > 10*time.Second {
 			t.Errorf("waited %s, %v", time.Since(before), err)
 		}
 	})
@@ -434,18 +444,15 @@ func TestAKnownKeyDoesNotWait(t *testing.T) {
 // The client that made the request goes away: the keys are fetched for all
 func TestAKeySetIsFetchedForAll(t *testing.T) {
 	key := newRSA(t, 2048)
-	p := &provider{}
+	p := &provider{slow: 50 * time.Millisecond}
 	p.set(false, rsaJWK("one", &key.PublicKey))
 	s := p.keySet()
 	gone, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := s.Key(gone, "one"); err != nil {
-		t.Error(err)
-	}
 	var all sync.WaitGroup
 	for range 20 {
 		all.Go(func() {
-			if _, err := s.Key(context.Background(), "one"); err != nil {
+			if _, err := s.Key(gone, "one"); err != nil {
 				t.Error(err)
 			}
 		})
