@@ -79,6 +79,22 @@ import (
 // that is a mismatch, not an error. So compare as text, as in WHERE
 // version::text = $2, where a number would have to be parsed first.
 //
+// # Reads after writes
+//
+// Get sees every write that is done: once Create, Replace, Delete or
+// ChangeMembers has returned, on any replica of the program, a Get returns
+// that state or a later one. The gateway decides from a Get whether a PATCH
+// changes anything. From a stale one it can decide that a user is disabled
+// already, write nothing and answer 200, and the user stays active. So Get
+// reads from where the store writes, not from a cache or a read replica.
+//
+// Get returns one state: its version is never newer than the content beside
+// it. A store that reads the version and the content in two steps reads the
+// version first.
+//
+// List may lag behind, as an index or a read replica does. The gateway
+// decides nothing from it; a client may see an old answer.
+//
 // # Concurrency
 //
 // Methods are called from many goroutines. The context is the request's and
@@ -88,7 +104,8 @@ import (
 // the store's version check is what protects a slower one, and all of them
 // across processes.
 type Store[T any] interface {
-	// Get returns the resource with this id, or ErrNotFound.
+	// Get returns the resource with this id as it is after every write that
+	// is done, or ErrNotFound.
 	//
 	// An id, here and below, is what the client put into the URL. The
 	// gateway passes on only what could be one: text without control

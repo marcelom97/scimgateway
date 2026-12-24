@@ -49,9 +49,10 @@ type config struct {
 	fixtures   bool
 }
 
-// Settle makes the kit call wait after every write and before the read
-// that follows, for a backend whose reads lag behind its writes. Such a
-// backend is not broken; v1's kit could not be told about it.
+// Settle makes the kit call wait before every List that has to see an earlier
+// write, for a backend that lists from an index or a replica that lags. Only
+// List may lag: a Get that does not see a write that is done breaks the
+// contract, and there is no option for it.
 func Settle(wait func()) Option { return func(c *config) { c.settle = wait } }
 
 // VerifyPassword gives the kit a way to try a user's password, as a
@@ -137,7 +138,9 @@ func Check(newBackend func() scim.Backend, opts ...Option) []Finding {
 	var out []Finding
 	if b.Users != nil {
 		s := userSubject(b)
-		out = append(out, checkStore(c, s)...)
+		if out = append(out, checkStore(c, s)...); stale(out) {
+			return out
+		}
 		out = append(out, checkCollision(c, userSubject(newBackend()))...)
 		out = append(out, checkSort(c, userSubject(newBackend()))...)
 		out = append(out, checkFilters(c, userSubject(newBackend()))...)
@@ -146,7 +149,9 @@ func Check(newBackend func() scim.Backend, opts ...Option) []Finding {
 		out = append(out, checkUsers(c, newBackend())...)
 	}
 	if b.Groups != nil {
-		out = append(out, checkStore(c, groupSubject(b))...)
+		if out = append(out, checkStore(c, groupSubject(b))...); stale(out) {
+			return out
+		}
 		out = append(out, checkCollision(c, groupSubject(newBackend()))...)
 		out = append(out, checkSort(c, groupSubject(newBackend()))...)
 		out = append(out, checkFilters(c, groupSubject(newBackend()))...)
@@ -172,6 +177,19 @@ func Check(newBackend func() scim.Backend, opts ...Option) []Finding {
 	return out
 }
 
+// seesWrites is the check of a Get right after a write, and staleGet says why
+// it matters
+const (
+	seesWrites = "a Get sees every write that is done"
+	staleGet   = "the gateway decides from a Get whether a PATCH changes anything, so a stale one makes it answer 200 to a change that it did not make: read from where you write"
+)
+
+// stale reports that a Get did not see a write. The other checks read what
+// they wrote, so what they would say about such a store is noise.
+func stale(found []Finding) bool {
+	return slices.ContainsFunc(found, func(f Finding) bool { return strings.HasSuffix(f.Check, "/"+seesWrites) })
+}
+
 // checkDeletedMember deletes a user who is in a group. The store may take
 // the user out of the group or leave the member as it is. When the group
 // reads differently afterwards, its version must differ too: a client that
@@ -192,7 +210,6 @@ func checkDeletedMember(c *config, b scim.Backend) []Finding {
 	if err != nil || created == nil {
 		return nil
 	}
-	c.settle()
 	before, err := b.Groups.Get(ctx, created.ID, scim.GetOptions{})
 	if err != nil || before == nil {
 		return nil
@@ -200,7 +217,6 @@ func checkDeletedMember(c *config, b scim.Backend) []Finding {
 	if err := b.Users.Delete(ctx, u.ID, scim.DeleteOptions{}); err != nil {
 		return []Finding{{"User/a user who is in a group can be deleted", fmt.Sprintf("Delete returned %v: no client takes a user out of the groups first", err)}}
 	}
-	c.settle()
 	after, err := b.Groups.Get(ctx, created.ID, scim.GetOptions{})
 	if err != nil || after == nil {
 		return []Finding{{"Group/a group outlives its members", fmt.Sprintf("Get of a group whose only member was deleted returned %v", err)}}
@@ -543,7 +559,6 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 		fail("create", "Create returned (%v, %v)", created != nil, err)
 		return out
 	}
-	c.settle()
 	id, meta := s.head(created)
 	if id == "" || meta == nil || meta.Created == nil || meta.LastModified == nil || meta.Version == "" {
 		fail("create sets id and meta", "id %q, meta %+v", id, meta)
@@ -558,6 +573,10 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 
 	// A store returns copies: changing what it returned changes nothing
 	got, err := s.store.Get(ctx, id, scim.GetOptions{})
+	if errors.Is(err, scim.ErrNotFound) {
+		fail(seesWrites, "a Get right after Create returned %v; %s", err, staleGet)
+		return out
+	}
 	if err != nil || got == nil {
 		fail("get", "Get after Create: (%v, %v)", got != nil, err)
 		return out
@@ -590,12 +609,18 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 		fail("replace", "Replace with the current version: %v", err)
 		return out
 	}
-	c.settle()
 	if _, m := s.head(replaced); m == nil || m.Created == nil || !m.Created.Equal(*meta.Created) {
 		fail("replace keeps meta.created", "created changed")
 	}
 	if version(replaced) == "" || version(replaced) == meta.Version {
 		fail("a write changes the version", "version %q before, %q after", meta.Version, version(replaced))
+	}
+	if now, err := s.store.Get(ctx, id, scim.GetOptions{}); err != nil || now == nil {
+		fail("get", "Get after Replace: (%v, %v)", now != nil, err)
+		return out
+	} else if version(now) != version(replaced) || s.label(now) != "kit first writer" {
+		fail(seesWrites, "Replace returned version %q with %s %q; a Get right after it returned version %q with %q (%v); %s", version(replaced), s.text, "kit first writer", version(now), s.label(now), err, staleGet)
+		return out
 	}
 	if _, err := s.store.Replace(ctx, id, labelled("kit second writer"), scim.ReplaceOptions{ExpectedVersion: meta.Version}); !errors.Is(err, scim.ErrVersionMismatch) {
 		fail("replace compares the version", "a Replace with a stale version returned %v; a PATCH applied by the gateway would lose updates", err)
@@ -709,7 +734,6 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 	if err := s.store.Delete(ctx, id, scim.DeleteOptions{ExpectedVersion: version(replaced)}); err != nil {
 		fail("delete", "Delete with the current version: %v", err)
 	}
-	c.settle()
 	if _, err := s.store.Get(ctx, id, scim.GetOptions{}); !errors.Is(err, scim.ErrNotFound) {
 		fail("a deleted resource is gone", "Get returned %v", err)
 	}
@@ -871,7 +895,6 @@ func checkState[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 	// from a second copy
 	state := func(d doc.Doc) *T { r, _ := s.codec.To(d.Clone()); return r }
 	read := func(id string) (doc.Doc, string) {
-		c.settle()
 		got, err := s.store.Get(ctx, id, scim.GetOptions{})
 		if err != nil || got == nil {
 			fail("get", "(%v, %v)", got != nil, err)
@@ -978,7 +1001,6 @@ func checkState[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 func checkNever[T inmem.Resource](c *config, s subject[T], members func(ctx context.Context, id string, next *T) error) []Finding {
 	ctx := context.Background()
 	hidden := func(id string) (secret, plain doc.Doc) {
-		c.settle()
 		got, err := s.store.Get(ctx, id, scim.GetOptions{})
 		if err != nil || got == nil {
 			return nil, nil
@@ -1062,7 +1084,6 @@ func checkCollision[T inmem.Resource](c *config, s subject[T]) []Finding {
 	}
 	const writers, rounds = 8, 25
 	for round := range rounds {
-		c.settle()
 		var wg sync.WaitGroup
 		start := make(chan struct{})
 		won, versions := make([]bool, writers), make([]string, writers)
@@ -1123,7 +1144,6 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 	if err != nil || created == nil {
 		return nil // checkState has reported it
 	}
-	c.settle()
 	got, err := b.Users.Get(ctx, created.ID, scim.GetOptions{})
 	if err != nil || got == nil {
 		fail("get", "%v", err)
@@ -1132,6 +1152,7 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 
 	// Passwords
 	if row := typ.Schema.Attr("password"); row != nil && row.Mutability != scim.ReadOnly {
+		c.settle()
 		page, _ := b.Users.List(ctx, scim.Query{StartIndex: 1, Count: pageSize(b.Users, 10)})
 		leaked := created.Password != "" || got.Password != ""
 		for _, u := range page.Resources {
@@ -1215,12 +1236,12 @@ func checkGroups(c *config, b scim.Backend) (out []Finding) {
 		fail("create", "a group with members: (%v, %v)", created != nil, err)
 		return out
 	}
-	c.settle()
 	if got, err := b.Groups.Get(ctx, created.ID, scim.GetOptions{}); err != nil || got == nil || len(got.Members) != 2 {
 		fail("create stores the members a group arrives with", "a group created with 2 members does not have them (%v)", err)
 	}
 	// The response does not want the members; the filter needs them
 	f, _ := scim.ParseFilter(`members.value eq "kit-m2"`, scim.ParseOptions{Type: typ})
+	c.settle()
 	page, err := b.Groups.List(ctx, scim.Query{Filter: f, StartIndex: 1, Count: pageSize(b.Groups, 10), Attributes: scim.Except("members")})
 	if !errors.Is(err, scim.ErrInvalidFilter) && (err != nil || page.Total != 1) {
 		fail("a filter sees attributes the response leaves out", `members.value eq "kit-m2" with excludedAttributes=members matched %d groups, want 1 (%v): the store skipped the members and then filtered on them; ask Query.Needs`, page.Total, err)
@@ -1250,7 +1271,6 @@ func checkWritePath(c *config, b scim.Backend) (out []Finding) {
 	if err != nil {
 		return []Finding{{"Group/write path", "create: " + err.Error()}}
 	}
-	c.settle()
 	const writers = 8
 	var wg sync.WaitGroup
 	errs := make([]error, writers)
@@ -1267,7 +1287,6 @@ func checkWritePath(c *config, b scim.Backend) (out []Finding) {
 		}()
 	}
 	wg.Wait()
-	c.settle()
 	final, err := replicas[0].Get(ctx, kinds[0], created.Doc.ID(), scim.Projection{})
 	if err != nil {
 		return []Finding{{"Group/write path", "get: " + err.Error()}}
@@ -1308,7 +1327,6 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 		return out
 	}
 	read := func() *scim.Group {
-		c.settle()
 		got, err := b.Groups.Get(ctx, g.ID, scim.GetOptions{})
 		if err != nil || got == nil || got.Meta == nil {
 			fail("get", "a group with its meta: %v", err)
@@ -1322,7 +1340,10 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 			fail(check, "ChangeMembers returned (%v, %v); it must return the group with its version", after != nil, err)
 			return read()
 		}
-		if got := read(); len(got.Members) != want {
+		switch got := read(); {
+		case got.Meta.Version != after.Meta.Version:
+			fail(seesWrites, "%s: ChangeMembers returned version %q; a Get right after it returned version %q; %s", check, after.Meta.Version, got.Meta.Version, staleGet)
+		case len(got.Members) != want:
 			fail(check, "the group has %d members, want %d", len(got.Members), want)
 		}
 		return after

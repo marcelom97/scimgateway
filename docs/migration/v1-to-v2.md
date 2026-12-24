@@ -594,7 +594,7 @@ func TestBackend(t *testing.T) {
 - The kit reads the `Backend` and its types: no group checks without `Groups`; member-store checks with `Members`; only attributes your schema keeps as read-write; no extension data if your type says `DropUnregistered`.
 - With users and groups and the built-in schemas, it also replays the 39 client fixtures through a gateway over your backend. `scimtest.WithoutClientFixtures()` skips them.
 - For a tenant-bound backend, pass one tenant's backend. That is what the gateway serves.
-- For a backend whose reads lag behind its writes: `scimtest.Settle(wait)`.
+- `Get` must see every write that is done, so read from the primary, not from a cache or a read replica: a stale read makes the gateway answer 200 to a change it did not make. `List` may lag; tell the kit how long to wait with `scimtest.Settle(wait)`.
 - A backend with passwords needs `VerifyPassword`. If the test has no way to try one, say so with `WithoutPasswordCheck()`; if you store none, remove the attribute from your `UserType`.
 - If you declare `Sort`: strings compare as the attribute's row says, and a resource without a value comes last ascending and first descending. SQLite and MySQL need `NULLS LAST` / `NULLS FIRST` or an `IS NULL` term for that.
 - Checks a ported plugin tends to fail at first, each with a message that says what to do:

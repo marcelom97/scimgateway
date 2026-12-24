@@ -485,6 +485,13 @@ func TestTheKitCatchesEveryMutant(t *testing.T) {
 		{"users: compares the version, then writes, in two steps", usersOf(func(b users) users { return twoSteps[scim.User]{b, userVersion} }), "User/the version check and the write are one step", nil},
 		{"groups: compares the version, then writes, in two steps", groupsOf(func(b groups) groups { return twoSteps[scim.Group]{b, groupVersion} }), "Group/the version check and the write are one step", nil},
 		{"stores a write it then refuses", usersOf(func(b users) users { return writesThenRefuses{b} }), "User/a refused write has no effect", nil},
+		{"reads a user from a replica that lags", usersOf(func(b users) users { return &lags[scim.User]{Store: b} }), "User/a Get sees every write that is done", nil},
+		{"reads a group from a replica that lags", groupsOf(func(b groups) groups { return &lags[scim.Group]{Store: b} }), "Group/a Get sees every write that is done", nil},
+		{"reads a group from a cache that a change of members does not touch", func() scim.Backend {
+			b := sqlish.Open().For("acme")
+			b.Groups = &lags[scim.Group]{Store: b.Groups, members: true}
+			return b
+		}, "Members/a Get sees every write that is done", nil},
 		{"a missing resource is nil, nil", usersOf(func(b users) users { return nilForMissing{b} }), "User/a missing resource is ErrNotFound", nil},
 		{"returns its stored pointers", usersOf(func(b users) users { return sharesPointers{b, &sync.Mutex{}, map[string]*scim.User{}} }), "User/a store returns copies", nil},
 		{"ignores filters it does not know", usersOf(func(b users) users { return ignoresFilter{b} }), "User/a filter is answered exactly or refused", nil},
@@ -579,6 +586,95 @@ func TestTheKitFollowsTheBackendsOwnSchema(t *testing.T) {
 	}
 	if findings := scimtest.Check(narrow); len(findings) != 0 {
 		t.Errorf("a users-only backend with a narrowed schema: %v", findings)
+	}
+}
+
+// lags answers a Get with what the resource was before its last Replace, as a
+// replica that is one write behind does. With members set it is up to date
+// after a Replace, and not after a change of the members.
+type lags[T inmem.Resource] struct {
+	scim.Store[T]
+	members bool
+
+	mu     sync.Mutex
+	before map[string]*T
+}
+
+func (l *lags[T]) Get(ctx context.Context, id string, o scim.GetOptions) (*T, error) {
+	now, err := l.Store.Get(ctx, id, o)
+	if err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if old := l.before[id]; old != nil {
+		r := *old
+		return &r, nil
+	}
+	if l.members { // from now on, this is what the cache has
+		l.remember(id, now)
+	}
+	r := *now
+	return &r, nil
+}
+
+func (l *lags[T]) remember(id string, r *T) {
+	if l.before == nil {
+		l.before = map[string]*T{}
+	}
+	l.before[id] = r
+}
+
+func (l *lags[T]) Replace(ctx context.Context, id string, r *T, o scim.ReplaceOptions) (*T, error) {
+	before, err := l.Store.Get(ctx, id, scim.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	stored, err := l.Store.Replace(ctx, id, r, o)
+	if err == nil {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.remember(id, before); l.members {
+			delete(l.before, id)
+		}
+	}
+	return stored, err
+}
+
+// index lists what the store held when it was last brought up to date, as a
+// search index beside a database does
+type index struct {
+	users
+	rows *[]*scim.User
+}
+
+func (i index) List(_ context.Context, q scim.Query) (scim.Page[scim.User], error) {
+	return inmem.List(*i.rows, q)
+}
+
+// A List may lag, if the test says how long to wait. Settle is called before
+// every List that has to see a write.
+func TestAListMayLagBehind(t *testing.T) {
+	var all []index
+	backend := func() scim.Backend {
+		i := index{scimtest.NewMemoryBackend().Users, &[]*scim.User{}}
+		all = append(all, i)
+		return scim.Backend{Users: i}
+	}
+	update := func() {
+		for _, i := range all {
+			page, err := i.users.List(context.Background(), scim.Query{StartIndex: 1, Count: 10_000})
+			if err != nil {
+				t.Fatal(err)
+			}
+			*i.rows = page.Resources
+		}
+	}
+	for _, f := range scimtest.Check(backend, scimtest.WithoutPasswordCheck(), scimtest.Settle(update)) {
+		t.Error(f)
+	}
+	if len(scimtest.Check(backend, scimtest.WithoutPasswordCheck())) == 0 {
+		t.Error("the kit does not notice a List that lags when it is not told")
 	}
 }
 
