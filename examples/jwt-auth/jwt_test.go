@@ -9,7 +9,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"maps"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -113,8 +112,12 @@ func TestJWT(t *testing.T) {
 		if w.Code != c.status {
 			t.Errorf("%s: %d, want %d: %s", name, w.Code, c.status, w.Body)
 		}
-		if challenge := w.Header().Get("WWW-Authenticate"); (w.Code == http.StatusUnauthorized) != (challenge != "") {
-			t.Errorf("%s: %d with the challenge %q", name, w.Code, challenge)
+		want := map[int]string{200: "", 401: `Bearer realm="scim", error="invalid_token"`, 403: `Bearer realm="scim", error="insufficient_scope", scope="scim"`}[c.status]
+		if !strings.HasPrefix(strings.ToLower(c.header), "bearer ") {
+			want = `Bearer realm="scim"` // no token: nothing is wrong with it (RFC 6750 section 3.1)
+		}
+		if challenge := w.Header().Get("WWW-Authenticate"); challenge != want {
+			t.Errorf("%s: %d with the challenge %q, want %q", name, w.Code, challenge, want)
 		}
 	}
 
@@ -165,17 +168,19 @@ func TestEveryKeySize(t *testing.T) {
 	}
 }
 
-// The tokens of RFC 9964, appendix A.1, one of each size: what others sign is
-// accepted here. Their key is the one with 32 zero bytes as its seed.
-func TestTheTokensOfTheRFC(t *testing.T) {
+// The signed messages of RFC 9964, appendix A.1, one of each size: what others
+// sign is accepted here. They have the form of a JWT and are none, because
+// what they sign is a sentence and no JSON; "go run . token" prints a JWT.
+// Their key is the one with 32 zero bytes as its seed.
+func TestTheSignaturesOfTheRFC(t *testing.T) {
 	raw, err := os.ReadFile("testdata/rfc9964-a1.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokens := strings.Fields(string(raw))
+	messages := strings.Fields(string(raw))
 	sizes := []mldsa.Parameters{mldsa.MLDSA44(), mldsa.MLDSA65(), mldsa.MLDSA87()}
-	if len(tokens) != len(sizes) {
-		t.Fatalf("%d tokens", len(tokens))
+	if len(messages) != len(sizes) {
+		t.Fatalf("%d messages", len(messages))
 	}
 	for i, size := range sizes {
 		key, err := mldsa.NewPrivateKey(size, make([]byte, mldsa.PrivateKeySize))
@@ -186,15 +191,15 @@ func TestTheTokensOfTheRFC(t *testing.T) {
 		if method == nil {
 			t.Fatalf("the jwt package does not know %s", size)
 		}
-		dot := strings.LastIndex(tokens[i], ".")
-		signature, err := base64.RawURLEncoding.DecodeString(tokens[i][dot+1:])
+		dot := strings.LastIndex(messages[i], ".")
+		signature, err := base64.RawURLEncoding.DecodeString(messages[i][dot+1:])
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := method.Verify(tokens[i][:dot], signature, key.PublicKey()); err != nil {
+		if err := method.Verify(messages[i][:dot], signature, key.PublicKey()); err != nil {
 			t.Errorf("%s: %v", size, err)
 		}
-		if err := method.Verify(tokens[i][:dot]+"x", signature, key.PublicKey()); err == nil {
+		if err := method.Verify(messages[i][:dot]+"x", signature, key.PublicKey()); err == nil {
 			t.Errorf("%s: another text has the same signature", size)
 		}
 		other := newKey(t, sizes[(i+1)%len(sizes)])

@@ -429,7 +429,7 @@ func (a *JWT) Schemes() []auth.Scheme {
 }
 ```
 
-Return `auth.ErrUnauthenticated` (or any other error) for 401 and `auth.ErrForbidden` for 403. `auth.ErrForbidden` and `scim.ErrForbidden` are the same value.
+Return `auth.ErrUnauthenticated` (or any other error) for 401 and `auth.ErrForbidden` for 403. `auth.ErrForbidden` and `scim.ErrForbidden` are the same value. If the credentials cannot be checked, for example because a key server is down, return `scim.ErrUnavailable` for 503. An `*auth.Refusal` also tells the client what is wrong; see [Authentication](../authentication.md).
 
 **If you wrap an authenticator,** the wrapper must have both methods. In v1 a wrapper that embedded `auth.Authenticator` compiled and lost the principal; in v2 embedding forwards both, and a wrapper that does not embed does not compile without them.
 

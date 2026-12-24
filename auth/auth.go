@@ -44,9 +44,23 @@ type Principal struct {
 // 403, with a Basic challenge for a bearer authenticator. Here a wrapper
 // either forwards both or does not compile.
 type Authenticator interface {
-	// Authenticate returns the caller. Any error refuses the request: 403
-	// when it is ErrForbidden, 401 otherwise, whichever package's name the
-	// error was reached by. The error's text is logged and never sent.
+	// Authenticate returns the caller. Any error refuses the request:
+	//
+	//   - 403 for ErrForbidden: the credentials are good, and not for this.
+	//   - 503 for scim.ErrUnavailable and 429 for scim.ErrRateLimited: the
+	//     credentials could not be checked, for example because the keys of
+	//     the token's issuer cannot be fetched. With a 401 instead, the
+	//     provider would take its credentials for wrong and stop.
+	//   - 401 for every other error, an error of a store included.
+	//
+	// The text of an error is logged and not sent; only the Detail of a
+	// *scim.Error reaches the client, and only with 403, 429 and 503. To
+	// tell the client more, return a [*Refusal].
+	//
+	// The request is as it arrived. An authenticator that needs the body,
+	// for a signature over it, reads it with a limit of its own and sets
+	// r.Body to what it read. A path that http.StripPrefix has shortened is
+	// complete behind Options.BaseURL.
 	Authenticate(r *http.Request) (Principal, error)
 	// Schemes describes how to authenticate, for the WWW-Authenticate
 	// challenge and for authenticationSchemes in ServiceProviderConfig. It
@@ -61,6 +75,9 @@ type Scheme struct {
 	Description string
 	// Challenge is the WWW-Authenticate value, such as `Bearer realm="scim"`
 	Challenge string
+	// SpecURI and DocumentationURI are optional: where the scheme is
+	// specified, and where your documentation describes how to use it
+	SpecURI, DocumentationURI string
 }
 
 var (
@@ -210,7 +227,7 @@ func (b bearer) Authenticate(r *http.Request) (Principal, error) {
 	}
 	p, match := b.tokens[sha256.Sum256([]byte(given))]
 	if !match {
-		return Principal{}, ErrUnauthenticated
+		return Principal{}, &Refusal{Challenges: []string{`Bearer realm="scim", error="invalid_token"`}, Cause: errors.New("unknown token")} // RFC 6750 section 3.1
 	}
 	return p, nil
 }
@@ -222,8 +239,9 @@ func (bearer) Schemes() []Scheme {
 type anyOf []Authenticator
 
 // AnyOf accepts a request that any of the authenticators accepts; the
-// first that does names the caller. With none, or with one that Check
-// rejects, it is itself rejected.
+// first that does names the caller. A request that none accepts gets the
+// challenges of all. With none, or with one that Check rejects, it is itself
+// rejected.
 func AnyOf(a ...Authenticator) Authenticator {
 	if len(a) == 0 {
 		return invalid{errors.New("auth: AnyOf needs at least one authenticator")}
@@ -237,17 +255,15 @@ func AnyOf(a ...Authenticator) Authenticator {
 }
 
 func (a anyOf) Authenticate(r *http.Request) (Principal, error) {
-	err := error(ErrUnauthenticated)
-	for _, one := range a {
-		p, e := one.Authenticate(r)
-		if e == nil {
+	errs := make([]error, len(a))
+	for i, one := range a {
+		p, err := one.Authenticate(r)
+		if err == nil {
 			return p, nil
 		}
-		if errors.Is(e, ErrForbidden) {
-			err = e
-		}
+		errs[i] = err
 	}
-	return Principal{}, err
+	return Principal{}, refuse(a, errs)
 }
 
 func (a anyOf) Schemes() []Scheme {

@@ -111,10 +111,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 	}
 	caller, err := m.Auth.Authenticate(r)
 	if err != nil {
-		if !errors.Is(err, auth.ErrForbidden) {
-			err = fmt.Errorf("%w: %w", scimerr.ErrUnauthenticated, err)
-		}
-		s.fail(w, r, m, err)
+		s.fail(w, r, m, refused(err))
 		return
 	}
 	ctx := auth.NewContext(r.Context(), caller)
@@ -682,6 +679,27 @@ func (s *Server) NotFound(w http.ResponseWriter, r *http.Request) {
 	s.fail(w, r, nil, scim.Errorf(scim.ErrNotFound, "no such endpoint"))
 }
 
+// refused is the error to answer when an authenticator returned err. Nobody
+// is authenticated yet: a *scim.Error of any other kind, such as "not found"
+// from a lookup of the tenant, would tell the caller what exists.
+func refused(err error) error {
+	for _, kind := range []error{scim.ErrForbidden, scim.ErrUnavailable, scim.ErrRateLimited} {
+		if scimerr.Is(err, kind) {
+			return err
+		}
+	}
+	return &unauthenticated{err}
+}
+
+// unauthenticated is a 401 whatever the error it holds. A *auth.Refusal in it
+// can still be found.
+type unauthenticated struct{ error }
+
+func (u *unauthenticated) Unwrap() []error {
+	kind := &scim.Error{Kind: scimerr.ErrUnauthenticated} // comes first, so it decides
+	return []error{kind, u.error}
+}
+
 // fail writes an error. One function decides the status for every
 // endpoint; the text of an error the backend returned is logged and never
 // sent. A request the client gave up on is not an error of the server.
@@ -695,10 +713,23 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, m *Mount, err erro
 	if res.RetryAfter > 0 {
 		headers.Set("Retry-After", strconv.Itoa(int(math.Ceil(res.RetryAfter.Seconds()))))
 	}
-	if res.Status == http.StatusUnauthorized && m != nil {
-		for _, scheme := range m.Auth.Schemes() {
-			if scheme.Challenge != "" {
-				headers.Add("WWW-Authenticate", scheme.Challenge)
+	if m != nil && (res.Status == http.StatusUnauthorized || res.Status == http.StatusForbidden) {
+		var challenges []string
+		var refusal *auth.Refusal
+		if errors.As(err, &refusal) {
+			challenges = refusal.Challenges
+			for name, values := range refusal.Header {
+				headers[http.CanonicalHeaderKey(name)] = slices.Clone(values) // the refusal may be shared
+			}
+		}
+		if len(challenges) == 0 && res.Status == http.StatusUnauthorized {
+			for _, scheme := range m.Auth.Schemes() {
+				challenges = append(challenges, scheme.Challenge)
+			}
+		}
+		for i, challenge := range challenges {
+			if challenge != "" && !slices.Contains(challenges[:i], challenge) {
+				headers.Add("WWW-Authenticate", challenge)
 			}
 		}
 	}

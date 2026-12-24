@@ -116,7 +116,14 @@ func (s *Server) serviceProviderConfig(m *Mount, base string) map[string]any {
 	}
 	schemes := []any{}
 	for i, scheme := range m.Auth.Schemes() {
-		schemes = append(schemes, map[string]any{"type": scheme.Type, "name": scheme.Name, "description": scheme.Description, "primary": i == 0})
+		row := map[string]any{"type": scheme.Type, "name": scheme.Name, "description": scheme.Description, "primary": i == 0}
+		if scheme.SpecURI != "" {
+			row["specUri"] = scheme.SpecURI
+		}
+		if scheme.DocumentationURI != "" {
+			row["documentationUri"] = scheme.DocumentationURI
+		}
+		schemes = append(schemes, row)
 	}
 	supported := func(yes bool) map[string]any { return map[string]any{"supported": yes} }
 	return map[string]any{

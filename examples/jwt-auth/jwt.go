@@ -61,8 +61,10 @@ func (m mlDSA) Sign(text string, key any) ([]byte, error) {
 // that changes its keys publishes them as a JWKS, and then the function that
 // returns key has to look up the token's kid there.
 //
-// Ask your provider which algorithm it signs with. Many still use RS256: for
-// them key is an *rsa.PublicKey, and the one valid method is "RS256".
+// Whoever issues the token chooses its algorithm. Entra ID and Okta get it
+// from a token endpoint of yours and do not look into it, so that is you.
+// An issuer that you do not run may still sign with RS256: then key is an
+// *rsa.PublicKey, and the one valid method is "RS256".
 func JWT(key *mldsa.PublicKey, audience, issuer string) (auth.Authenticator, error) {
 	if key == nil || audience == "" || issuer == "" {
 		return nil, errors.New("jwt: a key, an audience and an issuer are needed: without one of them its check is off")
@@ -75,7 +77,8 @@ func JWT(key *mldsa.PublicKey, audience, issuer string) (auth.Authenticator, err
 		jwt.WithIssuer(issuer),
 		jwt.WithLeeway(30*time.Second), // clocks differ
 	)
-	schemes := []auth.Scheme{{Type: "oauthbearertoken", Name: "JWT", Description: "A JWT as bearer token (RFC 6750)", Challenge: `Bearer realm="scim"`}}
+	const challenge = `Bearer realm="scim"`
+	schemes := []auth.Scheme{{Type: "oauthbearertoken", Name: "JWT", Description: "A JWT as bearer token", SpecURI: "https://www.rfc-editor.org/info/rfc6750", Challenge: challenge}}
 	return auth.Func(schemes, func(r *http.Request) (auth.Principal, error) {
 		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 		if !strings.EqualFold(scheme, "Bearer") {
@@ -83,10 +86,15 @@ func JWT(key *mldsa.PublicKey, audience, issuer string) (auth.Authenticator, err
 		}
 		var c claims
 		if _, err := parser.ParseWithClaims(strings.TrimSpace(token), &c, func(*jwt.Token) (any, error) { return key, nil }); err != nil {
-			return auth.Principal{}, fmt.Errorf("%w: %w", auth.ErrUnauthenticated, err) // logged, and not told to the client
+			// The client learns that it needs a new token; why is logged
+			return auth.Principal{}, &auth.Refusal{Challenges: []string{challenge + `, error="invalid_token"`}, Cause: err}
 		}
 		if !slices.Contains(strings.Fields(c.Scope), scope) {
-			return auth.Principal{}, fmt.Errorf("%w: %s has no scope %q", auth.ErrForbidden, c.Subject, scope)
+			return auth.Principal{}, &auth.Refusal{
+				Kind:       auth.ErrForbidden,
+				Challenges: []string{challenge + `, error="insufficient_scope", scope="` + scope + `"`},
+				Cause:      fmt.Errorf("%s has the scope %q", c.Subject, c.Scope),
+			}
 		}
 		return auth.Principal{Subject: c.Subject, Tenant: c.Tenant, Scheme: "jwt"}, nil
 	}), nil

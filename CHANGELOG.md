@@ -14,6 +14,7 @@ v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to co
 * **Backends own their versions.** The ETag is the store's version, `If-Match` is checked by the store in one step with the write, and a read of a group can leave out its members.
 * **An error of a backend is a 500,** unless it is one of the errors of package `scim`. It is never "not found" by accident.
 * **Extension data is kept,** registered or not, and `/Schemas` describes what a backend really stores.
+* **Authenticators of your own** can say what is wrong with a token (`auth.Refusal`), and that they could not check it, which is a 503 and no longer looks like a wrong password. [Authentication](docs/authentication.md) has what identity providers ask for.
 * **Tenants:** `MountPerCaller` gives each caller the backend of their tenant.
 * **Large groups:** a backend with a `scim.MemberStore` gets the members to add and to remove, and never loads the list.
 * **`contrib/sqlfilter`,** a module of its own, turns filters into SQL for PostgreSQL and SQLite and says what SQL cannot answer exactly.

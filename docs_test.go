@@ -12,7 +12,7 @@ import (
 )
 
 // documents are the Markdown files that show v2 code
-var documents = []string{"README.md", "SECURITY.md", "COMPATIBILITY.md", "docs/migration/v1-to-v2.md", "docs/releasing.md"}
+var documents = []string{"README.md", "SECURITY.md", "COMPATIBILITY.md", "docs/authentication.md", "docs/migration/v1-to-v2.md", "docs/releasing.md"}
 
 // Code that a document takes from a file stands there word for word, or one
 // tab further in. The files are compiled and tested; a document is not.

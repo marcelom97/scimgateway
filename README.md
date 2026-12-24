@@ -87,6 +87,7 @@ Start from the example that is closest to what you have:
 
 - Serve it over TLS, and set `ReadHeaderTimeout` on your `http.Server`.
 - `Mount` refuses to serve without an authenticator. Use random tokens of 32 bytes or more; `auth.Bearer(next, current)` accepts two while you change them. Limit login attempts in front of the gateway.
+- Identity providers are moving from fixed tokens to OAuth 2.0. [Authentication](docs/authentication.md) says what they ask for and how to write an authenticator for it.
 - Give `Options.Logger` a logger. Without one the cause of a 500 is lost. Filter values, which can be personal data, are logged at debug level only.
 - A middleware that wraps the `http.ResponseWriter` needs an `Unwrap() http.ResponseWriter` method, or slow request bodies are not cut off.
 - Several replicas can share a store that has versions. A store without them (`NoVersions`) is safe on one replica only.
