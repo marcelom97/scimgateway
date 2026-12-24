@@ -94,14 +94,18 @@ func TestMountFailsClosed(t *testing.T) {
 		"Basic without a password":    func() error { return gw.Mount("a", good, auth.Basic("admin", "")) },
 		"Bearer with an empty token":  func() error { return gw.Mount("a", good, auth.Bearer("")) },
 		"Bearer with one empty token": func() error { return gw.Mount("a", good, auth.Bearer("good", " ")) },
-		"Tokens with no token":        func() error { return gw.Mount("a", good, auth.Tokens(nil)) },
-		"ForTenant without a tenant":  func() error { return gw.Mount("a", good, auth.ForTenant("", auth.Bearer("t"))) },
-		"AnyOf with nothing":          func() error { return gw.Mount("a", good, auth.AnyOf()) },
-		"AnyOf with an empty Basic":   func() error { return gw.Mount("a", good, auth.AnyOf(auth.Bearer("t"), auth.Basic("", ""))) },
-		"an empty name":               func() error { return gw.Mount("", good, auth.None()) },
-		"a name with a slash":         func() error { return gw.Mount("a/b", good, auth.None()) },
-		"an empty backend":            func() error { return gw.Mount("a", scim.Backend{}, auth.None()) },
-		"a nil pointer as the store":  func() error { return gw.Mount("a", scim.Backend{Users: nilUsers}, auth.None()) },
+		"Tokens with no token":        func() error { return gw.Mount("a", good, auth.Tokens()) },
+		// Two tenants with one token: the last would get what the first sends
+		"Tokens with one token twice": func() error {
+			return gw.Mount("a", good, auth.Tokens(auth.Token{Value: "placeholder", Principal: auth.Principal{Tenant: "acme"}}, auth.Token{Value: "placeholder", Principal: auth.Principal{Tenant: "globex"}}))
+		},
+		"ForTenant without a tenant": func() error { return gw.Mount("a", good, auth.ForTenant("", auth.Bearer("t"))) },
+		"AnyOf with nothing":         func() error { return gw.Mount("a", good, auth.AnyOf()) },
+		"AnyOf with an empty Basic":  func() error { return gw.Mount("a", good, auth.AnyOf(auth.Bearer("t"), auth.Basic("", ""))) },
+		"an empty name":              func() error { return gw.Mount("", good, auth.None()) },
+		"a name with a slash":        func() error { return gw.Mount("a/b", good, auth.None()) },
+		"an empty backend":           func() error { return gw.Mount("a", scim.Backend{}, auth.None()) },
+		"a nil pointer as the store": func() error { return gw.Mount("a", scim.Backend{Users: nilUsers}, auth.None()) },
 		"members without groups": func() error {
 			return gw.Mount("a", scim.Backend{Users: good.Users, Members: fakeMembers{}}, auth.None())
 		},

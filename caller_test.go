@@ -69,7 +69,7 @@ func TestAStoreSeesItsCaller(t *testing.T) {
 	a := audit{&calls}
 	b := sqlish.Open().For("acme")
 	b.Users, b.Groups, b.Members = audited[scim.User]{b.Users, a}, audited[scim.Group]{b.Groups, a}, auditedMembers{b.Members, a}
-	tokens := auth.Tokens(map[string]auth.Principal{"token-one": {Subject: "entra", Tenant: "acme"}, "token-two": {Subject: "okta", Tenant: "acme"}})
+	tokens := auth.Tokens(auth.Token{Value: "token-one", Principal: auth.Principal{Subject: "entra", Tenant: "acme"}}, auth.Token{Value: "token-two", Principal: auth.Principal{Subject: "okta", Tenant: "acme"}})
 
 	gw := newGateway(t, nil)
 	if err := gw.Mount("hr", b, tokens); err != nil {
@@ -123,7 +123,7 @@ func TestAStoreSeesItsCaller(t *testing.T) {
 // Tenants with a URL each and one set of tokens: a token opens its own
 // tenant's URL and no other, and what is refused never reaches a store
 func TestOneTenantsTokenUnderAnothersURL(t *testing.T) {
-	tokens := auth.Tokens(map[string]auth.Principal{"token-acme": {Tenant: "acme"}, "token-globex": {Tenant: "globex"}, "token-none": {}})
+	tokens := auth.Tokens(auth.Token{Value: "token-acme", Principal: auth.Principal{Tenant: "acme"}}, auth.Token{Value: "token-globex", Principal: auth.Principal{Tenant: "globex"}}, auth.Token{Value: "token-none", Principal: auth.Principal{}})
 	gw := newGateway(t, nil)
 	calls := map[string]*[]string{}
 	for _, tenant := range []string{"acme", "globex"} {

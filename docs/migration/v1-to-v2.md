@@ -400,7 +400,7 @@ Two complete ports: [`examples/sqlite`](../../examples/sqlite/store.go), one JSO
 | `auth.PrincipalAuthenticator` (optional) | Gone: the return value |
 | `auth.SchemeProvider` (optional) | `Schemes() []auth.Scheme`, required; may return nil |
 | `auth.NewBasicAuthenticator(u, p)` | `auth.Basic(u, p)` |
-| `auth.NewBearerAuthenticator(t)` | `auth.Bearer(t)`; `auth.Tokens(map[string]auth.Principal)` for a token per caller |
+| `auth.NewBearerAuthenticator(t)` | `auth.Bearer(t)`; `auth.Tokens(auth.Token{Value: t, Principal: p}, ...)` for a token per caller |
 | `auth.NewMultiAuthenticator(a...)` | `auth.AnyOf(a...)` |
 | `&auth.NoAuth{}`, `Type: "none"` | `auth.None()` |
 | `Type: "custom"`, `CustomAuth{Authenticator: a}` | Pass `a` to `Mount`, or build one with `auth.Func` |

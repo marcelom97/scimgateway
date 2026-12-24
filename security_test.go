@@ -229,7 +229,7 @@ func TestEveryRouteNeedsCredentials(t *testing.T) {
 	calls := 0
 	backend := scimtest.NewMemoryBackend().Backend()
 	backend.Users = counting{backend.Users, &calls}
-	token := auth.Tokens(map[string]auth.Principal{"a-long-enough-token": {Subject: "okta", Tenant: "acme"}})
+	token := auth.Tokens(auth.Token{Value: "a-long-enough-token", Principal: auth.Principal{Subject: "okta", Tenant: "acme"}})
 
 	gw, err := scimgateway.New(scimgateway.Options{BaseURL: "https://id.example.com"})
 	if err != nil {

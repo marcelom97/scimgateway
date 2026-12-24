@@ -43,11 +43,12 @@ func run() error {
 	defer func() { _ = store.Close() }()
 
 	// Real tokens come from a table of yours: write an auth.Func that looks
-	// one up. A token that is empty is an error here, not an open door later.
-	gw, err := newGateway(store, map[string]auth.Principal{
-		os.Getenv("ACME_TOKEN"):   {Subject: "acme's identity provider", Tenant: "acme"},
-		os.Getenv("GLOBEX_TOKEN"): {Subject: "globex's identity provider", Tenant: "globex"},
-	})
+	// one up. A token that is empty, or the same for both, is an error here
+	// and not an open door later.
+	gw, err := newGateway(store,
+		auth.Token{Value: os.Getenv("ACME_TOKEN"), Principal: auth.Principal{Subject: "acme's identity provider", Tenant: "acme"}},
+		auth.Token{Value: os.Getenv("GLOBEX_TOKEN"), Principal: auth.Principal{Subject: "globex's identity provider", Tenant: "globex"}},
+	)
 	if err != nil {
 		return err
 	}
@@ -73,7 +74,7 @@ func run() error {
 
 // newGateway serves the tenants of a store under one URL. The token says
 // which tenant a request is for.
-func newGateway(store *Store, tokens map[string]auth.Principal) (*scimgateway.Gateway, error) {
+func newGateway(store *Store, tokens ...auth.Token) (*scimgateway.Gateway, error) {
 	gw, err := scimgateway.New(scimgateway.Options{
 		BaseURL: "http://localhost:8080/scim", // what clients call it, behind your proxy
 		Logger:  slog.Default(),
@@ -84,5 +85,5 @@ func newGateway(store *Store, tokens map[string]auth.Principal) (*scimgateway.Ga
 	// The shape is what every tenant's backend can do: discovery is public
 	// and must answer before it is known who asks
 	shape := scim.ShapeOf(store.For(""))
-	return gw, gw.MountPerCaller("v2", scimgateway.PerCaller{Shape: shape, Resolve: store.Resolve}, auth.Tokens(tokens))
+	return gw, gw.MountPerCaller("v2", scimgateway.PerCaller{Shape: shape, Resolve: store.Resolve}, auth.Tokens(tokens...))
 }

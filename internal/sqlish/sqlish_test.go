@@ -38,11 +38,11 @@ func gateway(t *testing.T, store *sqlish.Store) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokens := auth.Tokens(map[string]auth.Principal{
-		"token-acme":   {Subject: "acme-idp", Tenant: "acme"},
-		"token-globex": {Subject: "globex-idp", Tenant: "globex"},
-		"token-nobody": {Subject: "stray"},
-	})
+	tokens := auth.Tokens(
+		auth.Token{Value: "token-acme", Principal: auth.Principal{Subject: "acme-idp", Tenant: "acme"}},
+		auth.Token{Value: "token-globex", Principal: auth.Principal{Subject: "globex-idp", Tenant: "globex"}},
+		auth.Token{Value: "token-nobody", Principal: auth.Principal{Subject: "stray"}},
+	)
 	if err := gw.MountPerCaller("scim", scimgateway.PerCaller{Shape: store.Shape(), Resolve: store.Resolve}, tokens); err != nil {
 		t.Fatal(err)
 	}

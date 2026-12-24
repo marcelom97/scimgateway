@@ -154,11 +154,11 @@ func (c client) create(path, body string) string {
 func gateway(t *testing.T, store *Store, tenants map[string]string) http.Handler {
 	t.Helper()
 	slog.SetDefault(slog.New(slog.DiscardHandler))
-	tokens := map[string]auth.Principal{}
+	var tokens []auth.Token
 	for token, tenant := range tenants {
-		tokens[token] = auth.Principal{Subject: token, Tenant: tenant}
+		tokens = append(tokens, auth.Token{Value: token, Principal: auth.Principal{Subject: token, Tenant: tenant}})
 	}
-	gw, err := newGateway(store, tokens)
+	gw, err := newGateway(store, tokens...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -180,10 +180,10 @@ func TestCredentialsOfOneTenantShareTheQueue(t *testing.T) {
 	var open, most atomic.Int64
 	backend := scim.Backend{Users: rounds{users, &open, &most}}
 	gw := newGateway(t, nil)
-	tokens := auth.Tokens(map[string]auth.Principal{
-		"one": {Subject: "idp-one", Tenant: "acme"},
-		"two": {Subject: "idp-two", Tenant: "acme"},
-	})
+	tokens := auth.Tokens(
+		auth.Token{Value: "one", Principal: auth.Principal{Subject: "idp-one", Tenant: "acme"}},
+		auth.Token{Value: "two", Principal: auth.Principal{Subject: "idp-two", Tenant: "acme"}},
+	)
 	if err := gw.MountPerCaller("hr", scimgateway.PerCaller{
 		Shape:   scim.ShapeOf(backend),
 		Resolve: func(context.Context, auth.Principal) (scim.Backend, error) { return backend, nil },

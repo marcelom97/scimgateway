@@ -13,7 +13,7 @@ import (
 // credentials that name no such tenant it would answer every caller 403:
 // that is a mistake in the program, and Mount says so.
 func TestForTenantThatCanAdmitNobody(t *testing.T) {
-	acme := Tokens(map[string]Principal{"token-a": {Tenant: "acme"}, "token-b": {}})
+	acme := Tokens(Token{Value: "token-a", Principal: Principal{Tenant: "acme"}}, Token{Value: "token-b", Principal: Principal{}})
 	anyone := Func(nil, func(*http.Request) (Principal, error) { return Principal{}, nil }) // nobody knows whom it names
 	for name, c := range map[string]struct {
 		a  Authenticator
@@ -39,10 +39,10 @@ func TestForTenantThatCanAdmitNobody(t *testing.T) {
 // ForTenant is what stands between one tenant's token and another tenant's
 // URL
 func TestForTenantAdmitsItsTenantAlone(t *testing.T) {
-	shared := Tokens(map[string]Principal{
-		"token-acme": {Subject: "a", Tenant: "acme"}, "token-globex": {Subject: "g", Tenant: "globex"},
-		"token-case": {Subject: "c", Tenant: "ACME"}, "token-none": {Subject: "n"},
-	})
+	shared := Tokens(
+		Token{Value: "token-acme", Principal: Principal{Subject: "a", Tenant: "acme"}}, Token{Value: "token-globex", Principal: Principal{Subject: "g", Tenant: "globex"}},
+		Token{Value: "token-case", Principal: Principal{Subject: "c", Tenant: "ACME"}}, Token{Value: "token-none", Principal: Principal{Subject: "n"}},
+	)
 	acme, globex := ForTenant("acme", shared), ForTenant("globex", shared)
 	for _, c := range []struct {
 		name    string

@@ -194,23 +194,34 @@ type bearer struct {
 // one: the principal has no subject and no tenant. An empty token makes an
 // authenticator that refuses everything and that Mount rejects.
 func Bearer(token string, more ...string) Authenticator {
-	tokens := map[string]Principal{}
+	var tokens []Token
 	for _, t := range append([]string{token}, more...) {
-		tokens[t] = Principal{}
+		if !slices.ContainsFunc(tokens, func(known Token) bool { return known.Value == t }) { // all are one caller
+			tokens = append(tokens, Token{Value: t})
+		}
 	}
-	return Tokens(tokens)
+	return Tokens(tokens...)
 }
 
-// Tokens accepts bearer tokens that each name a caller: the map is from
-// token to principal. It is the smallest way to give each tenant its own
-// credential. The Claims of a principal are shared by every request that
-// presents its token: treat them as read-only.
-func Tokens(tokens map[string]Principal) Authenticator {
+// Token is a bearer token and the caller it names
+type Token struct {
+	Value     string
+	Principal Principal
+}
+
+// Tokens accepts bearer tokens that each name a caller. It is the smallest
+// way to give each tenant its own credential. Two of them with one value,
+// such as a placeholder that was never replaced, would let one tenant write
+// to another's backend: like an empty token, that makes an authenticator that
+// refuses everything and that Mount rejects. The Claims of a principal are
+// shared by every request that presents its token: treat them as read-only.
+func Tokens(tokens ...Token) Authenticator {
 	if len(tokens) == 0 {
 		return invalid{errors.New("auth: no bearer token")}
 	}
 	b := bearer{tokens: make(map[[sha256.Size]byte]Principal, len(tokens))}
-	for t, p := range tokens {
+	for _, token := range tokens {
+		t, p := token.Value, token.Principal
 		if strings.TrimSpace(t) == "" {
 			return invalid{errors.New("auth: a bearer token is empty")}
 		}
@@ -220,7 +231,11 @@ func Tokens(tokens map[string]Principal) Authenticator {
 		if p.Scheme == "" {
 			p.Scheme = "bearer"
 		}
-		b.tokens[sha256.Sum256([]byte(t))] = p
+		hash := sha256.Sum256([]byte(t))
+		if other, taken := b.tokens[hash]; taken {
+			return invalid{fmt.Errorf("auth: two callers have the same bearer token: %q of tenant %q, and %q of tenant %q", other.Subject, other.Tenant, p.Subject, p.Tenant)}
+		}
+		b.tokens[hash] = p
 	}
 	return b
 }

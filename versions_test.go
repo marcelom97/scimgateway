@@ -120,7 +120,7 @@ func (s slow) Replace(ctx context.Context, id string, g *scim.Group, _ scim.Repl
 // credentials that name no tenant reach it.
 func TestWithoutVersionsAResourceHasOneQueue(t *testing.T) {
 	const writers = 8
-	tokens := auth.Tokens(map[string]auth.Principal{"one": {Subject: "idp-one"}, "two": {Subject: "idp-two"}})
+	tokens := auth.Tokens(auth.Token{Value: "one", Principal: auth.Principal{Subject: "idp-one"}}, auth.Token{Value: "two", Principal: auth.Principal{Subject: "idp-two"}})
 	for name, mount := range map[string]func(*scimgateway.Gateway, scim.Backend) error{
 		"two mounts": func(gw *scimgateway.Gateway, b scim.Backend) error {
 			if err := gw.Mount("one", b, tokens); err != nil {

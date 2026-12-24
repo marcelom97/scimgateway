@@ -175,11 +175,11 @@ func TestDiscoveryDescribesTheMount(t *testing.T) {
 // a 500, not a surprise.
 func TestPerCallerMounts(t *testing.T) {
 	tenants := map[string]*scimtest.MemoryBackend{"acme": scimtest.NewMemoryBackend(), "globex": scimtest.NewMemoryBackend()}
-	tokens := auth.Tokens(map[string]auth.Principal{
-		"t-acme": {Subject: "idp", Tenant: "acme"}, "t-globex": {Subject: "idp", Tenant: "globex"},
-		"t-none": {Subject: "stray"}, "t-suspended": {Subject: "idp", Tenant: "suspended"}, "t-odd": {Subject: "idp", Tenant: "odd"},
-		"t-expired": {Subject: "idp", Tenant: "expired"},
-	})
+	tokens := auth.Tokens(
+		auth.Token{Value: "t-acme", Principal: auth.Principal{Subject: "idp", Tenant: "acme"}}, auth.Token{Value: "t-globex", Principal: auth.Principal{Subject: "idp", Tenant: "globex"}},
+		auth.Token{Value: "t-none", Principal: auth.Principal{Subject: "stray"}}, auth.Token{Value: "t-suspended", Principal: auth.Principal{Subject: "idp", Tenant: "suspended"}}, auth.Token{Value: "t-odd", Principal: auth.Principal{Subject: "idp", Tenant: "odd"}},
+		auth.Token{Value: "t-expired", Principal: auth.Principal{Subject: "idp", Tenant: "expired"}},
+	)
 	calls := 0
 	resolve := func(_ context.Context, caller auth.Principal) (scim.Backend, error) {
 		calls++
