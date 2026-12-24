@@ -237,7 +237,6 @@ type subject[T inmem.Resource] struct {
 	codec   doc.Codec[T]
 	make    func(n int) *T // a new resource with what the type requires; different n, different values
 	full    func(n int) doc.Doc
-	whole   func(n int) doc.Doc // full, and the members also when Replace leaves them alone
 	head    func(*T) (id string, meta *scim.Meta)
 	label   func(*T) string    // a value the kit changes and reads back
 	relabel func(*T, string)   // sets it
@@ -447,8 +446,7 @@ func userSubject(b scim.Backend) subject[scim.User] {
 	}
 	return subject[scim.User]{
 		name: "User", store: b.Users, typ: typ, codec: doc.Users, text: field.name, unique: "userName",
-		full:  func(n int) doc.Doc { return full(typ, n) },
-		whole: func(n int) doc.Doc { return full(typ, n) },
+		full: func(n int) doc.Doc { return full(typ, n) },
 		make: func(n int) *scim.User {
 			u, _ := doc.Users.To(minimal(typ, n))
 			u.UserName = fmt.Sprintf("kit.user%d@example.com", n)
@@ -480,7 +478,7 @@ func groupSubject(b scim.Backend) subject[scim.Group] {
 	if typ == nil {
 		typ = scim.GroupType()
 	}
-	whole := func(n int) doc.Doc {
+	fullGroup := func(n int) doc.Doc {
 		d := full(typ, n)
 		if d["members"] != nil {
 			d["members"] = []any{map[string]any{"value": fmt.Sprintf("kit-m%d", n)}, map[string]any{"value": fmt.Sprintf("kit-m%d", n+1)}}
@@ -488,14 +486,7 @@ func groupSubject(b scim.Backend) subject[scim.Group] {
 		return d
 	}
 	s := subject[scim.Group]{
-		name: "Group", store: b.Groups, typ: typ, codec: doc.Groups, text: "displayName", whole: whole,
-		full: func(n int) doc.Doc {
-			d := whole(n)
-			if b.Members != nil {
-				delete(d, "members") // Replace leaves them alone
-			}
-			return d
-		},
+		name: "Group", store: b.Groups, typ: typ, codec: doc.Groups, text: "displayName", full: fullGroup,
 		make: func(n int) *scim.Group {
 			g, _ := doc.Groups.To(minimal(typ, n))
 			g.DisplayName = fmt.Sprintf("Kit Group %d", n)
@@ -1411,14 +1402,6 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 	renamed := change("attributes and members together", scim.MemberChange{Attributes: named("Kit Members Renamed"), Remove: []string{"kit-c"}}, count-1)
 	if renamed.DisplayName != "Kit Members Renamed" {
 		fail("attributes and members together", "displayName is %q", renamed.DisplayName)
-	}
-	// Replace on the group store leaves the membership alone
-	next := named("Kit Members Again")
-	next.Members = []scim.MemberRef{{Value: "kit-ignored"}}
-	if _, err := b.Groups.Replace(ctx, g.ID, next, scim.ReplaceOptions{}); err != nil {
-		fail("replace", "%v", err)
-	} else if got := read(); len(got.Members) != count-1 {
-		fail("Replace leaves the membership as it is", "after a Replace the group has %d members, want %d", len(got.Members), count-1)
 	}
 	return out
 }

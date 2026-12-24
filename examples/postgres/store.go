@@ -187,8 +187,7 @@ func loadGroups(ctx context.Context, db querier, tenant string, need func(string
 // groups is the scim.Store of groups, and their member store
 type groups struct{ *table[scim.Group] }
 
-// Create stores a group with the members it arrives with. Replace, which is
-// the table's, leaves the members alone: they arrive at ChangeMembers.
+// Create stores a group with the members it arrives with
 func (g groups) Create(ctx context.Context, group *scim.Group) (created *scim.Group, err error) {
 	members := group.Members
 	err = g.transaction(ctx, func(tx *sql.Tx) error {
@@ -201,6 +200,16 @@ func (g groups) Create(ctx context.Context, group *scim.Group) (created *scim.Gr
 		return g.load(ctx, tx, g.tenant, everything, map[string]*scim.Group{created.ID: created}, []string{created.ID})
 	})
 	return created, err
+}
+
+// Replace sets a group and all its members. The gateway does not call it: it
+// sends every change of a stored group to ChangeMembers.
+func (g groups) Replace(ctx context.Context, id string, group *scim.Group, o scim.ReplaceOptions) (*scim.Group, error) {
+	replaced, err := g.ChangeMembers(ctx, id, scim.MemberChange{ReplaceAll: true, Add: group.Members, Attributes: group, ExpectedVersion: o.ExpectedVersion})
+	if err != nil {
+		return nil, err
+	}
+	return replaced, g.load(ctx, g.db, g.tenant, everything, map[string]*scim.Group{id: replaced}, []string{id})
 }
 
 // ChangeMembers reads the row of the group and no member. Requests that add

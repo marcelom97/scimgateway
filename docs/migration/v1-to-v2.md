@@ -355,7 +355,7 @@ func (m members) ChangeMembers(ctx context.Context, groupID string, c scim.Membe
 
 Three rules, each checked by the kit: a member that is present stays as it is stored (`DO NOTHING`, not `DO UPDATE`); a change that changes nothing leaves the version; member ids compare with case. [`examples/postgres`](../../examples/postgres/store.go) has the whole of it.
 
-Your group store's `Replace` then leaves the membership alone. If your v1 plugin parsed member operations itself to avoid loading the group, delete that parser: `c.Add` and `c.Remove` are what it produced.
+The gateway then sends every change of a stored group to `ChangeMembers`, one of its name alone too, and never calls your group store's `Replace`. That one still means what it says, the group and all its members: call `ChangeMembers` in it with `ReplaceAll`. If your v1 plugin parsed member operations itself to avoid loading the group, delete that parser: `c.Add` and `c.Remove` are what it produced.
 
 A PATCH of such a group answers 204, not 200 with the group. Entra ID and Okta accept both.
 

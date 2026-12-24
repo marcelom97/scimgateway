@@ -159,8 +159,10 @@ type Store[T any] interface {
 	// keeps the stored password, and every other value that is never
 	// returned, when r has none.
 	//
-	// When the backend has a [MemberStore], Replace on a group leaves the
-	// membership as it is, whatever r.Members holds.
+	// The members of a group are part of its state: a group without members
+	// replaces one that has some. The gateway does not call Replace on a
+	// group when the backend has a [MemberStore], which can do the work of
+	// Replace: a [MemberChange] with ReplaceAll, r.Members and r.
 	Replace(ctx context.Context, id string, r *T, o ReplaceOptions) (*T, error)
 
 	// Delete removes the resource, or returns ErrNotFound. With an expected
@@ -338,7 +340,8 @@ func lower(attrs []string) []string {
 
 // MemberStore changes a group without loading its members. A backend whose
 // groups can be large sets [Backend.Members]; the gateway then sends every
-// change of membership here and none to the group store's Replace.
+// change to a stored group here, one of its name alone too, and none to the
+// group store's Replace.
 //
 // It is a field of Backend, not an interface a store may also implement,
 // so a wrapper around the group store cannot hide it.
@@ -371,12 +374,13 @@ type MemberChange struct {
 	// list and Remove is empty. A PUT, and a PATCH that replaces or removes
 	// the members attribute, arrive this way.
 	ReplaceAll bool
-	// Attributes, when not nil, also replaces every other attribute of the
-	// group, as the group store's Replace would, in the same atomic step. It
+	// Attributes, when not nil, also replaces every attribute of the group
+	// but its members, as Replace would, in the same atomic step. It
 	// keeps what Replace keeps: meta.created, and stored values that are
 	// never returned and that Attributes does not have.
 	// It is how a PUT, or a PATCH that changes a name and members together,
-	// stays one write. Its Members field is not used.
+	// stays one write; a PATCH of the name alone comes with nothing to add
+	// or remove. Its Members field is empty.
 	Attributes *Group
 	// ExpectedVersion is as in [ReplaceOptions].
 	ExpectedVersion string

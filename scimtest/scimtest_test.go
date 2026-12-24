@@ -381,6 +381,19 @@ func (m filtersWithoutMembers) List(ctx context.Context, q scim.Query) (scim.Pag
 	return inmem.List(all.Resources, q)
 }
 
+// keepsMembers is a group store beside a member store whose Replace writes the
+// group's own columns and forgets the rows of its members
+type keepsMembers struct{ groups }
+
+func (g keepsMembers) Replace(ctx context.Context, id string, next *scim.Group, o scim.ReplaceOptions) (*scim.Group, error) {
+	stored, err := g.Get(ctx, id, scim.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	next.Members = stored.Members
+	return g.groups.Replace(ctx, id, next, o)
+}
+
 // brokenMembers is a member store that breaks one promise
 type brokenMembers struct {
 	scim.MemberStore
@@ -485,6 +498,11 @@ func TestTheKitCatchesEveryMutant(t *testing.T) {
 		{"users: compares the version, then writes, in two steps", usersOf(func(b users) users { return twoSteps[scim.User]{b, userVersion} }), "User/the version check and the write are one step", nil},
 		{"groups: compares the version, then writes, in two steps", groupsOf(func(b groups) groups { return twoSteps[scim.Group]{b, groupVersion} }), "Group/the version check and the write are one step", nil},
 		{"stores a write it then refuses", usersOf(func(b users) users { return writesThenRefuses{b} }), "User/a refused write has no effect", nil},
+		{"members: Replace of the group store leaves them alone", func() scim.Backend {
+			b := sqlish.Open().For("acme")
+			b.Groups = keepsMembers{b.Groups}
+			return b
+		}, "Group/a Replace stores the whole new state", nil},
 		{"reads a user from a replica that lags", usersOf(func(b users) users { return &lags[scim.User]{Store: b} }), "User/a Get sees every write that is done", nil},
 		{"reads a group from a replica that lags", groupsOf(func(b groups) groups { return &lags[scim.Group]{Store: b} }), "Group/a Get sees every write that is done", nil},
 		{"reads a group from a cache that a change of members does not touch", func() scim.Backend {

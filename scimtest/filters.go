@@ -28,7 +28,7 @@ import (
 func checkFilters[T inmem.Resource](c *config, s subject[T]) []Finding {
 	ctx := context.Background()
 	check := s.name + "/every filter is answered exactly or refused"
-	first, second := s.linked(ctx, s.whole(1), 11), s.linked(ctx, s.whole(2), 12)
+	first, second := s.linked(ctx, s.full(1), 11), s.linked(ctx, s.full(2), 12)
 	bare := func(n int) doc.Doc { d, _ := s.codec.From(s.make(n)); return d }
 	accented := bare(7)
 	if s.unique == "userName" {
@@ -37,7 +37,7 @@ func checkFilters[T inmem.Resource](c *config, s subject[T]) []Finding {
 	// A store may have rules of its own, and refuse what stands before the
 	// last in a row
 	for _, choices := range [][]doc.Doc{
-		{twoValues(s.typ, first, s.whole(4))},
+		{twoValues(s.typ, first, s.full(4))},
 		{withoutTypes(s.typ, otherCase(s.typ, second)), otherCase(s.typ, second), withoutTypes(s.typ, second), second},
 		{bare(3)},
 		{emptyLists(s.typ, bare(5)), bare(5)},

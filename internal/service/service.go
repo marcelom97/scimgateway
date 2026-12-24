@@ -371,11 +371,10 @@ func (s *Service) Patch(ctx context.Context, k *Kind, id string, ops []patch.Op,
 			return next, schema.ValidateChange(next, cur, k.Type)
 		}
 	}
-	replace := func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error) {
-		return k.Store.Replace(ctx, id, next, expected)
-	}
 	if k.Members == nil {
-		return s.update(ctx, k, id, pre, scim.Projection{}, false, apply(ops), replace)
+		return s.update(ctx, k, id, pre, scim.Projection{}, false, apply(ops), func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error) {
+			return k.Store.Replace(ctx, id, next, expected)
+		})
 	}
 
 	// The backend has a member store: membership never travels as a list.
@@ -392,9 +391,10 @@ func (s *Service) Patch(ctx context.Context, k *Kind, id string, ops []patch.Op,
 	version, one := pre.one()
 	switch {
 	case !m.Touched:
-		// Other attributes only. Read the group without its members;
-		// Replace leaves the membership as it is.
-		return noBody(s.update(ctx, k, id, pre, withoutMembers, false, apply(m.Rest), replace))
+		// Other attributes only: read without members, and change none.
+		// The group store's Replace would take the group without its members
+		// for a group that has none.
+		return noBody(s.update(ctx, k, id, pre, withoutMembers, false, apply(m.Rest), s.changeMembers(k, id, scim.MemberChange{}, true)))
 
 	case m.Simple && len(m.Rest) == 0 && (one || !pre.pinned()):
 		// Members only, named by value: one call, no read, no queue. The
@@ -414,13 +414,22 @@ func (s *Service) Patch(ctx context.Context, k *Kind, id string, ops []patch.Op,
 
 	case m.Simple:
 		// Members by value and other attributes: read without members,
-		// then one atomic write of both.
-		return noBody(s.update(ctx, k, id, pre, withoutMembers, true, apply(m.Rest), s.changeMembers(k, id, m.Change, true)))
+		// then one atomic write of both. Whether the members change, only
+		// the store knows; attributes that stay the same are left out, so
+		// that a change of nothing is one to the store too.
+		attributes, rest := false, apply(m.Rest)
+		return noBody(s.update(ctx, k, id, pre, withoutMembers, true, func(cur doc.Doc) (doc.Doc, error) {
+			next, err := rest(cur)
+			attributes = err == nil && !doc.Equal(cur, next)
+			return next, err
+		}, func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error) {
+			return s.changeMembers(k, id, m.Change, attributes)(ctx, next, expected)
+		}))
 	}
 	// Members addressed in a way that needs the list, such as
 	// members[display eq "x"]: read everything, apply in memory, and set
 	// the whole list in one atomic write.
-	return noBody(s.update(ctx, k, id, pre, scim.Projection{}, true, apply(ops), func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error) {
+	return noBody(s.update(ctx, k, id, pre, scim.Projection{}, false, apply(ops), func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error) {
 		members := doc.ListToMembers(next["members"])
 		return s.changeMembers(k, id, scim.MemberChange{ReplaceAll: true, Add: members}, true)(ctx, next, expected)
 	}))

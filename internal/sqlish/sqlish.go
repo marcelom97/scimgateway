@@ -477,21 +477,13 @@ func (g groups) fill(row *groupRow, group *scim.Group) {
 	}
 }
 
-// Replace updates the group row and leaves the member rows alone: this
-// backend has a member store, so membership never arrives here.
+// Replace sets the group row and the member rows. The gateway sends every
+// change of a stored group to ChangeMembers, which does the same.
 func (g groups) Replace(_ context.Context, id string, group *scim.Group, o scim.ReplaceOptions) (*scim.Group, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.stats.Transactions++
-	row, err := g.check(id, group, o.ExpectedVersion)
-	if err != nil {
-		return nil, err
-	}
-	return g.toGroup(g.write(row, group), false), nil
+	return g.change(id, scim.MemberChange{ReplaceAll: true, Add: group.Members, Attributes: group, ExpectedVersion: o.ExpectedVersion}, true)
 }
 
-// check is the WHERE clause of the UPDATE of a group row, shared by Replace
-// and ChangeMembers: the row exists, has the expected version, and the new
+// check is the WHERE clause of the UPDATE of a group row: the row exists, has the expected version, and the new
 // external id is free. It writes nothing, so a refusal has no effect.
 func (g groups) check(id string, attributes *scim.Group, expected string) (*groupRow, error) {
 	row, ok := g.groups[g.key(id)]
@@ -577,10 +569,13 @@ type members struct{ *view }
 // changed (the member was there already, or was not there to remove) the
 // version stays, so the ETag does.
 func (m members) ChangeMembers(_ context.Context, groupID string, c scim.MemberChange) (*scim.Group, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.stats.Transactions++
-	g := groups(m)
+	return groups(m).change(groupID, c, false)
+}
+
+func (g groups) change(groupID string, c scim.MemberChange, withMembers bool) (*scim.Group, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.stats.Transactions++
 	row, err := g.check(groupID, c.Attributes, c.ExpectedVersion) // fails before anything is written
 	if err != nil {
 		return nil, err
@@ -597,5 +592,5 @@ func (m members) ChangeMembers(_ context.Context, groupID string, c scim.MemberC
 	if changed > 0 || c.Attributes != nil {
 		row = g.write(row, c.Attributes)
 	}
-	return g.toGroup(row, false), nil
+	return g.toGroup(row, withMembers), nil
 }
