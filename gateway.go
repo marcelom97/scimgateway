@@ -39,6 +39,8 @@ import (
 
 // Options configures a Gateway. They are read once, by New.
 type Options struct {
+	_ [0]func() // it may grow, so == cannot compare it
+
 	// BaseURL is the public URL the gateway is reached at, without the
 	// mount name: meta.location is BaseURL/<mount>/Users/<id>, and
 	// BaseURL/Users/<id> for NewHandler. Required and absolute.

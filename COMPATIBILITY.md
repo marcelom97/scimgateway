@@ -12,7 +12,7 @@ scimgateway follows [semantic versioning](https://semver.org/). Four things can 
 
 **Go API.** A minor release only adds; a patch release adds nothing. `gorelease` checks each release against the one before. Two kinds of addition can still reach your code:
 
-- Structs may get new fields: write `scim.Backend{Users: users}`, with field names. A new ability of a backend is a new field that may stay empty.
+- Structs may get new fields: write `scim.Backend{Users: users}`, with field names. Those that may get a field of any kind cannot be compared with `==`. A new ability of a backend is a new field that may stay empty.
 - No method is ever added to `scim.Store`, `scim.MemberStore` or `auth.Authenticator` in a minor release.
 
 **What a backend must do.** The contract is the documentation of `scim.Store` and `scim.MemberStore`. A minor release does not add to it.

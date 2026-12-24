@@ -159,6 +159,11 @@ type Store[T any] interface {
 	Capabilities() Capabilities
 }
 
+// grows is in the structs that may get fields of any kind in a minor
+// release. It takes no space, and == does not compile with it: a struct that
+// can be compared could never get a slice or a function.
+type grows [0]func()
+
 // GetOptions are the options of [Store.Get].
 type GetOptions struct {
 	Attributes Projection
@@ -166,6 +171,8 @@ type GetOptions struct {
 
 // ReplaceOptions are the options of [Store.Replace].
 type ReplaceOptions struct {
+	_ grows
+
 	// ExpectedVersion is the [Meta.Version] the stored resource must have.
 	// The gateway sets it to the version of the resource it read, or to the
 	// client's If-Match. Empty means no condition.
@@ -174,6 +181,8 @@ type ReplaceOptions struct {
 
 // DeleteOptions are the options of [Store.Delete].
 type DeleteOptions struct {
+	_ grows
+
 	ExpectedVersion string
 }
 
@@ -375,6 +384,8 @@ type MemberChange struct {
 // a field that is nil when absent: nothing is found by a type assertion, and
 // a struct copy keeps what the copier does not know about.
 type Backend struct {
+	_ grows
+
 	// Users serves /Users. Nil: the backend has no users, and User is not
 	// listed in /ResourceTypes.
 	Users Store[User]
@@ -396,12 +407,16 @@ type Backend struct {
 // per-caller mount is given a Shape, because its discovery endpoints are
 // public and must answer before any caller, and so any backend, is known.
 type Shape struct {
+	_ grows
+
 	Users, Groups *TypeShape // nil: not served
 	Members       bool       // the backends have a member store
 }
 
 // TypeShape is the part of a [Shape] for one resource type.
 type TypeShape struct {
+	_ grows
+
 	Type         *ResourceType // nil: the built-in description
 	Capabilities Capabilities
 }
