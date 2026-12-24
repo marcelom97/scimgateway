@@ -11,14 +11,15 @@ v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to co
 
 ### Highlights
 * **A backend stores; the gateway does the protocol.** `scim.Store` has six methods. The gateway applies PATCH and PUT, validates, and writes with the version it read, so no concurrent change is lost.
-* **Backends own their versions.** The ETag is the store's version, `If-Match` is checked by the store in one step with the write, and a read of a group can leave out its members.
+* **Backends own their versions.** The ETag is the store's version, `If-Match` is checked by the store in one step with the write, and a read of a group can leave out its members. A backend without a version computes one with `inmem.ContentVersion`.
 * **An error of a backend is a 500,** unless it is one of the errors of package `scim`. It is never "not found" by accident.
 * **Extension data is kept,** registered or not, and `/Schemas` describes what a backend really stores.
 * **Authenticators of your own** can say what is wrong with a token (`auth.Refusal`), and that they could not check it, which is a 503 and no longer looks like a wrong password. [Authentication](docs/authentication.md) has what identity providers ask for.
 * **Tenants:** `MountPerCaller` gives each caller the backend of their tenant.
-* **Large groups:** a backend with a `scim.MemberStore` gets the members to add and to remove, and the list is not loaded. Only an operation that names members by something else than their id, such as `members[display eq "Ann"]`, reads and writes all of it.
+* **Large groups:** a backend with a `scim.MemberStore` gets every change of a stored group as the attributes to set and the members to add and to remove, and the list is not loaded. Only an operation that names members by something else than their id, such as `members[display eq "Ann"]`, reads and writes all of it.
 * **`contrib/sqlfilter`,** a module of its own, turns filters into SQL for PostgreSQL and SQLite and says what SQL cannot answer exactly.
-* **`scimtest.TestBackend`** checks the whole contract, including about 2,200 filters, and replays the sequences of Entra ID, Okta and OneLogin.
+* **`scimtest.TestBackend`** checks the whole contract, including about 2,200 filters. **`scimtest.RunClientFixtures`** replays the sequences of Entra ID, Okta and OneLogin against the endpoint you serve.
+* **Mistakes are found at startup.** A schema that contradicts itself and a token that is there twice are refused, before a request comes in.
 
 ### Upgrade notes
 * Go 1.27 or later. The library has no dependencies.
@@ -26,6 +27,7 @@ v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to co
 * There is no adapter for v1 plugins. v1.4 gets security fixes for 6 months after v2.0.0.
 * Every ETag changes once.
 * `externalId` compares with case (RFC 7643 section 3.1).
+* Whole numbers in filters compare exactly. Two that differ by one no longer look the same above 2^53.
 * An empty string is no value: `title eq ""` finds nobody, as `title pr` never found them.
 
 ## [v1.4.1] - 2026-12-21

@@ -422,7 +422,9 @@ func TestCollidingNamesHaveOneOutcome(t *testing.T) {
 }
 
 // The time a PUT takes grows with what the body holds, not with its square:
-// a body within the limits can name half a million members
+// a body within the limits can name half a million members. Four times the
+// body takes about four times as long; it would be sixteen times. A limit in
+// seconds would depend on the machine and on the race detector.
 func TestLargePut(t *testing.T) {
 	list := func(n int, each string) string {
 		var b strings.Builder
@@ -432,18 +434,35 @@ func TestLargePut(t *testing.T) {
 		return b.String()[1:]
 	}
 	for name, c := range map[string]struct {
-		backend          scim.Backend
-		path, seed, body string
+		n       int
+		backend func() scim.Backend
+		path    string
+		bodies  func(n int) (seed, body string)
 	}{
-		"members of a member store": {sqlish.Open().For("acme"), "/hr/Groups", `{"displayName":"g"}`, `{"displayName":"g","members":[` + list(100_000, `{"value":"m%d"}`) + `]}`},
-		"extensions":                {scimtest.NewMemoryBackend().Backend(), "/hr/Users", `{"userName":"u",` + list(40_000, `"urn:x%d:User":{"a":"b"}`) + `}`, `{"userName":"u",` + list(40_000, `"urn:x%d:User":{"a":"c"}`) + `}`},
+		"members of a member store": {15_000, func() scim.Backend { return sqlish.Open().For("acme") }, "/hr/Groups", func(n int) (string, string) {
+			return `{"displayName":"g"}`, `{"displayName":"g","members":[` + list(n, `{"value":"m%d"}`) + `]}`
+		}},
+		"extensions": {5_000, func() scim.Backend { return scimtest.NewMemoryBackend().Backend() }, "/hr/Users", func(n int) (string, string) {
+			return `{"userName":"u",` + list(n, `"urn:x%d:User":{"a":"b"}`) + `}`, `{"userName":"u",` + list(n, `"urn:x%d:User":{"a":"c"}`) + `}`
+		}},
 	} {
-		gw := openGateway(t, c.backend, scimgateway.Limits{})
-		id := call(gw, "POST", c.path, c.seed).body["id"].(string)
-		start := time.Now()
-		got := call(gw, "PUT", c.path+"/"+id, c.body)
-		if took := time.Since(start); got.Code != 200 || took > 4*time.Second {
-			t.Errorf("a PUT with many %s: %d after %s", name, got.Code, took)
+		put := func(n int) time.Duration {
+			gw := openGateway(t, c.backend(), scimgateway.Limits{})
+			seed, body := c.bodies(n)
+			id := call(gw, "POST", c.path, seed).body["id"].(string)
+			start := time.Now()
+			if got := call(gw, "PUT", c.path+"/"+id, body); got.Code != 200 {
+				t.Fatalf("a PUT with %d %s: %d", n, name, got.Code)
+			}
+			return time.Since(start)
 		}
+		small, large := put(c.n), put(4*c.n)
+		if large > 9*small { // the machine may have been busy
+			small, large = put(c.n), put(4*c.n)
+		}
+		if large > 9*small {
+			t.Errorf("a PUT with %d %s took %s, and one with %d took %s", c.n, name, small, 4*c.n, large)
+		}
+		t.Logf("%s: %d in %s, %d in %s", name, c.n, small, 4*c.n, large)
 	}
 }
