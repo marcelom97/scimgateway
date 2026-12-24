@@ -5,6 +5,7 @@
 package query
 
 import (
+	"cmp"
 	"encoding/json"
 	"sort"
 	"strings"
@@ -35,7 +36,9 @@ func List(all []doc.Doc, q scim.Query) (page []int, total int) {
 			e.created, _ = time.Parse(time.RFC3339Nano, text)
 		}
 		if q.Sort != nil {
-			e.key = sortKey(d, q.Sort.By)
+			if e.key = sortKey(d, q.Sort.By); q.Sort.By.Leaf().Known && q.Sort.By.Leaf().Type == scim.String {
+				e.key = eval.Text(e.key)
+			}
 		}
 		matched = append(matched, e)
 	}
@@ -106,7 +109,10 @@ func sortKey(d doc.Doc, by scim.AttrPath) any {
 }
 
 // compareKeys orders two sort keys ascending. No value, or an empty string,
-// is greater than any value.
+// is greater than any value. It is one order for all values a store may
+// hold, also those that are not of the attribute's type: otherwise the
+// order would depend on where the store has them, and a page could repeat
+// what another page had.
 func compareKeys(a, b any, exact, isTime bool) int {
 	missing := func(v any) bool { return v == nil || v == "" }
 	switch {
@@ -117,17 +123,22 @@ func compareKeys(a, b any, exact, isTime bool) int {
 	case missing(b):
 		return -1
 	}
+	if c := cmp.Compare(rank(a), rank(b)); c != 0 {
+		return c
+	}
 	switch x := a.(type) {
 	case string:
-		y, ok := b.(string)
-		if !ok {
-			return 0
-		}
-		if isTime {
+		y, _ := b.(string)
+		if isTime { // what is no time is after every time
 			tx, errX := time.Parse(time.RFC3339Nano, x)
 			ty, errY := time.Parse(time.RFC3339Nano, y)
-			if errX == nil && errY == nil {
+			switch {
+			case errX == nil && errY == nil:
 				return tx.Compare(ty)
+			case errX == nil:
+				return -1
+			case errY == nil:
+				return 1
 			}
 		}
 		if !exact {
@@ -144,14 +155,20 @@ func compareKeys(a, b any, exact, isTime bool) int {
 		}
 		return 1
 	}
-	x, y := num(a), num(b)
-	switch {
-	case x < y:
-		return -1
-	case x > y:
+	return cmp.Compare(num(a), num(b))
+}
+
+// rank puts booleans before numbers and numbers before texts
+func rank(v any) int {
+	switch v.(type) {
+	case bool:
+		return 0
+	case int64, float64, json.Number:
 		return 1
+	case string:
+		return 2
 	}
-	return 0
+	return 3
 }
 
 func num(v any) float64 {

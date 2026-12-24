@@ -172,21 +172,8 @@ func compare(c scim.Compare, values []any) bool {
 	exact := leaf.Known && leaf.CaseExact
 	isTime := leaf.Known && leaf.Type == scim.DateTime
 	if leaf.Known && leaf.Type == scim.String {
-		// The attribute's type decides how a value compares, not the Go
-		// type it happens to be stored as: a number or a boolean that a
-		// store holds for a string attribute (v1 checked nothing inside the
-		// enterprise extension) compares as its text.
 		for i, v := range values {
-			switch x := v.(type) {
-			case bool:
-				values[i] = strconv.FormatBool(x)
-			case int64:
-				values[i] = strconv.FormatInt(x, 10)
-			case float64:
-				values[i] = strconv.FormatFloat(x, 'f', -1, 64)
-			case json.Number:
-				values[i] = x.String()
-			}
+			values[i] = Text(v)
 		}
 	}
 	switch c.Op {
@@ -309,4 +296,22 @@ func number(v any) (float64, bool) {
 		return f, err == nil
 	}
 	return 0, false
+}
+
+// Text is a value of an attribute that is a string. The attribute's type
+// decides how a value compares, not the Go type it happens to be stored as:
+// a number or a boolean that a store holds for a string attribute (v1
+// checked nothing inside the enterprise extension) compares as its text.
+func Text(v any) any {
+	switch x := v.(type) {
+	case bool:
+		return strconv.FormatBool(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case json.Number:
+		return x.String()
+	}
+	return v
 }
