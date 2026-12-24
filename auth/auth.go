@@ -53,7 +53,10 @@ type Authenticator interface {
 	//     the token's issuer cannot be fetched. With a 401 instead, the
 	//     provider would take its credentials for wrong and stop.
 	//   - 401 for every other error, such as scim.ErrNotFound from a store
-	//     that was asked for the tenant.
+	//     that was asked for the tenant, and for ErrUnauthenticated that
+	//     wraps one of the above.
+	//
+	// A *scim.Error anywhere in the error decides by its own kind.
 	//
 	// The text of an error is logged and not sent; only the Detail of a
 	// *scim.Error reaches the client, and only with 403, 429 and 503. To

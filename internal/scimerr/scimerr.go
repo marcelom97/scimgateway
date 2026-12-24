@@ -27,7 +27,7 @@ var (
 	ErrSlowBody      = errors.New("scim: request body took too long") // 408
 	// ErrUnauthenticated is auth.ErrUnauthenticated, for code that may not
 	// import auth
-	ErrUnauthenticated = errors.New("scim: unauthenticated")
+	ErrUnauthenticated = errors.New("auth: unauthenticated")
 	// ErrContention: the gateway's own read-modify-write kept losing to
 	// writers outside this process until Limits.WriteTimeout ran out. 429
 	// with Retry-After, the one status for "try again" that a client is

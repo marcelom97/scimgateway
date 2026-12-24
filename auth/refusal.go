@@ -23,8 +23,8 @@ import (
 type Refusal struct {
 	// Kind decides the status: ErrForbidden for 403, scim.ErrUnavailable
 	// for 503, scim.ErrRateLimited for 429. Anything else, nil included, is
-	// 401. The Detail and RetryAfter of a *scim.Error of these three kinds
-	// are sent.
+	// 401. The Detail of a *scim.Error of these three kinds is sent, and
+	// its RetryAfter with 503 and 429.
 	Kind error
 	// Challenges are the values of WWW-Authenticate in a 401 or 403. With
 	// none, a 401 has the challenges of Schemes.

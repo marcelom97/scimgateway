@@ -98,7 +98,7 @@ func TestWhatAnAuthenticatorsErrorAnswers(t *testing.T) {
 
 // Of several authenticators, one that forbids has the last word, then one
 // that could not check, then one that has seen too much. What one of them
-// calls wrong credentials is none of these, whatever else is in its error.
+// calls wrong credentials is none of these, also if it wraps one of them.
 func TestWhichErrorOfAnyOfWins(t *testing.T) {
 	wrong := fmt.Errorf("%w: tenant check: %w", auth.ErrUnauthenticated, auth.ErrForbidden)
 	for name, c := range map[string]struct {
