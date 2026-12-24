@@ -23,9 +23,14 @@ const scope = "scim"
 // a user and in the list "roles" for a program, Okta in the list "scp".
 type claims struct {
 	jwt.RegisteredClaims
-	Tenant string `json:"tenant"`
-	Scope  string `json:"scope"`
+	ClientID string `json:"client_id"`
+	Tenant   string `json:"tenant"`
+	Scope    string `json:"scope"`
 }
+
+// tokenType tells an access token from every other JWT that the same key may
+// sign one day, such as an ID token (RFC 9068 section 2.1)
+const tokenType = "at+jwt"
 
 // mlDSA signs and checks tokens with ML-DSA (FIPS 204), a signature that a
 // quantum computer is not known to break, in the way of RFC 9964. The jwt
@@ -64,7 +69,8 @@ func (m mlDSA) Sign(text string, key any) ([]byte, error) {
 // Whoever issues the token chooses its algorithm. Entra ID and Okta get it
 // from a token endpoint of yours and do not look into it, so that is you.
 // An issuer that you do not run may still sign with RS256: then key is an
-// *rsa.PublicKey, and the one valid method is "RS256".
+// *rsa.PublicKey, and the one valid method is "RS256". Many issuers write
+// "JWT" as the type of every token: then the audience has to tell them apart.
 func JWT(key *mldsa.PublicKey, audience, issuer string) (auth.Authenticator, error) {
 	if key == nil || audience == "" || issuer == "" {
 		return nil, errors.New("jwt: a key, an audience and an issuer are needed: without one of them its check is off")
@@ -85,7 +91,17 @@ func JWT(key *mldsa.PublicKey, audience, issuer string) (auth.Authenticator, err
 			return auth.Principal{}, auth.ErrUnauthenticated
 		}
 		var c claims
-		if _, err := parser.ParseWithClaims(strings.TrimSpace(token), &c, func(*jwt.Token) (any, error) { return key, nil }); err != nil {
+		_, err := parser.ParseWithClaims(strings.TrimSpace(token), &c, func(t *jwt.Token) (any, error) {
+			typ, _ := t.Header["typ"].(string)
+			if strings.TrimPrefix(strings.ToLower(typ), "application/") != tokenType {
+				return nil, fmt.Errorf("a JWT of the type %q is no access token", typ)
+			}
+			return key, nil
+		})
+		if err == nil && c.Subject == "" {
+			err = errors.New("the token names nobody")
+		}
+		if err != nil {
 			// The client learns that it needs a new token; why is logged
 			return auth.Principal{}, &auth.Refusal{Challenges: []string{challenge + `, error="invalid_token"`}, Cause: err}
 		}

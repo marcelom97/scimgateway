@@ -57,12 +57,17 @@ func TestJWT(t *testing.T) {
 		maps.DeleteFunc(c, func(_ string, v any) bool { return v == nil })
 		return c
 	}
-	sign := func(method jwt.SigningMethod, key any, c jwt.MapClaims) string {
-		token, err := jwt.NewWithClaims(method, c).SignedString(key)
+	signAs := func(typ string, method jwt.SigningMethod, key any, c jwt.MapClaims) string {
+		unsigned := jwt.NewWithClaims(method, c)
+		unsigned.Header["typ"] = typ
+		token, err := unsigned.SignedString(key)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return token
+	}
+	sign := func(method jwt.SigningMethod, key any, c jwt.MapClaims) string {
+		return signAs("at+jwt", method, key, c)
 	}
 	mlDSA44, mlDSA87 := mlDSA{mldsa.MLDSA44()}, mlDSA{mldsa.MLDSA87()}
 	good := sign(mlDSA87, key, with(nil))
@@ -84,6 +89,10 @@ func TestJWT(t *testing.T) {
 		"a good token":              {"Bearer " + sign(mlDSA87, key, with(nil)), 200},
 		"bearer in lower case":      {"bearer " + sign(mlDSA87, key, with(nil)), 200},
 		"one of several audience":   {"Bearer " + sign(mlDSA87, key, with(jwt.MapClaims{"aud": []string{"other", audience}})), 200},
+		"the type in full":          {"Bearer " + signAs("application/AT+JWT", mlDSA87, key, with(nil)), 200},
+		"a JWT for something else":  {"Bearer " + signAs("logout+jwt", mlDSA87, key, with(nil)), 401},
+		"a JWT of no known use":     {"Bearer " + signAs("JWT", mlDSA87, key, with(nil)), 401},
+		"for nobody":                {"Bearer " + sign(mlDSA87, key, with(jwt.MapClaims{"sub": nil})), 401},
 		"no header":                 {"", 401},
 		"another scheme":            {"Basic " + sign(mlDSA87, key, with(nil)), 401},
 		"no JWT":                    {"Bearer abc", 401},
@@ -251,8 +260,8 @@ func TestClientsFromTheEnvironment(t *testing.T) {
 		"nothing":        {nil, 0},
 		"a short secret": {map[string]string{"SCIM_CLIENT_SECRET": "demo"}, 0},
 		"a secret":       {map[string]string{"SCIM_CLIENT_SECRET": secret}, 1},
-		"no tenant id":   {map[string]string{"ENTRA_TENANT_ID": "acme"}, 0},
-		"both":           {map[string]string{"SCIM_CLIENT_SECRET": secret, "ENTRA_TENANT_ID": guid, "ENTRA_AUDIENCE": "a", "ENTRA_AUTHORIZED_PARTY": "p"}, 2},
+		"no issuer":      {map[string]string{"ENTRA_ISSUER": "acme"}, 0},
+		"both":           {map[string]string{"SCIM_CLIENT_SECRET": secret, "ENTRA_ISSUER": "https://login.microsoftonline.com/" + guid + "/v2.0", "ENTRA_AUDIENCE": "a", "ENTRA_AUTHORIZED_PARTY": "p"}, 2},
 	} {
 		clients, err := clientsFrom(func(name string) string { return c.env[name] })
 		if len(clients) != c.want || (err == nil) != (c.want > 0) {

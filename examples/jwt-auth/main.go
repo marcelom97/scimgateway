@@ -10,9 +10,9 @@
 //
 // jwt.go checks an access token. token.go hands them out, for a secret or for
 // a JWT of the provider, whose keys keyset.go fetches. For workload identity
-// federation with Entra ID, set the three values that its portal shows:
-// ENTRA_TENANT_ID, ENTRA_AUDIENCE and ENTRA_AUTHORIZED_PARTY; the client's id
-// is "entra".
+// federation with Entra ID, set three of the values that its portal shows:
+// ENTRA_ISSUER, ENTRA_AUDIENCE and ENTRA_AUTHORIZED_PARTY; the client's id is
+// "entra", and the scope, where the portal asks for one, "scim".
 //
 // The tokens are signed with ML-DSA-87, the largest size of the post-quantum
 // signature ML-DSA. They have more than 6,000 characters, and many proxies
@@ -65,13 +65,22 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	endpoint, err := NewTokenEndpoint(key, issuer, audience, clients, slog.Default())
+	h, err := newHandler(key, clients)
 	if err != nil {
 		return err
 	}
+	slog.Info("serving SCIM", "url", "http://localhost:8080/scim", "tokens", "http://localhost:8080/oauth2/token")
+	return (&http.Server{Addr: "localhost:8080", Handler: h, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second}).ListenAndServe()
+}
+
+func newHandler(key *mldsa.PrivateKey, clients map[string]Client) (http.Handler, error) {
+	endpoint, err := NewTokenEndpoint(key, issuer, audience, clients, slog.Default())
+	if err != nil {
+		return nil, err
+	}
 	guard, err := JWT(key.PublicKey(), audience, issuer)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// The users are those of one tenant. MountPerCaller serves many.
 	gateway, err := scimgateway.NewHandler(scimtest.NewMemoryBackend().Backend(), auth.ForTenant(tenant, guard), scimgateway.Options{
@@ -79,17 +88,12 @@ func serve() error {
 		Logger:  slog.Default(),
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	slog.Info("serving SCIM", "url", "http://localhost:8080/scim", "tokens", "http://localhost:8080/oauth2/token")
-	return (&http.Server{Addr: "localhost:8080", Handler: newMux(endpoint, gateway), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second}).ListenAndServe()
-}
-
-func newMux(endpoint, gateway http.Handler) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle("/oauth2/token", endpoint)
 	mux.Handle("/scim/", http.StripPrefix("/scim", gateway))
-	return mux
+	return mux, nil
 }
 
 // clientsFrom reads the clients from the environment. A service with
@@ -102,15 +106,15 @@ func clientsFrom(env func(string) string) (map[string]Client, error) {
 		}
 		clients["demo"] = Client{Tenant: tenant, SecretHash: sha256.Sum256([]byte(secret)), SecretExpires: time.Now().AddDate(1, 0, 0)}
 	}
-	if id := env("ENTRA_TENANT_ID"); id != "" {
-		trust, err := Entra(id, env("ENTRA_AUDIENCE"), env("ENTRA_AUTHORIZED_PARTY"))
+	if issuer := env("ENTRA_ISSUER"); issuer != "" {
+		trust, err := Entra(issuer, env("ENTRA_AUDIENCE"), env("ENTRA_AUTHORIZED_PARTY"))
 		if err != nil {
 			return nil, err
 		}
 		clients["entra"] = Client{Tenant: tenant, Trust: trust}
 	}
 	if len(clients) == 0 {
-		return nil, errors.New("no client: set SCIM_CLIENT_SECRET or ENTRA_TENANT_ID")
+		return nil, errors.New("no client: set SCIM_CLIENT_SECRET or ENTRA_ISSUER")
 	}
 	return clients, nil
 }

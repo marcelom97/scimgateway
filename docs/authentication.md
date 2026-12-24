@@ -21,6 +21,8 @@ As of December 2026 they are leaving fixed credentials for OAuth 2.0 with short-
 
 [`examples/jwt-auth`](../examples/jwt-auth/main.go) has both: [`token.go`](../examples/jwt-auth/token.go) is the endpoint, for a secret and for workload identity federation with Entra ID, [`keyset.go`](../examples/jwt-auth/keyset.go) fetches the keys of a provider, and [`jwt.go`](../examples/jwt-auth/jwt.go) is the authenticator. It is an example to copy from. It keeps its clients in memory, and has not been tried against Entra ID or Okta themselves.
 
+If you write the endpoint yourself, know that Entra ID can be set to send the client's secret in the header, in the body, or in both. Its guide for workload identity federation and its page on SCIM differ in what they show as the audience, so compare with the value that the customer's portal shows. A JWT from the provider is not made for your endpoint alone: it is good wherever the same workload identity is trusted, so ask customers to register one for your service only.
+
 The provider does not look into the access token. If the token endpoint is yours, you choose what the token is and how it is signed, so you can use the post-quantum signature ML-DSA today, as the example does. Such a token has more than 6,000 characters: try it with your provider and your proxies first.
 
 ## What an authenticator can answer
@@ -63,8 +65,9 @@ Each of these but introspection has a small authenticator in [`authenticators_te
 
 - **You choose the algorithm,** never the header of the token.
 - **Check the expiry, the audience and the issuer,** and require each of them to be there.
-- **Keys change without notice.** Keep the keys of an issuer by their `kid`. Fetch them again for a `kid` you do not know, and not more often than once in a while, because anybody can invent one. If you cannot fetch them, that is `scim.ErrUnavailable`. `KeySet` in the example does this.
-- **Do not fetch an address that a customer typed in.** It could be one inside your network. Ask for the tenant's id, and make the address from it.
+- **Keys change without notice.** Keep the keys of an issuer by their `kid`. Fetch them again for a `kid` you do not know, and not more often than once in a while, because anybody can invent one. If you cannot fetch them, that is `scim.ErrUnavailable`; use the ones you have for a while, and not for ever. `KeySet` in the example does this.
+- **Do not fetch an address that a customer typed in.** It could be one inside your network. Ask for the issuer, check that it is one of the provider's, and make the address from it. Do not follow redirects.
+- **Tell your tokens apart.** If a key signs more than access tokens, a token for something else must not open the SCIM endpoint. The type `at+jwt` ([RFC 9068](https://www.rfc-editor.org/info/rfc9068/)) says that a JWT is an access token.
 - **Change over without an outage:** `auth.AnyOf(yours, auth.Bearer(old))` accepts both until the provider has moved.
 - **Tenants:** put the tenant into `auth.Principal`. `MountPerCaller` then picks the backend, and `auth.ForTenant` keeps a token out of another tenant's mount.
 

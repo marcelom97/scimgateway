@@ -19,6 +19,7 @@ import (
 
 const (
 	keysRefresh = time.Hour        // so that a key the provider withdraws is not good for ever
+	keysKept    = 24 * time.Hour   // how long keys stay good while the provider does not answer
 	keysPause   = time.Minute      // between two fetches: anybody can invent a key id
 	keysTimeout = 10 * time.Second // for one fetch
 )
@@ -28,36 +29,43 @@ const (
 // that is not known is a reason to fetch them again.
 type KeySet struct {
 	URL    string
-	Client *http.Client // nil for http.DefaultClient
+	Client *http.Client // nil for one with the defaults; redirects are never followed
 
-	mu      sync.Mutex
+	fetching sync.Mutex // whoever needs keys that are not here waits for the one who asks
+	tried    time.Time
+	err      error // of the last try
+
+	mu      sync.Mutex // for these two, and never held during a fetch
 	keys    map[string]any
 	fetched time.Time // the last time it worked
-	tried   time.Time
-	err     error // of the last try
 }
 
 // Key returns the key with an id. It returns scim.ErrUnavailable when nobody
 // can say whether there is one, because the provider does not answer or was
-// asked a moment ago. While it does not answer, the keys it had stay good.
+// asked a moment ago.
 func (s *KeySet) Key(ctx context.Context, kid string) (any, error) {
 	if kid == "" {
 		return nil, errors.New("the token names no key")
 	}
-	s.mu.Lock() // also while the keys are fetched: whoever needs them waits
-	defer s.mu.Unlock()
-	key, known := s.keys[kid]
+	if key, age := s.cached(kid); key != nil && age <= keysRefresh {
+		return key, nil
+	}
+	s.fetching.Lock()
+	defer s.fetching.Unlock()
+	key, age := s.cached(kid) // again: somebody may have fetched it by now
 	asked := false
-	if (!known || time.Since(s.fetched) > keysRefresh) && time.Since(s.tried) > keysPause {
+	if (key == nil || age > keysRefresh) && time.Since(s.tried) > keysPause {
 		asked, s.tried = true, time.Now()
 		var keys map[string]any
 		if keys, s.err = s.fetch(ctx); s.err == nil {
+			s.mu.Lock()
 			s.keys, s.fetched = keys, s.tried
-			key, known = keys[kid]
+			s.mu.Unlock()
 		}
+		key, age = s.cached(kid)
 	}
 	switch {
-	case known:
+	case key != nil && age <= keysKept:
 		return key, nil
 	case s.err != nil:
 		return nil, fmt.Errorf("%w: %w", scim.ErrUnavailable, s.err)
@@ -65,6 +73,12 @@ func (s *KeySet) Key(ctx context.Context, kid string) (any, error) {
 		return nil, fmt.Errorf("%w: no key %q, and the keys were fetched a moment ago", scim.ErrUnavailable, kid)
 	}
 	return nil, fmt.Errorf("the provider has no key %q that can be used", kid)
+}
+
+func (s *KeySet) cached(kid string) (key any, age time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.keys[kid], time.Since(s.fetched)
 }
 
 func (s *KeySet) fetch(ctx context.Context) (map[string]any, error) {
@@ -75,10 +89,12 @@ func (s *KeySet) fetch(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	client := s.Client
-	if client == nil {
-		client = http.DefaultClient
+	var client http.Client
+	if s.Client != nil {
+		client = *s.Client
 	}
+	// A redirect could lead to plain HTTP, or to an address in your network
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	res, err := client.Do(r)
 	if err != nil {
 		return nil, err
@@ -91,15 +107,15 @@ func (s *KeySet) fetch(ctx context.Context) (map[string]any, error) {
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&set); err != nil {
 		return nil, fmt.Errorf("%s: %w", s.URL, err)
 	}
-	keys := map[string]any{}
+	if set.Keys == nil {
+		return nil, fmt.Errorf("%s has no list of keys", s.URL)
+	}
+	keys := map[string]any{} // may stay empty: then the provider withdrew what was here
 	for _, k := range set.Keys {
 		// A set may hold keys of other kinds, for others
-		if key, err := k.public(); err == nil && k.Kid != "" && k.Use != "enc" {
+		if key, err := k.public(); err == nil && k.Use != "enc" {
 			keys[k.Kid] = key
 		}
-	}
-	if len(keys) == 0 {
-		return nil, fmt.Errorf("%s has no key that can be used", s.URL)
 	}
 	return keys, nil
 }
@@ -120,8 +136,8 @@ func (k jwk) public() (any, error) {
 		}
 		exponent := new(big.Int).SetBytes(e)
 		key := &rsa.PublicKey{N: new(big.Int).SetBytes(n)}
-		if key.N.BitLen() < 2048 || exponent.BitLen() > 31 || exponent.Cmp(big.NewInt(3)) < 0 {
-			return nil, errors.New("an RSA key that is too weak or not valid")
+		if bits := key.N.BitLen(); bits < 2048 || bits > 8192 || exponent.BitLen() > 31 {
+			return nil, errors.New("an RSA key that is too weak, or takes too long to use")
 		}
 		key.E = int(exponent.Int64())
 		return key, nil

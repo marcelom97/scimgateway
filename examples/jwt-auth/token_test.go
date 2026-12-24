@@ -27,10 +27,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
-	scimgateway "github.com/marcelom97/scimgateway/v2"
-	"github.com/marcelom97/scimgateway/v2/auth"
 	"github.com/marcelom97/scimgateway/v2/scim"
-	"github.com/marcelom97/scimgateway/v2/scimtest"
 )
 
 // provider stands for an identity provider: it signs assertions, and
@@ -40,9 +37,20 @@ type provider struct {
 	keys  []map[string]string
 	down  bool
 	asked int
+	slow  time.Duration
+	// what it answers in place of its keys
+	status int
+	body   string
+	header http.Header
 }
 
 func (p *provider) RoundTrip(r *http.Request) (*http.Response, error) {
+	if p.slow > 0 {
+		select {
+		case <-time.After(p.slow):
+		case <-r.Context().Done():
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.asked++
@@ -53,7 +61,10 @@ func (p *provider) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, errors.New("connection refused")
 	}
 	body, _ := json.Marshal(map[string]any{"keys": p.keys})
-	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(body)), Request: r}, nil
+	if p.body != "" {
+		body = []byte(p.body)
+	}
+	return &http.Response{StatusCode: max(p.status, 200), Header: p.header, Body: io.NopCloser(bytes.NewReader(body)), Request: r}, nil
 }
 
 func (p *provider) set(down bool, keys ...map[string]string) {
@@ -162,7 +173,13 @@ func TestClientSecret(t *testing.T) {
 		"a client without a secret": {grant, []func(*http.Request){basic("entra", "")}, 401, "invalid_client"},
 		"no client":                 {grant, nil, 401, "invalid_client"},
 		"in the query":              {grant, []func(*http.Request){func(r *http.Request) { r.URL.RawQuery = inBody.Encode() }}, 401, "invalid_client"},
-		"in two ways":               {inBody, []func(*http.Request){encoded}, 400, "invalid_request"},
+		"in the header and in the body, as Entra ID can": {inBody, []func(*http.Request){encoded}, 200, ""},
+		"two secrets":               {with(url.Values{"client_id": {"okta"}, "client_secret": {"x"}}), []func(*http.Request){encoded}, 400, "invalid_request"},
+		"two clients":               {with(url.Values{"client_id": {"entra"}}), []func(*http.Request){encoded}, 400, "invalid_request"},
+		"a secret and an assertion": {with(url.Values{"client_assertion": {"x.y.z"}}), []func(*http.Request){encoded}, 400, "invalid_request"},
+		"not encoded":               {grant, []func(*http.Request){basic("okta", "S3cr3t%ZZtail")}, 401, "invalid_client"},
+		"a broken form":             {grant, []func(*http.Request){func(r *http.Request) { r.Body = io.NopCloser(strings.NewReader("client_secret=S3cr3t%ZZtail")) }}, 400, "invalid_request"},
+		"a wrong secret, logged":    {with(url.Values{"client_id": {"okta"}, "client_secret": {"S3cr3t-guess"}}), nil, 401, "invalid_client"},
 		"twice":                     {with(url.Values{"client_id": {"okta", "okta"}, "client_secret": {theSecret}}), nil, 400, "invalid_request"},
 		"no grant type":             {url.Values{}, []func(*http.Request){encoded}, 400, "invalid_request"},
 		"another grant type":        {url.Values{"grant_type": {"password"}}, []func(*http.Request){encoded}, 400, "unsupported_grant_type"},
@@ -174,7 +191,7 @@ func TestClientSecret(t *testing.T) {
 		if code, _ := got.body["error"].(string); got.status != c.status || code != c.error {
 			t.Errorf("%s: %d %v, want %d %s", name, got.status, got.body, c.status, c.error)
 		}
-		if got.header.Get("Cache-Control") != "no-store" || got.header.Get("Content-Type") != "application/json" {
+		if got.header.Get("Pragma") != "no-cache" || got.header.Get("Cache-Control") != "no-store" || got.header.Get("Content-Type") != "application/json" {
 			t.Errorf("%s: %v", name, got.header)
 		}
 		if (got.status == 401) != (got.header.Get("WWW-Authenticate") != "") {
@@ -187,11 +204,20 @@ func TestClientSecret(t *testing.T) {
 	if a, b := post(h, grant, basic("okta", "x")), post(h, grant, basic("nobody", "x")); a.body["error_description"] != b.body["error_description"] {
 		t.Error("the answer says which clients exist")
 	}
-	if strings.Contains(logs.String(), "a secret") || strings.Contains(logs.String(), url.QueryEscape(theSecret)) {
-		t.Error("a secret is in the log")
-	}
-
 	got := post(h, grant, encoded)
+	for _, secret := range []string{"a secret", url.QueryEscape(theSecret), "S3cr3t", "%ZZ", got.body["access_token"].(string)} {
+		if strings.Contains(logs.String(), secret) {
+			t.Errorf("%.20q is in the log", secret)
+		}
+	}
+	if !strings.Contains(logs.String(), "more than one kind") {
+		t.Error("the operator does not learn what was wrong with a request")
+	}
+	var c jwt.RegisteredClaims
+	token, _, err := jwt.NewParser().ParseUnverified(got.body["access_token"].(string), &c)
+	if err != nil || c.ExpiresAt.Sub(c.IssuedAt.Time) != time.Hour || c.ID == "" || token.Header["typ"] != "at+jwt" {
+		t.Errorf("%+v, %v", c, err)
+	}
 	if got.body["token_type"] != "Bearer" || got.body["expires_in"] != float64(3600) {
 		t.Errorf("%v", got.body)
 	}
@@ -214,10 +240,11 @@ func TestClientSecret(t *testing.T) {
 
 // What Entra ID sends with workload identity federation
 func TestAssertion(t *testing.T) {
+	var logs bytes.Buffer
 	classical, stranger, quantum := newRSA(t, 2048), newRSA(t, 2048), newKey(t, mldsa.MLDSA65())
 	p := &provider{}
 	p.set(false, rsaJWK("rsa-1", &classical.PublicKey), map[string]string{"kid": "pq-1", "kty": "AKP", "alg": "ML-DSA-65", "pub": base64.RawURLEncoding.EncodeToString(quantum.PublicKey().Bytes())})
-	h, _ := newEndpoint(t, p, io.Discard)
+	h, _ := newEndpoint(t, p, &logs)
 	der, err := x509.MarshalPKIXPublicKey(&classical.PublicKey)
 	if err != nil {
 		t.Fatal(err)
@@ -251,6 +278,10 @@ func TestAssertion(t *testing.T) {
 		"expired":                   {form("entra", bearer, signed(t, jwt.SigningMethodRS256, "rsa-1", classical, with(jwt.MapClaims{"exp": in(-time.Hour)}))), 401},
 		"never expires":             {form("entra", bearer, signed(t, jwt.SigningMethodRS256, "rsa-1", classical, with(jwt.MapClaims{"exp": nil}))), 401},
 		"issued tomorrow":           {form("entra", bearer, signed(t, jwt.SigningMethodRS256, "rsa-1", classical, with(jwt.MapClaims{"iat": in(24 * time.Hour), "exp": in(25 * time.Hour)}))), 401},
+		"of last month":             {form("entra", bearer, signed(t, jwt.SigningMethodRS256, "rsa-1", classical, with(jwt.MapClaims{"iat": in(-30 * 24 * time.Hour), "nbf": nil}))), 401},
+		"good for years":            {form("entra", bearer, signed(t, jwt.SigningMethodRS256, "rsa-1", classical, with(jwt.MapClaims{"exp": in(9999 * time.Hour)}))), 401},
+		"of no known age":           {form("entra", bearer, signed(t, jwt.SigningMethodRS256, "rsa-1", classical, with(jwt.MapClaims{"iat": nil}))), 401},
+		"another RSA algorithm":     {form("entra", bearer, signed(t, jwt.SigningMethodRS512, "rsa-1", classical, with(nil))), 401},
 		"another key":               {form("entra", bearer, signed(t, jwt.SigningMethodRS256, "rsa-1", stranger, with(nil))), 401},
 		"the key of another type":   {form("entra", bearer, signed(t, jwt.SigningMethodRS256, "pq-1", classical, with(nil))), 401},
 		"no key id":                 {form("entra", bearer, signed(t, jwt.SigningMethodRS256, "", classical, with(nil))), 401},
@@ -265,16 +296,25 @@ func TestAssertion(t *testing.T) {
 			t.Errorf("%s: %d %v, want %d", name, got.status, got.body, c.status)
 		}
 	}
+	if strings.Contains(logs.String(), good) || strings.Contains(logs.String(), good[strings.LastIndex(good, "."):]) {
+		t.Error("an assertion is in the log")
+	}
+	// A trust that did not come through NewTokenEndpoint turns no check off
+	if err := (&Trust{Audience: "workload-app", AuthorizedParty: "provisioning-app", Keys: p.keySet()}).verify(context.Background(), good); err == nil {
+		t.Error("a trust without an issuer trusts everybody")
+	}
 }
 
 func TestKeySet(t *testing.T) {
 	first, second := newRSA(t, 2048), newRSA(t, 2048)
 	weak := rsaJWK("weak", &rsa.PublicKey{N: new(big.Int).Lsh(big.NewInt(1), 1023), E: 65537})
+	huge := rsaJWK("huge", &rsa.PublicKey{N: new(big.Int).Lsh(big.NewInt(1), 100_000), E: 65537})
+	odd := map[string]string{"kid": "two", "kty": "EC"} // a key this code cannot use
 	synctest.Test(t, func(t *testing.T) {
 		p := &provider{}
 		encrypts := rsaJWK("enc", &first.PublicKey)
 		encrypts["use"] = "enc"
-		p.set(false, rsaJWK("one", &first.PublicKey), weak, encrypts, map[string]string{"kid": "odd", "kty": "EC"}, map[string]string{"kid": "bad", "kty": "RSA", "n": "%", "e": "AQAB"})
+		p.set(false, rsaJWK("one", &first.PublicKey), weak, huge, encrypts, map[string]string{"kid": "odd", "kty": "EC"}, map[string]string{"kid": "bad", "kty": "RSA", "n": "%", "e": "AQAB"})
 		s := p.keySet()
 		is := func(when, kid string, want *rsa.PublicKey, kind error) {
 			t.Helper()
@@ -300,7 +340,7 @@ func TestKeySet(t *testing.T) {
 		for range 5 {
 			is("not asked again", "invented", nil, scim.ErrUnavailable) // nobody knows
 		}
-		for _, kid := range []string{"weak", "enc", "odd", "bad", ""} {
+		for _, kid := range []string{"weak", "huge", "enc", "odd", "bad", ""} {
 			time.Sleep(2 * time.Minute)
 			is("no key to use", kid, nil, nil)
 		}
@@ -325,6 +365,69 @@ func TestKeySet(t *testing.T) {
 		time.Sleep(2 * time.Hour)
 		is("withdrawn", "one", nil, nil)
 		is("withdrawn", "two", &second.PublicKey, nil)
+
+		// Also when the provider now has only keys of another kind, or none
+		for _, keys := range [][]map[string]string{{odd}, {}} {
+			p.set(false, rsaJWK("two", &second.PublicKey))
+			time.Sleep(2 * time.Hour)
+			is("again", "two", &second.PublicKey, nil)
+			p.set(false, keys...)
+			time.Sleep(2 * time.Hour)
+			is("of another kind", "two", nil, nil)
+		}
+
+		// What is no key set says nothing about the keys
+		p.set(false, rsaJWK("two", &second.PublicKey))
+		time.Sleep(2 * time.Hour)
+		is("again", "two", &second.PublicKey, nil)
+		for name, broken := range map[string]*provider{
+			"an error": {status: 500, body: `{"keys":[]}`}, "no key set": {body: `{"error":"x"}`}, "a page": {body: "<html>"}, "too large": {body: `{"keys":[` + strings.Repeat(" ", 2<<20) + `]}`},
+		} {
+			p.status, p.body, p.header = broken.status, broken.body, broken.header
+			time.Sleep(2 * time.Hour)
+			is(name, "two", &second.PublicKey, nil)
+		}
+		p.asked, p.status, p.body, p.header = 0, 302, "x", http.Header{"Location": {"http://127.0.0.1/keys"}}
+		time.Sleep(2 * time.Hour)
+		is("a redirect", "two", &second.PublicKey, nil)
+		if p.asked != 1 {
+			t.Errorf("a redirect was followed: asked %d times", p.asked)
+		}
+
+		// But not for ever: nobody can withdraw a key while it is down
+		time.Sleep(24 * time.Hour)
+		is("down for a day", "two", nil, scim.ErrUnavailable)
+	})
+}
+
+// Whoever uses a key that is known does not wait for a slow provider that
+// somebody else's invented key id made us ask
+func TestAKnownKeyDoesNotWait(t *testing.T) {
+	key := newRSA(t, 2048)
+	synctest.Test(t, func(t *testing.T) {
+		p := &provider{}
+		p.set(false, rsaJWK("one", &key.PublicKey))
+		s := p.keySet()
+		if _, err := s.Key(context.Background(), "one"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Minute)
+		p.slow = 5 * time.Second
+		go func() { _, _ = s.Key(context.Background(), "invented") }()
+		synctest.Wait()
+		before := time.Now()
+		if _, err := s.Key(context.Background(), "one"); err != nil || time.Since(before) > 0 {
+			t.Errorf("waited %s, %v", time.Since(before), err)
+		}
+		time.Sleep(time.Minute)
+
+		// A provider that never answers is given up
+		p.slow = time.Hour
+		time.Sleep(2 * time.Minute)
+		before = time.Now()
+		if _, err := s.Key(context.Background(), "invented"); !errors.Is(err, scim.ErrUnavailable) || time.Since(before) > 10*time.Second {
+			t.Errorf("waited %s, %v", time.Since(before), err)
+		}
 	})
 }
 
@@ -371,16 +474,18 @@ func TestTheEndpointNeedsEverySetting(t *testing.T) {
 	keys := (&provider{}).keySet()
 	hash, later := sha256.Sum256([]byte(theSecret)), time.Now().Add(time.Hour)
 	for name, c := range map[string]Client{
-		"nothing":             {},
-		"no credentials":      {Tenant: "acme"},
-		"no tenant":           {SecretHash: hash, SecretExpires: later},
-		"a secret for ever":   {Tenant: "acme", SecretHash: hash},
-		"an empty secret":     {Tenant: "acme", SecretHash: sha256.Sum256(nil), SecretExpires: later},
-		"no issuer":           {Tenant: "acme", Trust: &Trust{Audience: "a", AuthorizedParty: "p", Keys: keys}},
-		"no audience":         {Tenant: "acme", Trust: &Trust{Issuer: "i", AuthorizedParty: "p", Keys: keys}},
-		"no authorized party": {Tenant: "acme", Trust: &Trust{Issuer: "i", Audience: "a", Keys: keys}},
-		"no keys":             {Tenant: "acme", Trust: &Trust{Issuer: "i", Audience: "a", AuthorizedParty: "p"}},
-		"keys over HTTP":      {Tenant: "acme", Trust: &Trust{Issuer: "i", Audience: "a", AuthorizedParty: "p", Keys: &KeySet{URL: "http://login.example.net/keys"}}},
+		"nothing":                  {},
+		"no credentials":           {Tenant: "acme"},
+		"no tenant":                {SecretHash: hash, SecretExpires: later},
+		"a secret for ever":        {Tenant: "acme", SecretHash: hash},
+		"an empty secret":          {Tenant: "acme", SecretHash: sha256.Sum256(nil), SecretExpires: later},
+		"a secret and a trust":     {Tenant: "acme", SecretHash: hash, SecretExpires: later, Trust: &Trust{Issuer: "i", Audience: "a", AuthorizedParty: "p", Keys: keys}},
+		"a trust, an empty secret": {Tenant: "acme", SecretHash: sha256.Sum256(nil), SecretExpires: later, Trust: &Trust{Issuer: "i", Audience: "a", AuthorizedParty: "p", Keys: keys}},
+		"no issuer":                {Tenant: "acme", Trust: &Trust{Audience: "a", AuthorizedParty: "p", Keys: keys}},
+		"no audience":              {Tenant: "acme", Trust: &Trust{Issuer: "i", AuthorizedParty: "p", Keys: keys}},
+		"no authorized party":      {Tenant: "acme", Trust: &Trust{Issuer: "i", Audience: "a", Keys: keys}},
+		"no keys":                  {Tenant: "acme", Trust: &Trust{Issuer: "i", Audience: "a", AuthorizedParty: "p"}},
+		"keys over HTTP":           {Tenant: "acme", Trust: &Trust{Issuer: "i", Audience: "a", AuthorizedParty: "p", Keys: &KeySet{URL: "http://login.example.net/keys"}}},
 	} {
 		if h, err := NewTokenEndpoint(key, issuer, audience, map[string]Client{"c": c}, slog.Default()); err == nil || h != nil {
 			t.Errorf("%s: %v, %v", name, h, err)
@@ -392,58 +497,71 @@ func TestTheEndpointNeedsEverySetting(t *testing.T) {
 		"issuer":   func() (http.Handler, error) { return NewTokenEndpoint(key, "", audience, fine, slog.Default()) },
 		"audience": func() (http.Handler, error) { return NewTokenEndpoint(key, issuer, "", fine, slog.Default()) },
 		"clients":  func() (http.Handler, error) { return NewTokenEndpoint(key, issuer, audience, nil, slog.Default()) },
+		"logger":   func() (http.Handler, error) { return NewTokenEndpoint(key, issuer, audience, fine, nil) },
 	} {
 		if h, err := f(); err == nil || h != nil {
 			t.Errorf("without %s: %v, %v", name, h, err)
 		}
 	}
-	for _, id := range []string{"", "x", "../../evil", "11111111-2222-3333-4444-555555555555/x"} {
-		if trust, err := Entra(id, "app", "provisioning"); err == nil {
-			t.Errorf("the tenant %q: %+v", id, trust)
+	const guid = "aaaaaaaa-2222-3333-4444-555555555555"
+	for _, issuer := range []string{
+		"", guid, "https://login.microsoftonline.com/common/v2.0", "https://login.microsoftonline.com/" + guid + "/v2.0/x", "https://login.microsoftonline.com/" + guid + "/v2.0\n",
+		"https://login.microsoftonline.com.evil.example/" + guid + "/v2.0", "x https://login.microsoftonline.com/" + guid + "/v2.0", "http://login.microsoftonline.com/" + guid + "/v2.0", "https://sts.windows.net/" + guid + "/",
+	} {
+		if trust, err := Entra(issuer, "app", "provisioning"); err == nil {
+			t.Errorf("the issuer %q: %+v", issuer, trust)
 		}
 	}
-	trust, err := Entra("11111111-2222-3333-4444-555555555555", "app", "provisioning")
-	if err != nil || trust.Issuer != "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0" || trust.Keys.URL != "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/discovery/v2.0/keys" || trust.Audience != "app" || trust.AuthorizedParty != "provisioning" {
-		t.Errorf("%+v, %v", trust, err)
+	for _, id := range []string{guid, strings.ToUpper(guid)} {
+		trust, err := Entra("https://login.microsoftonline.com/"+id+"/v2.0", "app", "provisioning")
+		if err != nil || trust.Issuer != "https://login.microsoftonline.com/"+guid+"/v2.0" || trust.Keys.URL != "https://login.microsoftonline.com/"+guid+"/discovery/v2.0/keys" || trust.Audience != "app" || trust.AuthorizedParty != "provisioning" {
+			t.Errorf("%+v, %v", trust, err)
+		}
 	}
 }
 
-// From the secret to a user, over HTTP
+// From the secret to a user, over HTTP, with what "go run ." serves
 func TestTheWholeWay(t *testing.T) {
-	endpoint, key := newEndpoint(t, &provider{}, io.Discard)
-	guard, err := JWT(key.PublicKey(), audience, issuer)
+	client := func(tenant string) Client {
+		return Client{Tenant: tenant, SecretHash: sha256.Sum256([]byte(theSecret)), SecretExpires: time.Now().Add(time.Hour)}
+	}
+	h, err := newHandler(newKey(t, mldsa.MLDSA87()), map[string]Client{"ours": client(tenant), "theirs": client("another tenant")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway, err := scimgateway.NewHandler(scimtest.NewMemoryBackend().Backend(), auth.ForTenant("acme", guard), scimgateway.Options{BaseURL: "https://id.example.com/scim"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewServer(newMux(endpoint, gateway))
+	srv := httptest.NewServer(h)
 	defer srv.Close()
-	r, _ := http.NewRequest("POST", srv.URL+"/oauth2/token", strings.NewReader("grant_type=client_credentials"))
-	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	r.SetBasicAuth("okta", url.QueryEscape(theSecret))
-	res, err := srv.Client().Do(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var token struct {
-		AccessToken string `json:"access_token"`
-	}
-	if err := errors.Join(json.NewDecoder(res.Body).Decode(&token), res.Body.Close()); err != nil {
-		t.Fatal(err)
-	}
-	for bearer, want := range map[string]int{token.AccessToken: 201, token.AccessToken + "x": 401} {
-		r, _ = http.NewRequest("POST", srv.URL+"/scim/Users", strings.NewReader(`{"userName":"ann"}`))
-		r.Header.Set("Authorization", "Bearer "+bearer)
+	do := func(path, kind, body string, set func(*http.Request)) (int, []byte) {
+		t.Helper()
+		r, err := http.NewRequest("POST", srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Content-Type", kind)
+		set(r)
 		res, err := srv.Client().Do(r)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_ = res.Body.Close()
-		if res.StatusCode != want {
-			t.Errorf("creating a user: %d, want %d", res.StatusCode, want)
+		raw, err := io.ReadAll(res.Body)
+		if err := errors.Join(err, res.Body.Close()); err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode, raw
+	}
+	for id, want := range map[string]int{"ours": 201, "theirs": 403} {
+		var token struct {
+			AccessToken string `json:"access_token"`
+		}
+		_, raw := do("/oauth2/token", "application/x-www-form-urlencoded", "grant_type=client_credentials", basic(id, url.QueryEscape(theSecret)))
+		if err := json.Unmarshal(raw, &token); err != nil || token.AccessToken == "" {
+			t.Fatalf("%s: %s, %v", id, raw, err)
+		}
+		for bearer, want := range map[string]int{token.AccessToken: want, token.AccessToken + "x": 401} {
+			status, raw := do("/scim/Users", "application/scim+json", `{"userName":"ann"}`, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+bearer) })
+			if status != want {
+				t.Errorf("%s creates a user: %d %s, want %d", id, status, raw, want)
+			}
 		}
 	}
 }
