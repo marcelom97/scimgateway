@@ -26,14 +26,13 @@ func filterUsers(all []*scim.User, q scim.Query) (scim.Page[scim.User], error) {
 // what it declares
 type versioned struct {
 	scim.Store[scim.User]
-	rewrite    func(string) string
-	noVersions bool
-	sort       bool
-	maxCount   int
+	rewrite  func(string) string
+	sort     bool
+	maxCount int
 }
 
 func (v versioned) Capabilities() scim.Capabilities {
-	return scim.Capabilities{Sort: v.sort, MaxCount: v.maxCount, NoVersions: v.noVersions}
+	return scim.Capabilities{Sort: v.sort, MaxCount: v.maxCount}
 }
 
 func (v versioned) out(u *scim.User, err error) (*scim.User, error) {
@@ -49,18 +48,13 @@ func (v versioned) Create(ctx context.Context, u *scim.User) (*scim.User, error)
 	return v.out(v.Store.Create(ctx, u))
 }
 func (v versioned) Replace(ctx context.Context, id string, u *scim.User, o scim.ReplaceOptions) (*scim.User, error) {
-	if v.noVersions {
-		o.ExpectedVersion = ""
-	}
 	return v.out(v.Store.Replace(ctx, id, u, o))
 }
 
-// TestVersionsAreValidatedAndOptionalOnlyOnPurpose: a version that cannot
-// be an ETag is a bug of the store, found at its first response and named
-// in the log. A store without versions says so and is served as one: no
-// ETag, If-Match is 412, ServiceProviderConfig says etag is not supported,
-// and the mount logs what that costs.
-func TestVersionsAreValidatedAndOptionalOnlyOnPurpose(t *testing.T) {
+// A version that cannot be an ETag is a bug of the store, found at its first
+// response and named in the log. One that is missing is found when the
+// gateway needs it.
+func TestVersionsAreValidated(t *testing.T) {
 	patch := `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"displayName","value":"A"}]}`
 	for name, rewrite := range map[string]func(string) string{
 		"an upstream ETag with its quotes": func(v string) string { return `W/"` + v + `"` },
@@ -79,25 +73,13 @@ func TestVersionsAreValidatedAndOptionalOnlyOnPurpose(t *testing.T) {
 
 	var logs bytes.Buffer
 	gw := newGateway(t, &logs)
-	if err := gw.Mount("hr", scim.Backend{Users: versioned{Store: scimtest.NewMemoryBackend().Users, noVersions: true}}, auth.None()); err != nil {
+	none := func(string) string { return "" }
+	if err := gw.Mount("hr", scim.Backend{Users: versioned{Store: scimtest.NewMemoryBackend().Users, rewrite: none}}, auth.None()); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(logs.String(), "no versions") {
-		t.Errorf("mounting a store without versions logs nothing: %s", logs.String())
-	}
-	created := call(gw, "POST", "/hr/Users", `{"userName":"a"}`)
-	path := "/hr/Users/" + created.body["id"].(string)
-	if created.Code != 201 || created.Header().Get("ETag") != "" || created.body["meta"].(map[string]any)["version"] != nil {
-		t.Errorf("create: %d, ETag %q, meta %v", created.Code, created.Header().Get("ETag"), created.body["meta"])
-	}
-	if got := call(gw, "PATCH", path, patch); got.Code != 200 || got.body["displayName"] != "A" {
-		t.Errorf("PATCH: %d %s", got.Code, got.Body)
-	}
-	if got := call(gw, "PATCH", path, patch, func(r *http.Request) { r.Header.Set("If-Match", `W/"1"`) }); got.Code != 412 {
-		t.Errorf("If-Match against a store without versions: %d, want 412", got.Code)
-	}
-	if got := call(gw, "GET", "/hr/ServiceProviderConfig", ""); got.body["etag"].(map[string]any)["supported"] != false {
-		t.Errorf("ServiceProviderConfig: %v", got.body["etag"])
+	path := "/hr/Users/" + call(gw, "POST", "/hr/Users", `{"userName":"a"}`).body["id"].(string)
+	if got := call(gw, "PATCH", path, patch); got.Code != 500 || !strings.Contains(logs.String(), "inmem.ContentVersion") {
+		t.Errorf("no version: %d; want 500 and a log line that says where to get one: %s", got.Code, logs.String())
 	}
 }
 

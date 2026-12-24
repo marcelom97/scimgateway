@@ -117,10 +117,6 @@ func ParseIfMatch(header string) Precondition {
 // race the client's to hear about.
 func (p Precondition) pinned() bool { return len(p.Tags) > 0 && !p.Any }
 
-// unmet reports that a precondition cannot hold, whatever is stored: the
-// client names a version, and the store has none.
-func (p Precondition) unmet(k *Kind) bool { return k.Caps.NoVersions && p.pinned() }
-
 // one returns the version the client named, when it is one and a store could
 // have given it out. Any other needs a read: an empty version means "no
 // condition" to a store, and text that is no version it may not accept.
@@ -251,8 +247,6 @@ func (s *Service) Create(ctx context.Context, k *Kind, body map[string]any) (Res
 func (s *Service) Delete(ctx context.Context, k *Kind, id string, pre Precondition) error {
 	expected, one := pre.one()
 	switch {
-	case pre.unmet(k):
-		return scim.ErrVersionMismatch
 	case pre.pinned() && !one: // find out which of them holds, then pin it
 		cur, err := k.Store.Get(ctx, id, scim.Only("id"))
 		if err != nil {
@@ -364,9 +358,6 @@ func (s *Service) Search(ctx context.Context, kinds []*Kind, reqs []ListRequest)
 
 // Patch applies the operations of a PATCH request.
 func (s *Service) Patch(ctx context.Context, k *Kind, id string, ops []patch.Op, pre Precondition) (Result, error) {
-	if pre.unmet(k) {
-		return Result{}, scim.ErrVersionMismatch
-	}
 	o := s.patchOptions(k)
 	apply := func(ops []patch.Op) func(doc.Doc) (doc.Doc, error) {
 		return func(cur doc.Doc) (doc.Doc, error) {
@@ -445,7 +436,7 @@ func (s *Service) memberResult(k *Kind, g *scim.Group) (doc.Doc, error) {
 	if err != nil {
 		return nil, scimerr.Contract("ChangeMembers returned a group the gateway cannot read: %v", err)
 	}
-	if !k.Caps.NoVersions && (d.Version() == "" || !validVersion(d.Version())) {
+	if d.Version() == "" || !validVersion(d.Version()) {
 		return nil, scimerr.Contract("ChangeMembers returned meta.version %q", d.Version())
 	}
 	schema.StripNever(d, k.Type)
@@ -478,9 +469,6 @@ func (s *Service) changeMembers(k *Kind, id string, change scim.MemberChange, wi
 // Replace handles PUT: the stored resource and the request are merged by
 // the mutability column, then written like a PATCH result.
 func (s *Service) Replace(ctx context.Context, k *Kind, id string, body map[string]any, pre Precondition) (Result, error) {
-	if pre.unmet(k) {
-		return Result{}, scim.ErrVersionMismatch
-	}
 	sent, err := schema.Normalize(body, s.schemaOptions(k))
 	if err != nil {
 		return Result{}, err
@@ -520,8 +508,7 @@ func (s *Service) Replace(ctx context.Context, k *Kind, id string, body map[stri
 //
 //  0. Wait for this resource's turn in this process (see queues). A turn is
 //     one round, and has a time limit, so a call to the store that hangs
-//     does not hold up the requests behind it; only without versions, when
-//     nothing would refuse its late write, a turn lasts until it is done.
+//     does not hold up the requests behind it.
 //     The whole loop, the waits included, has Limits.WriteContentionTimeout to finish.
 //  1. Read the resource. Its meta.version is the version of this round.
 //  2. If the client named versions (If-Match) and none is this one: 412,
@@ -561,7 +548,7 @@ func (s *Service) update(
 	}
 	round := func(attempt int) (Result, error) {
 		waiting, stop := context.WithDeadline(ctx, deadline)
-		release, err := s.queues.acquire(waiting, k.Scope+"\x00"+k.Type.Name+"\x00"+id, !k.Caps.NoVersions)
+		release, err := s.queues.acquire(waiting, k.Scope+"\x00"+k.Type.Name+"\x00"+id)
 		stop()
 		if err != nil {
 			if ctx.Err() == nil {
@@ -579,11 +566,10 @@ func (s *Service) update(
 			return Result{}, err
 		}
 		version := cur.Version()
-		if version == "" && !k.Caps.NoVersions {
+		if version == "" {
 			// No silent fallback: an unversioned write would be a lost
-			// update waiting to happen. A store that has no version says so
-			// with Capabilities.NoVersions and gets what that documents.
-			return Result{}, scimerr.Contract("%s %s has no meta.version; a store sets one (a counter, or inmem.ContentVersion) or declares Capabilities.NoVersions", k.Type.Name, id)
+			// update waiting to happen
+			return Result{}, scimerr.Contract("%s %s has no meta.version; a store sets one: a counter, or inmem.ContentVersion", k.Type.Name, id)
 		}
 		if !pre.allows(version) {
 			return Result{}, scim.ErrVersionMismatch

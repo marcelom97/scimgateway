@@ -11,7 +11,6 @@ package service
 
 import (
 	"context"
-	"reflect"
 
 	"github.com/marcelom97/scimgateway/v2/internal/doc"
 	"github.com/marcelom97/scimgateway/v2/internal/schema"
@@ -29,25 +28,8 @@ type Kind struct {
 	Caps    scim.Capabilities
 	// Scope names what the resources of this kind are unique within: the
 	// mount and, for a per-caller mount, the caller's tenant. Two kinds with
-	// one scope and one type share a queue per resource id; see ShareQueues.
+	// one scope and one type share a queue per resource id.
 	Scope string
-
-	backend any // the store as the backend has it
-}
-
-// ShareQueues gives the kinds of a new mount the queues of those that are
-// mounted already and have the same store, when it has no versions: there a
-// queue is all that keeps two writes to one resource apart. Two stores never
-// share one, or a slow call to one tenant's store would hold up another's.
-// A store value that cannot be compared is taken for a store of its own.
-func ShareQueues(kinds, mounted []*Kind) {
-	for _, k := range kinds {
-		for _, m := range mounted {
-			if k.Caps.NoVersions && k.Type.Name == m.Type.Name && reflect.ValueOf(k.backend).Comparable() && reflect.ValueOf(m.backend).Comparable() && k.backend == m.backend {
-				k.Scope = m.Scope
-			}
-		}
-	}
 }
 
 // Store is a scim.Store[T] seen through its codec: it takes and returns
@@ -77,15 +59,14 @@ type Page struct {
 //   - removes what is never returned (the User codec has already left the
 //     password out; this covers what a schema table adds);
 //   - derives schemas, which the gateway owns.
-func Erase[T any](s scim.Store[T], c doc.Codec[T], t *scim.ResourceType, caps scim.Capabilities) Store {
-	return erased[T]{s, c, t, caps}
+func Erase[T any](s scim.Store[T], c doc.Codec[T], t *scim.ResourceType) Store {
+	return erased[T]{s, c, t}
 }
 
 type erased[T any] struct {
-	s    scim.Store[T]
-	c    doc.Codec[T]
-	t    *scim.ResourceType
-	caps scim.Capabilities
+	s scim.Store[T]
+	c doc.Codec[T]
+	t *scim.ResourceType
 }
 
 func (e erased[T]) in(v *T, err error) (doc.Doc, error) {
@@ -99,18 +80,13 @@ func (e erased[T]) in(v *T, err error) (doc.Doc, error) {
 	if err != nil {
 		return nil, scimerr.Contract("the %s store returned a resource the gateway cannot read: %v", e.t.Name, err)
 	}
-	return boundary(d, e.t, e.caps)
+	return boundary(d, e.t)
 }
 
 // boundary is what every document that comes from a store passes through,
 // whatever its Go type was
-func boundary(d doc.Doc, t *scim.ResourceType, caps scim.Capabilities) (doc.Doc, error) {
-	switch version := d.Version(); {
-	case caps.NoVersions: // declared: whatever the store put there is not a version
-		if meta, ok := d["meta"].(map[string]any); ok {
-			delete(meta, "version")
-		}
-	case !validVersion(version):
+func boundary(d doc.Doc, t *scim.ResourceType) (doc.Doc, error) {
+	if version := d.Version(); !validVersion(version) {
 		return nil, scimerr.Contract("the %s store returned meta.version %q: a version is visible ASCII without quotes, commas or spaces (an upstream ETag goes in without its W/ and quotes)", t.Name, version)
 	}
 	schema.StripNever(d, t)
@@ -123,12 +99,11 @@ func boundary(d doc.Doc, t *scim.ResourceType, caps scim.Capabilities) (doc.Doc,
 // Group needs a schema table and a store, and no code here. v2.0 mounts
 // only the two built-in types; Guard is how a test, and a later release,
 // serves a third.
-func Guard(s Store, t *scim.ResourceType, caps scim.Capabilities) Store { return guarded{s, t, caps} }
+func Guard(s Store, t *scim.ResourceType) Store { return guarded{s, t} }
 
 type guarded struct {
-	s    Store
-	t    *scim.ResourceType
-	caps scim.Capabilities
+	s Store
+	t *scim.ResourceType
 }
 
 func (g guarded) in(d doc.Doc, err error) (doc.Doc, error) {
@@ -138,7 +113,7 @@ func (g guarded) in(d doc.Doc, err error) (doc.Doc, error) {
 	if d == nil {
 		return nil, scimerr.Contract("the %s store returned no resource and no error", g.t.Name)
 	}
-	return boundary(d.Clone(), g.t, g.caps)
+	return boundary(d.Clone(), g.t)
 }
 
 func (g guarded) Get(ctx context.Context, id string, want scim.Projection) (doc.Doc, error) {
@@ -251,9 +226,9 @@ func Bind(b scim.Backend, types []*scim.ResourceType, caps []scim.Capabilities, 
 		k := &Kind{Type: t, Caps: caps[i], Scope: mount + "\x00" + tenant}
 		switch t.Name {
 		case "User":
-			k.Store, k.backend = Erase(b.Users, doc.Users, t, caps[i]), b.Users
+			k.Store = Erase(b.Users, doc.Users, t)
 		case "Group":
-			k.Store, k.Members, k.backend = Erase(b.Groups, doc.Groups, t, caps[i]), b.Members, b.Groups
+			k.Store, k.Members = Erase(b.Groups, doc.Groups, t), b.Members
 		}
 		kinds = append(kinds, k)
 	}

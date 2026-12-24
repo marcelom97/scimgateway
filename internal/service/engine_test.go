@@ -227,7 +227,7 @@ func deviceType() *scim.ResourceType {
 func TestTheEngineIsGeneric(t *testing.T) {
 	typ := deviceType()
 	store := &docs{rows: map[string]doc.Doc{}}
-	k := &service.Kind{Type: typ, Store: service.Guard(store, typ, scim.Capabilities{}), Scope: "test"}
+	k := &service.Kind{Type: typ, Store: service.Guard(store, typ), Scope: "test"}
 	svc := service.New(service.Options{})
 	ctx := context.Background()
 

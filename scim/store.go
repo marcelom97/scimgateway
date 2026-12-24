@@ -55,8 +55,9 @@ import (
 //
 // # Versions
 //
-// Every resource a store returns carries [Meta.Version], unless the store
-// declares [Capabilities.NoVersions].
+// Every resource a store returns carries [Meta.Version]. A backend that has
+// none, such as a file, gets one from inmem.ContentVersion, computed from the
+// whole resource and compared under a lock of the store.
 //
 //   - It changes whenever a full read of the resource would return something
 //     else, and it is the same whatever attributes a read asked for.
@@ -186,8 +187,8 @@ type DeleteOptions struct {
 	ExpectedVersion string
 }
 
-// Capabilities describes a store. The zero value is the simplest store that
-// is safe: it has versions, knows the total, and cannot sort.
+// Capabilities describes a store. The zero value is the simplest store: it
+// cannot sort and has no limit of its own.
 type Capabilities struct {
 	// Sort: List honours Query.Sort. Without it the gateway answers a
 	// sortBy request with 400 and says so in ServiceProviderConfig; RFC
@@ -198,22 +199,6 @@ type Capabilities struct {
 	// limit of its own that is below the gateway's. The gateway never asks
 	// for more and publishes the smaller of the two. 0 means no limit.
 	MaxCount int
-	// NoVersions says, on purpose, that this store has no version to give.
-	// The gateway then sends no ETag, answers If-Match with 412, publishes
-	// etag.supported false, and logs a warning when the backend is mounted.
-	// Its own read-modify-write is then protected only inside one process:
-	// with several replicas, or with other writers to the backend, the last
-	// writer wins and a concurrent change can be lost. Inside the process
-	// the writes of one resource wait for each other, without a time limit
-	// for the one that is running: when a call to the store hangs, the
-	// others answer 429 after Limits.WriteContentionTimeout. The writes of two mounts
-	// wait for each other only when Gateway.Mount was given the same store
-	// value for both, one that == can compare. Nothing keeps two writes
-	// apart that come through two Gateways, through a MountPerCaller and
-	// any other mount, or through two values over one database: mount such
-	// a backend once. A store that returns no version without declaring
-	// this gets 500 for every PATCH and PUT.
-	NoVersions bool
 }
 
 // Query is a list request, validated and normalised by the gateway.

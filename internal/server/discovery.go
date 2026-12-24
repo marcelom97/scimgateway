@@ -103,9 +103,9 @@ func attributes(rows []*scim.Attribute) []any {
 // declared and from the limits. A feature is announced when every resource
 // type of the mount has it.
 func (s *Server) serviceProviderConfig(m *Mount, base string) map[string]any {
-	sort, versions, maxResults := true, true, s.MaxPageSize
+	sort, maxResults := true, s.MaxPageSize
 	for _, c := range m.Caps {
-		sort, versions = sort && c.Sort, versions && !c.NoVersions
+		sort = sort && c.Sort
 		if c.MaxCount > 0 {
 			maxResults = min(maxResults, c.MaxCount)
 		}
@@ -134,7 +134,7 @@ func (s *Server) serviceProviderConfig(m *Mount, base string) map[string]any {
 		"filter":                map[string]any{"supported": true, "maxResults": maxResults},
 		"changePassword":        supported(password),
 		"sort":                  supported(sort),
-		"etag":                  supported(versions),
+		"etag":                  supported(true),
 		"authenticationSchemes": schemes,
 		"meta":                  map[string]any{"resourceType": "ServiceProviderConfig", "location": base + "/ServiceProviderConfig"},
 	}

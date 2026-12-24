@@ -90,7 +90,7 @@ Start from the example that is closest to what you have:
 - Identity providers are moving from fixed tokens to OAuth 2.0. [Authentication](docs/authentication.md) says what they ask for and how to write an authenticator for it.
 - Give `Options.Logger` a logger. Without one the cause of a 500 is lost. Filter values, which can be personal data, are logged at debug level only.
 - A middleware that wraps the `http.ResponseWriter` needs an `Unwrap() http.ResponseWriter` method, or slow request bodies are not cut off.
-- Several replicas can share a store that has versions. A store without them (`NoVersions`) is safe on one replica only.
+- Several replicas can share a store that compares versions in the same step as it writes, such as in the `WHERE` of an `UPDATE`. A store that compares them under a lock of its own is safe on one replica only.
 
 ## Not supported
 

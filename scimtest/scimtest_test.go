@@ -637,43 +637,96 @@ func (h hooked) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], e
 	return page, err
 }
 
-// unversioned is a store that has no versions and says so
-type unversioned[T inmem.Resource] struct {
+// hashed is a store whose backend has no version, such as a file or an API
+// without ETags: it computes one from the content and compares it under a lock
+// of its own
+type hashed[T inmem.Resource] struct {
 	scim.Store[T]
 	meta    func(*T) *scim.Meta
 	latency time.Duration
+	mu      *sync.Mutex
 }
 
-func (s unversioned[T]) Capabilities() scim.Capabilities {
-	c := s.Store.Capabilities()
-	c.NoVersions = true
-	return c
-}
-func (s unversioned[T]) blank(r *T, err error) (*T, error) {
+// read returns the whole resource, which a store may do whatever was asked
+// for, with the version of its content
+func (s hashed[T]) read(ctx context.Context, id string) (*T, error) {
 	time.Sleep(s.latency)
-	if r != nil {
-		s.meta(r).Version = ""
+	r, err := s.Store.Get(ctx, id, scim.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	s.meta(r).Version = inmem.ContentVersion(r)
+	return r, nil
+}
+
+// compared runs a write if the version is the expected one, or none is
+func (s hashed[T]) compared(ctx context.Context, id, expected string, write func() error) (*T, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch now, err := s.read(ctx, id); {
+	case err != nil:
+		return nil, err
+	case expected != "" && s.meta(now).Version != expected:
+		return nil, scim.ErrVersionMismatch
+	}
+	if err := write(); err != nil {
+		return nil, err
+	}
+	r, err := s.read(ctx, id)
+	if errors.Is(err, scim.ErrNotFound) { // it was a Delete
+		return nil, nil
 	}
 	return r, err
 }
-func (s unversioned[T]) Get(ctx context.Context, id string, o scim.GetOptions) (*T, error) {
-	return s.blank(s.Store.Get(ctx, id, o))
+
+func (s hashed[T]) Get(ctx context.Context, id string, _ scim.GetOptions) (*T, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.read(ctx, id)
 }
-func (s unversioned[T]) Create(ctx context.Context, r *T) (*T, error) {
-	return s.blank(s.Store.Create(ctx, r))
+
+func (s hashed[T]) Create(ctx context.Context, r *T) (*T, error) {
+	created, err := s.Store.Create(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	s.meta(created).Version = inmem.ContentVersion(created)
+	return created, nil
 }
-func (s unversioned[T]) Replace(ctx context.Context, id string, r *T, _ scim.ReplaceOptions) (*T, error) {
-	return s.blank(s.Store.Replace(ctx, id, r, scim.ReplaceOptions{}))
+
+func (s hashed[T]) Replace(ctx context.Context, id string, r *T, o scim.ReplaceOptions) (*T, error) {
+	return s.compared(ctx, id, o.ExpectedVersion, func() error {
+		_, err := s.Store.Replace(ctx, id, r, scim.ReplaceOptions{})
+		return err
+	})
 }
-func (s unversioned[T]) Delete(ctx context.Context, id string, _ scim.DeleteOptions) error {
-	return s.Store.Delete(ctx, id, scim.DeleteOptions{})
+
+func (s hashed[T]) Delete(ctx context.Context, id string, o scim.DeleteOptions) error {
+	_, err := s.compared(ctx, id, o.ExpectedVersion, func() error { return s.Store.Delete(ctx, id, scim.DeleteOptions{}) })
+	return err
 }
-func (s unversioned[T]) List(ctx context.Context, q scim.Query) (scim.Page[T], error) {
+
+func (s hashed[T]) List(ctx context.Context, q scim.Query) (scim.Page[T], error) {
+	q.Attributes = scim.Projection{} // the version is that of the whole resource
 	page, err := s.Store.List(ctx, q)
 	for _, r := range page.Resources {
-		s.meta(r).Version = ""
+		s.meta(r).Version = inmem.ContentVersion(r)
 	}
 	return page, err
+}
+
+// hashedMembers changes the members of a hashed store under its lock
+type hashedMembers struct {
+	scim.MemberStore
+	groups hashed[scim.Group]
+}
+
+func (m hashedMembers) ChangeMembers(ctx context.Context, id string, c scim.MemberChange) (*scim.Group, error) {
+	return m.groups.compared(ctx, id, c.ExpectedVersion, func() error {
+		c.ExpectedVersion = ""
+		_, err := m.MemberStore.ChangeMembers(ctx, id, c)
+		return err
+	})
 }
 
 // bareMembers returns no more of a member than its id
@@ -687,17 +740,6 @@ func (g bareMembers) Get(ctx context.Context, id string, o scim.GetOptions) (*sc
 		}
 	}
 	return got, err
-}
-
-type unversionedMembers struct{ scim.MemberStore }
-
-func (m unversionedMembers) ChangeMembers(ctx context.Context, id string, c scim.MemberChange) (*scim.Group, error) {
-	c.ExpectedVersion = ""
-	g, err := m.MemberStore.ChangeMembers(ctx, id, c)
-	if g != nil {
-		g.Meta.Version = ""
-	}
-	return g, err
 }
 
 func userMeta(u *scim.User) *scim.Meta   { return u.Meta }
@@ -767,13 +809,14 @@ func TestTheKitPassesCorrectBackends(t *testing.T) {
 		"userName cannot change":         noRename(nil),
 		"userName is immutable":          noRename(immutable),
 		"values that are never returned": usersOf(typeWithSecret(), func(b users) users { return b }),
-		"no versions, users":             usersOf(nil, func(b users) users { return unversioned[scim.User]{b, userMeta, 0} }),
-		"no versions, groups over a network": func() scim.Backend {
-			return scim.Backend{Groups: unversioned[scim.Group]{scimtest.NewMemoryBackend().Groups, groupMeta, time.Millisecond}}
+		"versions computed from users":   usersOf(nil, func(b users) users { return hashed[scim.User]{b, userMeta, 0, &sync.Mutex{}} }),
+		"versions computed from groups, over a network": func() scim.Backend {
+			return scim.Backend{Groups: hashed[scim.Group]{scimtest.NewMemoryBackend().Groups, groupMeta, time.Millisecond, &sync.Mutex{}}}
 		},
-		"no versions, with a member store": func() scim.Backend {
+		"versions computed from groups, with a member store": func() scim.Backend {
 			b := sqlish.Open().For("acme")
-			return scim.Backend{Groups: unversioned[scim.Group]{b.Groups, groupMeta, 0}, Members: unversionedMembers{b.Members}}
+			groups := hashed[scim.Group]{b.Groups, groupMeta, 0, &sync.Mutex{}}
+			return scim.Backend{Groups: groups, Members: hashedMembers{b.Members, groups}}
 		},
 		"no sort, and a default for active": usersOf(nil, func(b users) users {
 			return hooked{users: b, caps: func(c *scim.Capabilities) { c.Sort = false }, write: func(_ string, u *scim.User) error {

@@ -30,19 +30,12 @@ type probe struct {
 
 	afterGet      func(ctx context.Context) // runs after every Get, outside the store's lock
 	ignoreVersion bool                      // the mutant: Replace does not compare
-	noVersions    bool                      // a store that has, and says it has, no version
 
 	gets, replaces, mismatches atomic.Int64
 }
 
 func newProbe(s scim.Store[scim.Group]) *probe {
 	return &probe{Store: s, open: make(chan struct{})}
-}
-
-func (p *probe) Capabilities() scim.Capabilities {
-	c := p.Store.Capabilities()
-	c.NoVersions = p.noVersions
-	return c
 }
 
 func (p *probe) Get(ctx context.Context, id string, o scim.GetOptions) (*scim.Group, error) {
@@ -63,9 +56,6 @@ func (p *probe) Get(ctx context.Context, id string, o scim.GetOptions) (*scim.Gr
 	if p.afterGet != nil {
 		p.afterGet(ctx)
 	}
-	if g != nil && p.noVersions {
-		g.Meta.Version = ""
-	}
 	return g, err
 }
 
@@ -78,9 +68,6 @@ func (p *probe) Replace(ctx context.Context, id string, g *scim.Group, o scim.Re
 	out, err := p.Store.Replace(ctx, id, g, o)
 	if errors.Is(err, scim.ErrVersionMismatch) {
 		p.mismatches.Add(1)
-	}
-	if out != nil && p.noVersions {
-		out.Meta.Version = ""
 	}
 	return out, err
 }
@@ -474,35 +461,6 @@ func TestNoSilentFallbackWithoutVersion(t *testing.T) {
 	}
 }
 
-// TestNoVersionsIsAnExplicitChoice: a store that declares NoVersions is
-// served: no version in any result, 412 for a client that names one, and,
-// inside one process, no lost update either, because the queue runs one
-// read-modify-write of a resource at a time. Across processes the last
-// writer wins; the declaration and the mount's warning say so.
-func TestNoVersionsIsAnExplicitChoice(t *testing.T) {
-	const writers = 16
-	backend := scimtest.NewMemoryBackend()
-	p := newProbe(backend.Groups)
-	p.noVersions, p.ignoreVersion, p.latency = true, true, time.Millisecond
-	k := groupKind(p)
-	svc := service.New(service.Options{})
-	id := newGroup(t, svc, k)
-
-	results, errs := patchAll([]*service.Service{svc}, []*service.Kind{k}, id, writers)
-	if ok, first := succeeded(errs); ok != writers || len(membersOf(t, backend.Groups, id)) != writers {
-		t.Errorf("%d of %d succeeded, %d members (%v)", ok, writers, len(membersOf(t, backend.Groups, id)), first)
-	}
-	for _, r := range results {
-		if r.Version != "" {
-			t.Errorf("a result has version %q; a store without versions gets no ETag", r.Version)
-		}
-	}
-	ops, _ := svc.DecodePatch(k, addMember(99))
-	if _, err := svc.Patch(context.Background(), k, id, ops, service.ParseIfMatch(`W/"1"`)); !errors.Is(err, scim.ErrVersionMismatch) {
-		t.Errorf("If-Match against a store without versions: %v, want 412", err)
-	}
-}
-
 func TestIfMatchIsAListOfQuotedTags(t *testing.T) {
 	for header, want := range map[string]service.Precondition{
 		`W/"3"`:                 {Tags: []string{"3"}},
@@ -718,51 +676,5 @@ func TestManyReplicasStayLive(t *testing.T) {
 			t.Errorf("%d replicas: %d of %d succeeded, %d members (first error: %v)", c.replicas, ok, c.writers, len(members), first)
 		}
 		t.Logf("%2d replicas, %d writers: %.1f rounds per write, most by one writer %d, %v in all", c.replicas, c.writers, float64(attempts)/float64(c.writers), worst, took.Round(time.Millisecond))
-	}
-}
-
-// slowWrites is a store without versions whose Replace takes a while
-type slowWrites struct {
-	scim.Store[scim.Group]
-	latency time.Duration
-}
-
-func (s slowWrites) Capabilities() scim.Capabilities {
-	c := s.Store.Capabilities()
-	c.NoVersions = true
-	return c
-}
-
-func (s slowWrites) Replace(ctx context.Context, id string, g *scim.Group, _ scim.ReplaceOptions) (*scim.Group, error) {
-	time.Sleep(s.latency)
-	return s.Store.Replace(ctx, id, g, scim.ReplaceOptions{})
-}
-
-// A store without versions has only the queue to protect it: a turn that
-// passed on while its holder still writes would lose one of the two writes.
-// So there a turn lasts as long as its request does, and a request that
-// waits too long is told to try again.
-func TestWithoutVersionsATurnIsNotPassedOn(t *testing.T) {
-	backend := scimtest.NewMemoryBackend()
-	k := groupKind(slowWrites{backend.Groups, 170 * time.Millisecond})
-	svc := service.New(service.Options{WriteContentionTimeout: 300 * time.Millisecond}) // a turn is 150 ms where it has a limit
-	id := newGroup(t, svc, k)
-	_, errs := patchAll([]*service.Service{svc}, []*service.Kind{k}, id, 2)
-	if ok, first := succeeded(errs); ok != 2 {
-		t.Errorf("%d of 2 requests succeeded: %v", ok, first)
-	}
-	if members := membersOf(t, backend.Groups, id); len(members) != 2 {
-		t.Errorf("2 requests answered success and the group has %d of 2 members", len(members))
-	}
-
-	// More than fit into the time: some are refused, none is lost
-	if err := backend.Groups.Delete(context.Background(), id, scim.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	id = newGroup(t, svc, k)
-	_, errs = patchAll([]*service.Service{svc}, []*service.Kind{k}, id, 8)
-	ok, first := succeeded(errs)
-	if members := membersOf(t, backend.Groups, id); len(members) != ok || ok == 8 || !errors.Is(first, scimerr.ErrContention) {
-		t.Errorf("%d requests answered success and the group has %d members; the others: %v", ok, len(members), first)
 	}
 }

@@ -323,7 +323,7 @@ func (p provisioning) List(_ context.Context, q scim.Query) (scim.Page[scim.User
 | Keep the stored password when `Replace` gets none | Section 1 |
 | Keep every other value that is never returned, when `Replace` gets none | The gateway never sees it. `scim.KeepNeverReturned(type, stored.Extensions, &next.Extensions)` does it for extensions kept as one document |
 
-If you truly have no version (a REST API without ETags, a file): declare `scim.Capabilities{NoVersions: true}`. You are served without ETags, `If-Match` answers 412, and concurrent PATCH requests are safe on one replica only. There, a call to your backend that hangs holds up the other writes of that one resource. Read the warning that `Mount` logs.
+If your backend has no version (a REST API without ETags, a file): compute one with `inmem.ContentVersion` from the whole resource, and compare it under a lock of your own, in the same step as the write. The lock protects the writes of one process. With several replicas, or other programs that write to that backend, a concurrent change can still be lost: only the backend itself can prevent that.
 
 | You no longer | Because |
 | --- | --- |

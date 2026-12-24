@@ -68,7 +68,7 @@ func TestPutKeepsWhatAClientCannotSet(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &docs{rows: map[string]doc.Doc{}}
-			k := &service.Kind{Type: typ, Store: service.Guard(store, typ, scim.Capabilities{}), Scope: "test"}
+			k := &service.Kind{Type: typ, Store: service.Guard(store, typ), Scope: "test"}
 			svc := service.New(service.Options{})
 			ctx := context.Background()
 			created, err := svc.Create(ctx, k, map[string]any{"displayName": "d", "serialNumber": "SN-7"})
@@ -136,7 +136,7 @@ func TestPatchKeepsWhatAClientCannotSet(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &docs{rows: map[string]doc.Doc{}}
-			k := &service.Kind{Type: typ, Store: service.Guard(store, typ, scim.Capabilities{}), Scope: "test"}
+			k := &service.Kind{Type: typ, Store: service.Guard(store, typ), Scope: "test"}
 			svc := service.New(service.Options{})
 			ctx := context.Background()
 			created, err := svc.Create(ctx, k, map[string]any{"displayName": "d"})

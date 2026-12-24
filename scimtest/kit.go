@@ -205,7 +205,7 @@ func checkDeletedMember(c *config, b scim.Backend) []Finding {
 	if err != nil || after == nil {
 		return []Finding{{"Group/a group outlives its members", fmt.Sprintf("Get of a group whose only member was deleted returned %v", err)}}
 	}
-	if len(before.Members) != len(after.Members) && groups.version(before) == groups.version(after) && !b.Groups.Capabilities().NoVersions {
+	if len(before.Members) != len(after.Members) && groups.version(before) == groups.version(after) {
 		return []Finding{{"Group/a group that loses a deleted user has a new version", fmt.Sprintf("the group had %d members and has %d after its member was deleted, and still the version %q", len(before.Members), len(after.Members), groups.version(after))}}
 	}
 	return nil
@@ -525,7 +525,6 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 		out = append(out, Finding{s.name + "/" + check, fmt.Sprintf(format, args...)})
 	}
 	version := s.version
-	versions := !s.store.Capabilities().NoVersions
 
 	// A missing resource is ErrNotFound, never a nil resource
 	if r, err := s.store.Get(ctx, "kit-no-such-id", scim.GetOptions{}); !errors.Is(err, scim.ErrNotFound) {
@@ -546,7 +545,7 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 	}
 	c.settle()
 	id, meta := s.head(created)
-	if id == "" || meta == nil || meta.Created == nil || meta.LastModified == nil || versions && meta.Version == "" {
+	if id == "" || meta == nil || meta.Created == nil || meta.LastModified == nil || meta.Version == "" {
 		fail("create sets id and meta", "id %q, meta %+v", id, meta)
 		return out
 	}
@@ -595,27 +594,25 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 	if _, m := s.head(replaced); m == nil || m.Created == nil || !m.Created.Equal(*meta.Created) {
 		fail("replace keeps meta.created", "created changed")
 	}
-	if versions {
-		if version(replaced) == "" || version(replaced) == meta.Version {
-			fail("a write changes the version", "version %q before, %q after", meta.Version, version(replaced))
+	if version(replaced) == "" || version(replaced) == meta.Version {
+		fail("a write changes the version", "version %q before, %q after", meta.Version, version(replaced))
+	}
+	if _, err := s.store.Replace(ctx, id, labelled("kit second writer"), scim.ReplaceOptions{ExpectedVersion: meta.Version}); !errors.Is(err, scim.ErrVersionMismatch) {
+		fail("replace compares the version", "a Replace with a stale version returned %v; a PATCH applied by the gateway would lose updates", err)
+	}
+	if now, _ := s.store.Get(ctx, id, scim.GetOptions{}); now == nil || s.label(now) != "kit first writer" || version(now) != version(replaced) {
+		fail("a refused write has no effect", "after a Replace with a stale version the resource is %q at version %q, want %q at %q", s.label(now), version(now), "kit first writer", version(replaced))
+	}
+	if err := s.store.Delete(ctx, id, scim.DeleteOptions{ExpectedVersion: meta.Version}); !errors.Is(err, scim.ErrVersionMismatch) {
+		fail("delete compares the version", "a Delete with a stale version returned %v", err)
+	}
+	for _, foreign := range foreignVersions {
+		_, err := s.store.Replace(ctx, id, labelled("kit foreign writer"), scim.ReplaceOptions{ExpectedVersion: foreign})
+		if !errors.Is(err, scim.ErrVersionMismatch) {
+			fail("an expected version can be any text", "a Replace that expects version %q returned %v; a client can write any ETag into If-Match", foreign, err)
 		}
-		if _, err := s.store.Replace(ctx, id, labelled("kit second writer"), scim.ReplaceOptions{ExpectedVersion: meta.Version}); !errors.Is(err, scim.ErrVersionMismatch) {
-			fail("replace compares the version", "a Replace with a stale version returned %v; a PATCH applied by the gateway would lose updates", err)
-		}
-		if now, _ := s.store.Get(ctx, id, scim.GetOptions{}); now == nil || s.label(now) != "kit first writer" || version(now) != version(replaced) {
-			fail("a refused write has no effect", "after a Replace with a stale version the resource is %q at version %q, want %q at %q", s.label(now), version(now), "kit first writer", version(replaced))
-		}
-		if err := s.store.Delete(ctx, id, scim.DeleteOptions{ExpectedVersion: meta.Version}); !errors.Is(err, scim.ErrVersionMismatch) {
-			fail("delete compares the version", "a Delete with a stale version returned %v", err)
-		}
-		for _, foreign := range foreignVersions {
-			_, err := s.store.Replace(ctx, id, labelled("kit foreign writer"), scim.ReplaceOptions{ExpectedVersion: foreign})
-			if !errors.Is(err, scim.ErrVersionMismatch) {
-				fail("an expected version can be any text", "a Replace that expects version %q returned %v; a client can write any ETag into If-Match", foreign, err)
-			}
-			if err := s.store.Delete(ctx, id, scim.DeleteOptions{ExpectedVersion: foreign}); !errors.Is(err, scim.ErrVersionMismatch) {
-				fail("an expected version can be any text", "a Delete that expects version %q returned %v; a client can write any ETag into If-Match", foreign, err)
-			}
+		if err := s.store.Delete(ctx, id, scim.DeleteOptions{ExpectedVersion: foreign}); !errors.Is(err, scim.ErrVersionMismatch) {
+			fail("an expected version can be any text", "a Delete that expects version %q returned %v; a client can write any ETag into If-Match", foreign, err)
 		}
 	}
 
@@ -964,7 +961,7 @@ func checkState[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 		}
 		if _, still := after[key]; still {
 			fail("a Replace stores the whole new state", "%s is still there after a Replace with a state that has none: Replace takes the whole new state, not a change", key)
-		} else if version == before && !s.store.Capabilities().NoVersions {
+		} else if version == before {
 			fail("a write changes the version", "the version stayed %q when %s changed: two clients that change it both pass the version check, and one change is lost", version, key)
 		}
 		before = version
@@ -1057,9 +1054,6 @@ func checkNever[T inmem.Resource](c *config, s subject[T], members func(ctx cont
 // and a sequential test cannot see it. It runs for every resource type, not
 // only for groups.
 func checkCollision[T inmem.Resource](c *config, s subject[T]) []Finding {
-	if s.store.Capabilities().NoVersions {
-		return nil
-	}
 	ctx := context.Background()
 	created, err := s.store.Create(ctx, s.make(1))
 	id, version := "", s.version(created)
@@ -1237,15 +1231,10 @@ func checkGroups(c *config, b scim.Backend) (out []Finding) {
 // checkWritePath runs the gateway's PATCH over the backend, as two
 // processes would: two services, so two queues, share the one store. Eight
 // requests add one member each to the same group at the same time. Every
-// request that reports success must find its member in the group. A store
-// that declares NoVersions promises that inside one process only, so there
-// it is one.
+// request that reports success must find its member in the group.
 func checkWritePath(c *config, b scim.Backend) (out []Finding) {
 	ctx := context.Background()
 	replicas := [2]*service.Service{service.New(service.Options{}), service.New(service.Options{})}
-	if b.Groups.Capabilities().NoVersions {
-		replicas[1] = replicas[0]
-	}
 	kinds := [2]*service.Kind{}
 	for i := range replicas {
 		for _, kind := range service.Kinds(b, "kit") {
@@ -1314,7 +1303,6 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 	group := groupSubject(b).make
 	g, err := b.Groups.Create(ctx, group(1))
 	other, err2 := b.Groups.Create(ctx, group(2))
-	versions := !b.Groups.Capabilities().NoVersions
 	if err != nil || err2 != nil || g == nil || other == nil || g.Meta == nil {
 		fail("create", "%v %v", err, err2)
 		return out
@@ -1330,7 +1318,7 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 	}
 	change := func(check string, mc scim.MemberChange, want int) *scim.Group {
 		after, err := b.Members.ChangeMembers(ctx, g.ID, mc)
-		if err != nil || after == nil || after.Meta == nil || versions && after.Meta.Version == "" {
+		if err != nil || after == nil || after.Meta == nil || after.Meta.Version == "" {
 			fail(check, "ChangeMembers returned (%v, %v); it must return the group with its version", after != nil, err)
 			return read()
 		}
@@ -1341,7 +1329,7 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 	}
 	a, second := scim.MemberRef{Value: "kit-a", Display: "A as first stored"}, scim.MemberRef{Value: "kit-b"}
 	v1 := change("add", scim.MemberChange{Add: []scim.MemberRef{a, second}}, 2)
-	if versions && v1.Meta.Version == g.Meta.Version {
+	if v1.Meta.Version == g.Meta.Version {
 		fail("a change of members changes the version", "version stayed %q", v1.Meta.Version)
 	}
 
@@ -1371,17 +1359,12 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 	change("remove", scim.MemberChange{Remove: []string{"kit-a", "0015000000aBcde"}}, 1)
 	v2 := change("replace all", scim.MemberChange{ReplaceAll: true, Add: []scim.MemberRef{a, second, {Value: "kit-c"}}}, 3)
 
-	if !versions {
-		// nothing to compare
-	} else if _, err := b.Members.ChangeMembers(ctx, g.ID, scim.MemberChange{Add: []scim.MemberRef{{Value: "kit-d"}}, ExpectedVersion: v1.Meta.Version}); !errors.Is(err, scim.ErrVersionMismatch) {
+	if _, err := b.Members.ChangeMembers(ctx, g.ID, scim.MemberChange{Add: []scim.MemberRef{{Value: "kit-d"}}, ExpectedVersion: v1.Meta.Version}); !errors.Is(err, scim.ErrVersionMismatch) {
 		fail("the expected version is compared", "a stale version returned %v", err)
 	} else if got := read(); len(got.Members) != 3 || got.Meta.Version != v2.Meta.Version {
 		fail("a refused change has no effect", "after a change with a stale version the group has %d members at version %q", len(got.Members), got.Meta.Version)
 	}
 	for _, foreign := range foreignVersions {
-		if !versions {
-			break
-		}
 		if _, err := b.Members.ChangeMembers(ctx, g.ID, scim.MemberChange{Add: []scim.MemberRef{{Value: "kit-d"}}, ExpectedVersion: foreign}); !errors.Is(err, scim.ErrVersionMismatch) {
 			fail("an expected version can be any text", "a change that expects version %q returned %v; a client can write any ETag into If-Match", foreign, err)
 		}

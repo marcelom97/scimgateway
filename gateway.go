@@ -76,9 +76,8 @@ type Limits struct {
 	// resource and retries after losing to a writer in another process;
 	// default 10 seconds. It does not limit a call to the store. When it
 	// runs out the client gets 429 with Retry-After. One request keeps its
-	// turn for at most half of this time while others wait, unless the store
-	// declares NoVersions; so give a store whose read and write together
-	// take longer than that more time.
+	// turn for at most half of this time while others wait; so give a store
+	// whose read and write together take longer than that more time.
 	WriteContentionTimeout time.Duration
 	// BodyReadTimeout bounds the time a client may take to send a request
 	// body; default 30 seconds. A body that takes longer is 408. A shorter
@@ -201,7 +200,7 @@ func New(o Options) (*Gateway, error) {
 //     that a password is write-only and never returned.
 //
 // It logs a warning for a name with an underscore, which Okta does not
-// accept in a base URL, and for a store that declares NoVersions.
+// accept in a base URL.
 func (g *Gateway) Mount(name string, b scim.Backend, a auth.Authenticator) error {
 	return g.mountFixed(name, "/"+name, b, a)
 }
@@ -248,12 +247,6 @@ func (g *Gateway) mount(name, path string, shape scim.Shape, fixed *scim.Backend
 	if strings.Contains(name, "_") {
 		g.server.Logger.Warn("mount name has an underscore, which Okta does not accept in a base URL", "mount", name)
 	}
-	for i, c := range caps {
-		if c.NoVersions {
-			g.server.Logger.Warn("store declares no versions: no ETags, and a concurrent change can be lost when more than one process writes to the backend",
-				"mount", name, "resourceType", types[i].Name)
-		}
-	}
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -264,7 +257,6 @@ func (g *Gateway) mount(name, path string, shape scim.Shape, fixed *scim.Backend
 	next := make(map[string]*server.Mount, len(current)+1)
 	for k, v := range current {
 		next[k] = v
-		service.ShareQueues(m.Kinds, v.Kinds)
 	}
 	next[name] = m
 	g.mounts.Store(&next)
