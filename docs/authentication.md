@@ -36,7 +36,7 @@ The provider does not look into the access token. If the token endpoint is yours
 | Too many attempts | `scim.RetryAfter` with `scim.ErrRateLimited` | 429 |
 | Anything else | Any error | 401 |
 
-The text of an error is logged and not sent. This is the end of the authenticator in `examples/jwt-auth`:
+The text of an error is logged and not sent. The one exception is the `Detail` of a `*scim.Error` with a 403, 503 or 429, so write nothing there that a stranger may not know. This is the end of the authenticator in `examples/jwt-auth`:
 
 <!-- from examples/jwt-auth/jwt.go -->
 ```go
