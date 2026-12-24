@@ -2,7 +2,7 @@
 
 39 fixtures, retrieved 2026-12-20: 24 microsoft-entra, 13 okta, 2 onelogin.
 
-Each file records one request sequence that a vendor documents or ships in its own test suite. `scimtest.RunClientFixtures` replays them, and `scimtest.TestPlugin` replays them against a plugin; the gateway's own tests run them against the in-memory plugin.
+Each file records one request sequence that a vendor documents or ships in its own test suite. `scimtest.RunClientFixtures` replays them against any SCIM endpoint; the gateway's own tests run them over the in-memory backend and over one with a member store.
 
 ## File format
 

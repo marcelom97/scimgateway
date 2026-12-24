@@ -1,10 +1,11 @@
 // Package scimtest is the test kit for backend authors.
 //
-// [TestBackend] checks a backend against the store contract, runs the
-// gateway's own write path over it, and replays the request sequences that
-// Microsoft Entra ID, Okta and OneLogin document ([RunClientFixtures]).
+// [TestBackend] checks a backend against the store contract and runs the
+// gateway's own write path over it. [RunClientFixtures] replays the request
+// sequences that Microsoft Entra ID, Okta and OneLogin document against the
+// endpoint you serve. A backend wants both.
 //
-// It reads what to check from the [scim.Backend] itself: no group checks
+// TestBackend reads what to check from the [scim.Backend] itself: no group checks
 // when Groups is nil, member-store checks when Members is set, and only the
 // attributes the backend's UserType and GroupType hold, so a backend that
 // narrowed its schema is not asked for what it said it does not store.
@@ -21,7 +22,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -46,7 +46,6 @@ type config struct {
 	settle     func()
 	password   func(userID, password string) bool
 	noPassword bool
-	fixtures   bool
 }
 
 // Settle makes the kit call wait before every List that has to see an earlier
@@ -73,11 +72,6 @@ func VerifyPassword(check func(userID, password string) bool) Option {
 // UserType instead, and then needs neither option.
 func WithoutPasswordCheck() Option { return func(c *config) { c.noPassword = true } }
 
-// WithoutClientFixtures leaves the replay of the client fixtures out, for
-// a backend that cannot serve them: one without groups, or one that
-// narrowed its schema below what Entra ID and Okta send.
-func WithoutClientFixtures() Option { return func(c *config) { c.fixtures = false } }
-
 // Finding is one way a backend breaks the contract. The texts are for people
 // and can change in any release: a test that expects a finding looks for
 // one, not for its name.
@@ -90,36 +84,21 @@ func (f Finding) String() string { return f.Check + ": " + f.Detail }
 
 // TestBackend fails t for every way the backend breaks the contract.
 // newBackend returns an empty backend each time it is called.
+//
+// It is about the backend alone. What identity providers send to a gateway
+// over it is the subject of [RunClientFixtures].
 func TestBackend(t *testing.T, newBackend func(t *testing.T) scim.Backend, opts ...Option) {
 	t.Helper()
 	if err := scim.CheckEncoding(); err != nil {
 		t.Fatal(err)
 	}
-	c := newConfig(opts)
 	for _, f := range Check(func() scim.Backend { return newBackend(t) }, opts...) {
 		t.Errorf("%s", f)
 	}
-	b := newBackend(t)
-	if !c.fixtures || b.Users == nil || b.Groups == nil || b.UserType != nil || b.GroupType != nil {
-		t.Log("scimtest: the client fixtures were not replayed: they need users and groups with the built-in schemas")
-		return
-	}
-	t.Run("clients", func(t *testing.T) {
-		RunClientFixtures(t, func(t *testing.T) http.Handler {
-			gw, err := scimgateway.New(scimgateway.Options{BaseURL: "https://scim.example.com"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := gw.Mount("kit", newBackend(t), auth.None()); err != nil {
-				t.Fatal(err)
-			}
-			return gw
-		}, ClientOptions{Prefix: "/kit"})
-	})
 }
 
 func newConfig(opts []Option) *config {
-	c := &config{settle: func() {}, fixtures: true}
+	c := &config{settle: func() {}}
 	for _, o := range opts {
 		o(c)
 	}
@@ -127,8 +106,8 @@ func newConfig(opts []Option) *config {
 }
 
 // Check returns the findings of the store checks. It is what TestBackend
-// runs before the fixtures, without a testing.T, so that a test can assert
-// that a broken backend is caught.
+// reports, without a testing.T, so that a test can assert that a broken
+// backend is caught.
 func Check(newBackend func() scim.Backend, opts ...Option) []Finding {
 	c := newConfig(opts)
 	b := newBackend()

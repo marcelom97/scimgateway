@@ -592,7 +592,7 @@ func TestBackend(t *testing.T) {
 ```
 
 - The kit reads the `Backend` and its types: no group checks without `Groups`; member-store checks with `Members`; only attributes your schema keeps as read-write; no extension data if your type says `DropUnregistered`.
-- With users and groups and the built-in schemas, it also replays the 39 client fixtures through a gateway over your backend. `scimtest.WithoutClientFixtures()` skips them.
+- `scimtest.RunClientFixtures` is a test of its own: it replays the 39 client fixtures against the endpoint you serve, `scimgateway.NewHandler` over your backend for example. It skips those for users or groups you do not serve. A fixture that needs an attribute your schema leaves out goes into `ClientOptions.Skip`.
 - For a tenant-bound backend, pass one tenant's backend. That is what the gateway serves.
 - `Get` must see every write that is done, so read from the primary, not from a cache or a read replica: a stale read makes the gateway answer 200 to a change it did not make. `List` may lag; tell the kit how long to wait with `scimtest.Settle(wait)`.
 - A backend with passwords needs `VerifyPassword`. If the test has no way to try one, say so with `WithoutPasswordCheck()`; if you store none, remove the attribute from your `UserType`.

@@ -22,9 +22,8 @@ import (
 
 // The contract check against one tenant's backend. A tenant's backend
 // needs no identity to be tested: it was bound to its tenant when it was
-// built. It has a member store, so the kit checks that too, runs the
-// gateway's write path over it, and replays the client fixtures, whose
-// group PATCH requests are then answered 204.
+// built. It has a member store, so the kit checks that too, and runs the
+// gateway's write path over it.
 func TestContract(t *testing.T) {
 	var store *sqlish.Store
 	scimtest.TestBackend(t,

@@ -18,6 +18,32 @@ func TestContract(t *testing.T) {
 	scimtest.TestBackend(t, func(*testing.T) scim.Backend { return NewEmployees().Backend() })
 }
 
+// What Microsoft Entra ID, Okta and OneLogin send, replayed. Those for groups
+// are skipped by themselves. These look for an attribute that employeeType
+// says is not stored.
+func TestClients(t *testing.T) {
+	skip := map[string]string{}
+	for _, name := range []string{
+		"microsoft-entra/user-custom-extension-representation.json",
+		"microsoft-entra/user-patch-add-single-value.json",
+		"microsoft-entra/user-patch-multivalued-and-name.json",
+		"microsoft-entra/user-patch-replace-multiple-flag.json",
+		"microsoft-entra/user-patch-replace-multiple-legacy.json",
+		"microsoft-entra/user-roles-patch.json",
+		"microsoft-entra/validation-template-manager-patch.json",
+		"okta/user-update-put.json",
+	} {
+		skip[name] = "looks for an attribute that is not stored here"
+	}
+	scimtest.RunClientFixtures(t, func(t *testing.T) http.Handler {
+		h, err := scimgateway.NewHandler(NewEmployees().Backend(), auth.None(), scimgateway.Options{BaseURL: "https://scim.example.com"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}, scimtest.ClientOptions{Skip: skip})
+}
+
 // What an identity provider does with an employee: it sends more than the
 // application keeps, finds them by name, moves them and disables them
 func TestAnIdentityProvider(t *testing.T) {

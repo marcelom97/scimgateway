@@ -17,7 +17,7 @@ scimgateway follows [semantic versioning](https://semver.org/). Four things can 
 
 **What a backend must do.** The contract is the documentation of `scim.Store` and `scim.MemberStore`. A minor release does not add to it.
 
-**The test kit.** `scimtest.TestBackend` may get a new check of something the contract already says, in a minor release. Your tests can then fail with a mistake that was there before. The text of a finding is for people and may change at any time.
+**The test kit.** `scimtest.TestBackend` may get a new check of something the contract already says, in a minor release. Your tests can then fail with a mistake that was there before. `scimtest.RunClientFixtures` may get new sequences of a client, also in a minor release; `ClientOptions.Skip` leaves one out. The text of a finding is for people and may change at any time.
 
 **What clients see.** Statuses, bodies and headers change only to fix a mistake, to follow the RFCs more closely, or because a client such as Entra ID or Okta needs it. Each change is listed under **Upgrade notes**. The answers to all documented client sequences are kept in this repository as files, so that none changes unnoticed.
 

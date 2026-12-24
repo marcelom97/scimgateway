@@ -44,6 +44,17 @@ func TestContract(t *testing.T) {
 		scimtest.VerifyPassword(func(id, password string) bool { return store.CheckPassword(id, password) }))
 }
 
+// What Microsoft Entra ID, Okta and OneLogin send, replayed
+func TestClients(t *testing.T) {
+	scimtest.RunClientFixtures(t, func(t *testing.T) http.Handler {
+		h, err := scimgateway.NewHandler(open(t, filepath.Join(t.TempDir(), "scim.db")).Backend(), auth.None(), scimgateway.Options{BaseURL: "https://scim.example.com"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}, scimtest.ClientOptions{})
+}
+
 // Every filter of the shared corpus finds what the gateway's own engine
 // finds, sorted and not, and SQL answers most of them by itself
 func TestFilters(t *testing.T) {

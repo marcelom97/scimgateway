@@ -64,6 +64,10 @@ type recorder struct {
 }
 
 func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if strings.HasSuffix(req.URL.Path, "/ResourceTypes") { // the runner asks what is served
+		r.h.ServeHTTP(w, req)
+		return
+	}
 	if !r.started {
 		r.started = true
 		r.t.Cleanup(r.compare)

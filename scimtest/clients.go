@@ -1,8 +1,9 @@
 package scimtest
 
 // This file is v1.4.1's scimtest/clients.go, unchanged but for the list of
-// known failures: the fixtures and their runner carry over to v2 as they
-// are, which is the point of them.
+// known failures and for the sequences it skips when an endpoint has no users
+// or no groups: the fixtures and their runner carry over to v2 as they are,
+// which is the point of them.
 
 import (
 	"bytes"
@@ -53,9 +54,25 @@ func ClientFixtureNames() []string {
 
 // RunClientFixtures replays, as subtests, the request sequences that
 // Microsoft Entra ID, Okta and OneLogin document for SCIM servers, and checks
-// the statuses and attributes their sources expect. newHandler is called for
-// each fixture and must return a SCIM endpoint with no resources and no
-// authentication.
+// the statuses and attributes their sources expect. It needs an endpoint and
+// not a backend, so it also tests the options, the schema and the middleware
+// that you serve:
+//
+//	func TestClients(t *testing.T) {
+//		scimtest.RunClientFixtures(t, func(t *testing.T) http.Handler {
+//			h, err := scimgateway.NewHandler(NewStore().Backend(), auth.None(), scimgateway.Options{BaseURL: "https://scim.example.com"})
+//			if err != nil {
+//				t.Fatal(err)
+//			}
+//			return h
+//		}, scimtest.ClientOptions{})
+//	}
+//
+// newHandler is called for each fixture, and once before them, and must
+// return a SCIM endpoint with no resources and no authentication. A fixture
+// that needs users or groups is skipped when /ResourceTypes does not list
+// them. One that needs an attribute your schema leaves out fails: name it in
+// ClientOptions.Skip, with the reason. A minor release may add fixtures.
 //
 // Fixtures the gateway itself does not pass yet are reported with t.Log and
 // do not fail the test; KnownClientFailures lists them with the reason.
@@ -65,6 +82,7 @@ func RunClientFixtures(t *testing.T, newHandler func(t *testing.T) http.Handler,
 	if len(names) == 0 {
 		t.Fatal("no client fixtures")
 	}
+	served := servedEndpoints(newHandler(t), opts.Prefix)
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			if reason, ok := opts.Skip[name]; ok {
@@ -73,7 +91,7 @@ func RunClientFixtures(t *testing.T, newHandler func(t *testing.T) http.Handler,
 			if reason, ok := skippedClientFixtures[name]; ok {
 				t.Skip(reason)
 			}
-			r := &fixtureRunner{t: t, h: newHandler(t), prefix: opts.Prefix}
+			r := &fixtureRunner{t: t, h: newHandler(t), prefix: opts.Prefix, served: served}
 			failures := r.run(name, map[string]string{})
 			reason, known := knownClientFailures[name]
 			switch {
@@ -85,6 +103,40 @@ func RunClientFixtures(t *testing.T, newHandler func(t *testing.T) http.Handler,
 				t.Errorf("%s\n%s", r.title, strings.Join(failures, "\n"))
 			}
 		})
+	}
+}
+
+// servedEndpoints returns the endpoints that /ResourceTypes lists, such as
+// "/Users", or nil when it does not answer: then all are tried
+func servedEndpoints(h http.Handler, prefix string) map[string]bool {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, prefix+"/ResourceTypes", nil))
+	var types struct {
+		Resources []struct {
+			Endpoint string `json:"endpoint"`
+		}
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &types) != nil || len(types.Resources) == 0 {
+		return nil
+	}
+	served := map[string]bool{}
+	for _, t := range types.Resources {
+		served["/"+strings.Trim(t.Endpoint, "/")] = true
+	}
+	return served
+}
+
+// need skips the fixture when the endpoint of a request is one of a resource
+// type that is not served
+func (r *fixtureRunner) need(path string) {
+	r.t.Helper()
+	first, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	if first == "Schemas" { // the documented answer has those of users and groups
+		r.need("/Users")
+		r.need("/Groups")
+	}
+	if endpoint := "/" + first; (endpoint == "/Users" || endpoint == "/Groups") && r.served != nil && !r.served[endpoint] {
+		r.t.Skipf("needs %s, which /ResourceTypes does not list", endpoint)
 	}
 }
 
@@ -164,6 +216,7 @@ type fixtureRunner struct {
 	t      *testing.T
 	h      http.Handler
 	prefix string
+	served map[string]bool // see servedEndpoints
 	title  string
 }
 
@@ -183,6 +236,10 @@ func (r *fixtureRunner) run(name string, vars map[string]string) []string {
 	}
 	for k, v := range fixtureSeeds[name] {
 		vars[k] = v
+	}
+
+	for _, step := range fx.Steps {
+		r.need(step.Request.Path)
 	}
 
 	var failures []string
@@ -269,6 +326,7 @@ func (r *fixtureRunner) beforeStep(name string, vars map[string]string) {
 }
 
 func (r *fixtureRunner) create(endpoint string, body map[string]any) string {
+	r.need(endpoint)
 	rec := r.do("POST", endpoint, "", body, nil)
 	var created map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &created)

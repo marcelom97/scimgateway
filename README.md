@@ -50,7 +50,7 @@ A `scim.Backend` is a `scim.Store[scim.User]`, a `scim.Store[scim.Group]`, or bo
 | `Create` | Stores a resource and gives it an id and a version |
 | `Replace` | Stores the new state of a resource, if its version is still the expected one |
 | `Delete` | The same, to remove it |
-| `Capabilities` | Says whether `List` sorts, how large its pages are, and whether there are versions |
+| `Capabilities` | Says whether `List` sorts and how large its pages are |
 
 You do not see a PATCH, parse a path, validate a user or compute an ETag. Every rule a store must keep is in the documentation of `scim.Store`, and the test kit checks them:
 
@@ -60,6 +60,8 @@ func TestContract(t *testing.T) {
 	scimtest.TestBackend(t, func(*testing.T) scim.Backend { return NewEmployees().Backend() })
 }
 ```
+
+`scimtest.RunClientFixtures` replays what Entra ID, Okta and OneLogin send, against the endpoint you serve.
 
 Start from the example that is closest to what you have:
 

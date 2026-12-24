@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/marcelom97/scimgateway/contrib/sqlfilter"
+	scimgateway "github.com/marcelom97/scimgateway/v2"
 	"github.com/marcelom97/scimgateway/v2/auth"
 	"github.com/marcelom97/scimgateway/v2/scim"
 	"github.com/marcelom97/scimgateway/v2/scim/inmem"
@@ -50,6 +51,17 @@ func TestContract(t *testing.T) {
 	scimtest.TestBackend(t,
 		func(*testing.T) scim.Backend { name = tenant(); return store.For(name) },
 		scimtest.VerifyPassword(func(id, password string) bool { return store.CheckPassword(context.Background(), name, id, password) }))
+}
+
+// What Microsoft Entra ID, Okta and OneLogin send, replayed
+func TestClients(t *testing.T) {
+	scimtest.RunClientFixtures(t, func(t *testing.T) http.Handler {
+		h, err := scimgateway.NewHandler(open(t).For(tenant()), auth.None(), scimgateway.Options{BaseURL: "https://scim.example.com"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}, scimtest.ClientOptions{})
 }
 
 // Every filter of the shared corpus finds what the gateway's own engine
