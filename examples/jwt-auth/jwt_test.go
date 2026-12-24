@@ -1,13 +1,18 @@
 package main
 
 import (
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,9 +22,9 @@ import (
 	"github.com/marcelom97/scimgateway/v2/scimtest"
 )
 
-func newKey(t *testing.T) *rsa.PrivateKey {
+func newKey(t *testing.T, size mldsa.Parameters) *mldsa.PrivateKey {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := mldsa.GenerateKey(size)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,8 +32,12 @@ func newKey(t *testing.T) *rsa.PrivateKey {
 }
 
 func TestJWT(t *testing.T) {
-	key, stranger := newKey(t), newKey(t)
-	guard, err := JWT(&key.PublicKey, audience, issuer)
+	key, stranger, smaller := newKey(t, mldsa.MLDSA87()), newKey(t, mldsa.MLDSA87()), newKey(t, mldsa.MLDSA44())
+	classical, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard, err := JWT(key.PublicKey(), audience, issuer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +45,10 @@ func TestJWT(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	der, _ := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	der, err := x509.MarshalPKIXPublicKey(key.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
 	public := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
 
 	in := func(d time.Duration) int64 { return time.Now().Add(d).Unix() }
@@ -53,29 +65,46 @@ func TestJWT(t *testing.T) {
 		}
 		return token
 	}
+	mlDSA44, mlDSA87 := mlDSA{mldsa.MLDSA44()}, mlDSA{mldsa.MLDSA87()}
+	good := sign(mlDSA87, key, with(nil))
+	head, rest, _ := strings.Cut(good, ".")
+	_, signature, _ := strings.Cut(rest, ".")
+	_, others, _ := strings.Cut(sign(mlDSA87, key, with(jwt.MapClaims{"tenant": "globex"})), ".")
+	claimed, _, _ := strings.Cut(others, ".")
+	smallerHead, _, _ := strings.Cut(sign(mlDSA44, smaller, with(nil)), ".")
+	misnamed := smallerHead + "." + good[len(head)+1:len(good)-len(signature)-1]
+	itsSignature, err := key.Sign(nil, []byte(misnamed), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	misnamed += "." + base64.RawURLEncoding.EncodeToString(itsSignature)
 	for name, c := range map[string]struct {
 		header string
 		status int
 	}{
-		"a good token":               {"Bearer " + sign(jwt.SigningMethodRS256, key, with(nil)), 200},
-		"bearer in lower case":       {"bearer " + sign(jwt.SigningMethodRS256, key, with(nil)), 200},
-		"one of several audience":    {"Bearer " + sign(jwt.SigningMethodRS256, key, with(jwt.MapClaims{"aud": []string{"other", audience}})), 200},
-		"no header":                  {"", 401},
-		"another scheme":             {"Basic " + sign(jwt.SigningMethodRS256, key, with(nil)), 401},
-		"no JWT":                     {"Bearer abc", 401},
-		"another key":                {"Bearer " + sign(jwt.SigningMethodRS256, stranger, with(nil)), 401},
-		"no signature":               {"Bearer " + sign(jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, with(nil)), 401},
-		"the public key as HMAC":     {"Bearer " + sign(jwt.SigningMethodHS256, public, with(nil)), 401},
-		"another algorithm":          {"Bearer " + sign(jwt.SigningMethodRS512, key, with(nil)), 401},
-		"expired":                    {"Bearer " + sign(jwt.SigningMethodRS256, key, with(jwt.MapClaims{"exp": in(-time.Minute)})), 401},
-		"never expires":              {"Bearer " + sign(jwt.SigningMethodRS256, key, with(jwt.MapClaims{"exp": nil})), 401},
-		"from a clock ahead of ours": {"Bearer " + sign(jwt.SigningMethodRS256, key, with(jwt.MapClaims{"nbf": in(10 * time.Second), "iat": in(10 * time.Second)})), 200},
-		"not valid yet":              {"Bearer " + sign(jwt.SigningMethodRS256, key, with(jwt.MapClaims{"nbf": in(time.Hour)})), 401},
-		"another audience":           {"Bearer " + sign(jwt.SigningMethodRS256, key, with(jwt.MapClaims{"aud": "other"})), 401},
-		"no audience":                {"Bearer " + sign(jwt.SigningMethodRS256, key, with(jwt.MapClaims{"aud": nil})), 401},
-		"another issuer":             {"Bearer " + sign(jwt.SigningMethodRS256, key, with(jwt.MapClaims{"iss": "https://evil.example.com"})), 401},
-		"another scope":              {"Bearer " + sign(jwt.SigningMethodRS256, key, with(jwt.MapClaims{"scope": "scimitar"})), 403},
-		"no scope":                   {"Bearer " + sign(jwt.SigningMethodRS256, key, with(jwt.MapClaims{"scope": nil})), 403},
+		"a good token":              {"Bearer " + sign(mlDSA87, key, with(nil)), 200},
+		"bearer in lower case":      {"bearer " + sign(mlDSA87, key, with(nil)), 200},
+		"one of several audience":   {"Bearer " + sign(mlDSA87, key, with(jwt.MapClaims{"aud": []string{"other", audience}})), 200},
+		"no header":                 {"", 401},
+		"another scheme":            {"Basic " + sign(mlDSA87, key, with(nil)), 401},
+		"no JWT":                    {"Bearer abc", 401},
+		"another key":               {"Bearer " + sign(mlDSA87, stranger, with(nil)), 401},
+		"no signature":              {"Bearer " + sign(jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, with(nil)), 401},
+		"the public key as HMAC":    {"Bearer " + sign(jwt.SigningMethodHS256, public, with(nil)), 401},
+		"a classical algorithm":     {"Bearer " + sign(jwt.SigningMethodRS256, classical, with(nil)), 401},
+		"a smaller key's signature": {"Bearer " + sign(mlDSA44, smaller, with(nil)), 401},
+		"signed by the key, under another algorithm": {"Bearer " + misnamed, 401},
+		"other claims":               {"Bearer " + head + "." + claimed + "." + signature, 401},
+		"half a signature":           {"Bearer " + good[:len(good)-len(signature)/2], 401},
+		"expired":                    {"Bearer " + sign(mlDSA87, key, with(jwt.MapClaims{"exp": in(-time.Minute)})), 401},
+		"never expires":              {"Bearer " + sign(mlDSA87, key, with(jwt.MapClaims{"exp": nil})), 401},
+		"from a clock ahead of ours": {"Bearer " + sign(mlDSA87, key, with(jwt.MapClaims{"nbf": in(10 * time.Second), "iat": in(10 * time.Second)})), 200},
+		"not valid yet":              {"Bearer " + sign(mlDSA87, key, with(jwt.MapClaims{"nbf": in(time.Hour)})), 401},
+		"another audience":           {"Bearer " + sign(mlDSA87, key, with(jwt.MapClaims{"aud": "other"})), 401},
+		"no audience":                {"Bearer " + sign(mlDSA87, key, with(jwt.MapClaims{"aud": nil})), 401},
+		"another issuer":             {"Bearer " + sign(mlDSA87, key, with(jwt.MapClaims{"iss": "https://evil.example.com"})), 401},
+		"another scope":              {"Bearer " + sign(mlDSA87, key, with(jwt.MapClaims{"scope": "scimitar"})), 403},
+		"no scope":                   {"Bearer " + sign(mlDSA87, key, with(jwt.MapClaims{"scope": nil})), 403},
 	} {
 		r := httptest.NewRequest("GET", "/Users", nil)
 		r.Header.Set("Authorization", c.header)
@@ -90,7 +119,7 @@ func TestJWT(t *testing.T) {
 	}
 
 	r := httptest.NewRequest("GET", "/Users", nil)
-	r.Header.Set("Authorization", "Bearer "+sign(jwt.SigningMethodRS256, key, with(nil)))
+	r.Header.Set("Authorization", "Bearer "+sign(mlDSA87, key, with(nil)))
 	if p, err := guard.Authenticate(r); err != nil || p.Subject != "okta" || p.Tenant != "acme" || p.Scheme != "jwt" {
 		t.Errorf("the caller is %+v, %v", p, err)
 	}
@@ -99,9 +128,9 @@ func TestJWT(t *testing.T) {
 // A setting that is missing, such as an environment variable nobody set,
 // must not turn a check off
 func TestJWTNeedsEverySetting(t *testing.T) {
-	key := &newKey(t).PublicKey
+	key := newKey(t, mldsa.MLDSA87()).PublicKey()
 	for name, c := range map[string]struct {
-		key              *rsa.PublicKey
+		key              *mldsa.PublicKey
 		audience, issuer string
 	}{
 		"key": {nil, audience, issuer}, "audience": {key, "", issuer}, "issuer": {key, audience, ""},
@@ -109,5 +138,96 @@ func TestJWTNeedsEverySetting(t *testing.T) {
 		if guard, err := JWT(c.key, c.audience, c.issuer); err == nil || guard != nil {
 			t.Errorf("without %s: %v, %v", name, guard, err)
 		}
+	}
+}
+
+// The key says which of the three sizes a token has to be signed with
+func TestEveryKeySize(t *testing.T) {
+	for _, size := range []mldsa.Parameters{mldsa.MLDSA44(), mldsa.MLDSA65(), mldsa.MLDSA87()} {
+		key := newKey(t, size)
+		guard, err := JWT(key.PublicKey(), audience, issuer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		token, err := newToken(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("GET", "/Users", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		if _, err := guard.Authenticate(r); err != nil {
+			t.Errorf("%s: %v", size, err)
+		}
+		// Many proxies refuse a header line of more than 8 KB
+		if n := len("Authorization: Bearer " + token); n > 8000 {
+			t.Errorf("%s: a header line of %d characters", size, n)
+		}
+	}
+}
+
+// The tokens of RFC 9964, appendix A.1, one of each size: what others sign is
+// accepted here. Their key is the one with 32 zero bytes as its seed.
+func TestTheTokensOfTheRFC(t *testing.T) {
+	raw, err := os.ReadFile("testdata/rfc9964-a1.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens := strings.Fields(string(raw))
+	sizes := []mldsa.Parameters{mldsa.MLDSA44(), mldsa.MLDSA65(), mldsa.MLDSA87()}
+	if len(tokens) != len(sizes) {
+		t.Fatalf("%d tokens", len(tokens))
+	}
+	for i, size := range sizes {
+		key, err := mldsa.NewPrivateKey(size, make([]byte, mldsa.PrivateKeySize))
+		if err != nil {
+			t.Fatal(err)
+		}
+		method := jwt.GetSigningMethod(size.String())
+		if method == nil {
+			t.Fatalf("the jwt package does not know %s", size)
+		}
+		dot := strings.LastIndex(tokens[i], ".")
+		signature, err := base64.RawURLEncoding.DecodeString(tokens[i][dot+1:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := method.Verify(tokens[i][:dot], signature, key.PublicKey()); err != nil {
+			t.Errorf("%s: %v", size, err)
+		}
+		if err := method.Verify(tokens[i][:dot]+"x", signature, key.PublicKey()); err == nil {
+			t.Errorf("%s: another text has the same signature", size)
+		}
+		other := newKey(t, sizes[(i+1)%len(sizes)])
+		if _, err := method.Sign("text", other); !errors.Is(err, jwt.ErrInvalidKeyType) {
+			t.Errorf("%s signs with a key of another size: %v", size, err)
+		}
+		if err := method.Verify("text", signature, other.PublicKey()); !errors.Is(err, jwt.ErrInvalidKeyType) {
+			t.Errorf("%s verifies with a key of another size: %v", size, err)
+		}
+	}
+}
+
+// What "keys" writes is what "serve" and "token" read
+func TestKeyFiles(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := writeKeys(); err != nil {
+		t.Fatal(err)
+	}
+	private, err := readPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := readPublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !private.PublicKey().Equal(public) || public.Parameters() != mldsa.MLDSA87() {
+		t.Errorf("a pair of %s keys that do not belong together", public.Parameters())
+	}
+	if info, err := os.Stat("private-key.pem"); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the private key can be read by others: %v, %v", info.Mode(), err)
+	}
+	if err := writeKeys(); err == nil {
+		t.Error("the keys are replaced without a word")
 	}
 }

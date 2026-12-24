@@ -1,7 +1,7 @@
 package main
 
 import (
-	"crypto/rsa"
+	"crypto/mldsa"
 	"errors"
 	"fmt"
 	"net/http"
@@ -27,17 +27,49 @@ type claims struct {
 	Scope  string `json:"scope"`
 }
 
+// mlDSA signs and checks tokens with ML-DSA (FIPS 204), a signature that a
+// quantum computer is not known to break, in the way of RFC 9964. The jwt
+// package has no method for it yet (v5.4.0).
+type mlDSA struct{ size mldsa.Parameters }
+
+func init() {
+	for _, size := range []mldsa.Parameters{mldsa.MLDSA44(), mldsa.MLDSA65(), mldsa.MLDSA87()} {
+		jwt.RegisterSigningMethod(size.String(), func() jwt.SigningMethod { return mlDSA{size} })
+	}
+}
+
+func (m mlDSA) Alg() string { return m.size.String() } // such as "ML-DSA-87"
+
+func (m mlDSA) Verify(signed string, signature []byte, key any) error {
+	public, ok := key.(*mldsa.PublicKey)
+	if !ok || public.Parameters() != m.size {
+		return jwt.ErrInvalidKeyType
+	}
+	return mldsa.Verify(public, []byte(signed), signature, nil)
+}
+
+func (m mlDSA) Sign(text string, key any) ([]byte, error) {
+	private, ok := key.(*mldsa.PrivateKey)
+	if !ok || private.PublicKey().Parameters() != m.size {
+		return nil, jwt.ErrInvalidKeyType
+	}
+	return private.Sign(nil, []byte(text), nil)
+}
+
 // JWT accepts bearer tokens that are JWTs signed with the key's private
 // half, for this audience and from this issuer. It knows one key: a provider
 // that changes its keys publishes them as a JWKS, and then the function that
 // returns key has to look up the token's kid there.
-func JWT(key *rsa.PublicKey, audience, issuer string) (auth.Authenticator, error) {
+//
+// Ask your provider which algorithm it signs with. Many still use RS256: for
+// them key is an *rsa.PublicKey, and the one valid method is "RS256".
+func JWT(key *mldsa.PublicKey, audience, issuer string) (auth.Authenticator, error) {
 	if key == nil || audience == "" || issuer == "" {
 		return nil, errors.New("jwt: a key, an audience and an issuer are needed: without one of them its check is off")
 	}
 	parser := jwt.NewParser(
-		// The algorithm is ours to choose, not the token's
-		jwt.WithValidMethods([]string{"RS256"}),
+		// The key says which algorithm it is, and not the token
+		jwt.WithValidMethods([]string{key.Parameters().String()}),
 		jwt.WithExpirationRequired(), // a token without exp is good for ever
 		jwt.WithAudience(audience),   // one made for another service is not for us
 		jwt.WithIssuer(issuer),
