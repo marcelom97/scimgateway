@@ -92,59 +92,86 @@ func plainJSON(d doc.Doc) (v map[string]any) {
 	return v
 }
 
-// The time a request takes grows with what it holds, not with its square.
-// The sizes are above the default limits, so that a squared loop takes
-// seconds here and the others a fraction of one.
+// The time a request takes grows with what it holds, not with its square. The
+// sizes are above the default limits. Four times as much takes about four
+// times as long, and sixteen times when a loop is squared. A limit in seconds
+// would depend on the machine and on the race detector.
 func TestLargeRequests(t *testing.T) {
-	const n = 25_000
-	object := func(key string) string {
+	const small, large = 6_000, 24_000
+	object := func(n int, key string) string {
 		var b strings.Builder
 		for i := range n {
 			fmt.Fprintf(&b, `,"`+key+`":"v"`, i)
 		}
 		return "{" + b.String()[1:] + "}"
 	}
-	members := make([]any, n)
-	var removes, listed strings.Builder
-	for i := range members {
-		members[i] = map[string]any{"value": fmt.Sprintf("m%d", i)}
-		if i%10 == 0 {
-			fmt.Fprintf(&removes, `,{"op":"remove","path":"members[value eq \"m%d\"]"}`, i)
-			fmt.Fprintf(&listed, `,{"op":"remove","path":"members","value":[{"value":"m%d"}]}`, i)
+	group := func(n int) doc.Doc {
+		members := make([]any, n)
+		for i := range members {
+			members[i] = map[string]any{"value": fmt.Sprintf("m%d", i)}
+		}
+		return doc.Doc{"id": "g", "displayName": "g", "members": members}
+	}
+	tenth := func(op string) func(n int) string {
+		return func(n int) string {
+			var b strings.Builder
+			for i := 0; i < n; i += 10 {
+				fmt.Fprintf(&b, ","+op, i)
+			}
+			return b.String()[1:]
 		}
 	}
-	nothing := strings.ReplaceAll(object("X%d"), `"v"`, "null")
-	stored := user()
-	stored[hr] = json.RawMessage(`{"box":` + object("x%d") + `}`)
-	large := doc.Doc{"id": "g", "displayName": "g", "members": members}
+	plain := func(int) doc.Doc { return user() }
 	core := scim.SchemaUser
 	for _, c := range []struct {
 		name string
 		typ  *scim.ResourceType
-		cur  doc.Doc
-		ops  string
+		cur  func(n int) doc.Doc
+		ops  func(n int) string
 	}{
-		{"names no schema has", scim.UserType(), user(), `{"op":"replace","value":` + object("x%d") + `}`},
-		{"names under the core URN", scim.UserType(), user(), `{"op":"replace","value":` + object(core+":x%d") + `}`},
-		{"names in an object of the core URN", scim.UserType(), user(), `{"op":"replace","value":{"` + core + `":` + object("x%d") + `}}`},
-		{"names in a registered extension", hrType(), user(), `{"op":"replace","path":"` + hr + `","value":` + object("x%d") + `}`},
-		{"names in an extension that is not registered", scim.UserType(), user(), `{"op":"replace","path":"` + hr + `","value":` + object("x%d") + `}`},
-		{"extensions", scim.UserType(), user(), `{"op":"replace","value":` + strings.ReplaceAll(object("urn:x%d:User"), `"v"`, `{"a":"b"}`) + `}`},
-		{"attributes of many extensions", scim.UserType(), user(), `{"op":"replace","value":` + object("urn:x%d:User:a") + `}`},
-		{"parts of a stored object to take away", scim.UserType(), stored, `{"op":"replace","path":"` + hr + `:box","value":` + nothing + `}`},
-		{"removes of one member each", scim.GroupType(), large, removes.String()[1:]},
-		{"removes of one member each, as a list", scim.GroupType(), large, listed.String()[1:]},
+		{"names no schema has", scim.UserType(), plain, func(n int) string { return `{"op":"replace","value":` + object(n, "x%d") + `}` }},
+		{"names under the core URN", scim.UserType(), plain, func(n int) string { return `{"op":"replace","value":` + object(n, core+":x%d") + `}` }},
+		{"names in an object of the core URN", scim.UserType(), plain, func(n int) string { return `{"op":"replace","value":{"` + core + `":` + object(n, "x%d") + `}}` }},
+		{"names in a registered extension", hrType(), plain, func(n int) string { return `{"op":"replace","path":"` + hr + `","value":` + object(n, "x%d") + `}` }},
+		{"names in an extension that is not registered", scim.UserType(), plain, func(n int) string { return `{"op":"replace","path":"` + hr + `","value":` + object(n, "x%d") + `}` }},
+		{"extensions", scim.UserType(), plain, func(n int) string {
+			return `{"op":"replace","value":` + strings.ReplaceAll(object(n, "urn:x%d:User"), `"v"`, `{"a":"b"}`) + `}`
+		}},
+		{"attributes of many extensions", scim.UserType(), plain, func(n int) string { return `{"op":"replace","value":` + object(n, "urn:x%d:User:a") + `}` }},
+		{"parts of a stored object to take away", scim.UserType(), func(n int) doc.Doc {
+			stored := user()
+			stored[hr] = json.RawMessage(`{"box":` + object(n, "x%d") + `}`)
+			return stored
+		}, func(n int) string {
+			return `{"op":"replace","path":"` + hr + `:box","value":` + strings.ReplaceAll(object(n, "X%d"), `"v"`, "null") + `}`
+		}},
+		{"adds of one member each", scim.GroupType(), group, tenth(`{"op":"add","path":"members","value":[{"value":"new%d"}]}`)},
+		{"removes of one member each", scim.GroupType(), group, tenth(`{"op":"remove","path":"members[value eq \"m%d\"]"}`)},
+		{"removes of one member each, as a list", scim.GroupType(), group, tenth(`{"op":"remove","path":"members","value":[{"value":"m%d"}]}`)},
 	} {
-		o := patch.Options{Type: c.typ, Quirks: quirk.Tolerant, MaxOperations: n, MaxValues: n}
-		start := time.Now()
-		ops, err := patch.Decode(body(c.ops), o)
-		if err == nil {
-			_, err = patch.Apply(c.cur, ops, o)
+		apply := func(n int) time.Duration {
+			o, cur, request := patch.Options{Type: c.typ, Quirks: quirk.Tolerant, MaxOperations: n, MaxValues: n}, c.cur(n), body(c.ops(n))
+			start := time.Now()
+			ops, err := patch.Decode(request, o)
+			if err == nil {
+				_, err = patch.Apply(cur, ops, o)
+			}
+			if err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			return time.Since(start)
 		}
-		took := time.Since(start)
-		t.Logf("%s: %s", c.name, took.Round(time.Millisecond))
-		if err != nil || took > time.Second {
-			t.Errorf("%s: %v after %s", c.name, err, took)
+		// The machine may be busy for a moment: one good try of four will do.
+		// A squared loop has none.
+		var few, many time.Duration
+		for range 4 {
+			if few, many = apply(small), apply(large); many <= 9*few {
+				break
+			}
+		}
+		t.Logf("%s: %s, then %s", c.name, few.Round(time.Microsecond), many.Round(time.Microsecond))
+		if many > 9*few {
+			t.Errorf("%s: %d take %s, and %d take %s", c.name, small, few, large, many)
 		}
 	}
 }

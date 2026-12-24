@@ -891,6 +891,16 @@ func (s hashed[T]) List(ctx context.Context, q scim.Query) (scim.Page[T], error)
 	return page, err
 }
 
+// needsExternalID refuses a group without one, as its GroupType says
+type needsExternalID struct{ scim.MemberStore }
+
+func (m needsExternalID) ChangeMembers(ctx context.Context, id string, c scim.MemberChange) (*scim.Group, error) {
+	if c.Attributes != nil && c.Attributes.ExternalID == "" {
+		return nil, scim.Errorf(scim.ErrInvalidValue, "externalId is required")
+	}
+	return m.MemberStore.ChangeMembers(ctx, id, c)
+}
+
 // hashedMembers changes the members of a hashed store under its lock
 type hashedMembers struct {
 	scim.MemberStore
@@ -1007,6 +1017,19 @@ func TestTheKitPassesCorrectBackends(t *testing.T) {
 		typ := scim.UserType()
 		typ.Extensions = append(typ.Extensions, scim.SchemaExtension{Required: required, Schema: &scim.Schema{ID: secretURN, Name: "HR", Attributes: attributes}})
 		return typ
+	}
+	named := scim.GroupType()
+	named.Attr("displayName").Mutability = scim.ReadOnly
+	backends["groups are made elsewhere, and clients manage their members"] = func() scim.Backend {
+		return scim.Backend{Groups: scimtest.NewMemoryBackend().Groups, GroupType: named}
+	}
+	linked := scim.GroupType()
+	if row, _, ok := linked.Lookup("", "externalId", ""); ok {
+		row.Required = true
+	}
+	backends["a member store that needs an externalId"] = func() scim.Backend {
+		b := sqlish.Open().For("acme")
+		return scim.Backend{Groups: b.Groups, Members: needsExternalID{b.Members}, GroupType: linked}
 	}
 	backends["manager is a foreign key"] = usersOf(nil, func(b users) users {
 		return hooked{users: b, write: func(_ string, u *scim.User) error {

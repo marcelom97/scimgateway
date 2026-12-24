@@ -75,6 +75,8 @@ type Authenticator interface {
 
 // Scheme is one entry of authenticationSchemes (RFC 7643 section 5).
 type Scheme struct {
+	_ [0]func() // not comparable, so that it may get fields of any kind
+
 	Type        string // "httpbasic", "oauthbearertoken", "oauth2", ...
 	Name        string
 	Description string
@@ -83,8 +85,6 @@ type Scheme struct {
 	// SpecURI and DocumentationURI are optional: where the scheme is
 	// specified, and where your documentation describes how to use it
 	SpecURI, DocumentationURI string
-
-	_ [0]func() // not comparable, so that it may get fields of any kind
 }
 
 var (

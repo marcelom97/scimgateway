@@ -217,6 +217,8 @@ func (p Path) String() string {
 // ParseOptions controls [ParseFilter] and [ParsePath]. The zero value
 // parses without a schema and with the default limits.
 type ParseOptions struct {
+	_ grows
+
 	// Type binds every path to the schema of this resource type
 	Type *ResourceType
 	// Strict makes an attribute that the schema does not describe an error.
@@ -237,8 +239,6 @@ type ParseOptions struct {
 	// Limits on the work one expression can cause. Zero means the default:
 	// 64 KiB, 64 levels of parentheses, 100 comparisons.
 	MaxBytes, MaxDepth, MaxComparisons int
-
-	_ grows
 }
 
 func (o ParseOptions) withDefaults() ParseOptions {

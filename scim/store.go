@@ -209,6 +209,8 @@ type DeleteOptions struct {
 // Capabilities describes a store. The zero value is the simplest store: it
 // cannot sort and has no limit of its own.
 type Capabilities struct {
+	_ grows
+
 	// Sort: List honours Query.Sort. Without it the gateway answers a
 	// sortBy request with 400 and says so in ServiceProviderConfig; RFC
 	// 7644 section 3.4.2.3 makes sorting optional, and neither Entra ID nor

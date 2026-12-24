@@ -151,6 +151,11 @@ func TestDiscoveryDescribesTheMount(t *testing.T) {
 	}
 }
 
+// otherLimit is a user store whose capabilities are not the declared ones
+type otherLimit struct{ scim.Store[scim.User] }
+
+func (otherLimit) Capabilities() scim.Capabilities { return scim.Capabilities{MaxCount: 7} }
+
 // TestPerCallerMounts: the shape is data, an empty tenant never reaches a
 // resolver unless the mount asks for it, a resolver may refuse with either
 // package's error, and a backend that does not have the declared shape is
@@ -160,7 +165,7 @@ func TestPerCallerMounts(t *testing.T) {
 	tokens := auth.Tokens(
 		auth.Token{Value: "t-acme", Principal: auth.Principal{Subject: "idp", Tenant: "acme"}}, auth.Token{Value: "t-globex", Principal: auth.Principal{Subject: "idp", Tenant: "globex"}},
 		auth.Token{Value: "t-none", Principal: auth.Principal{Subject: "stray"}}, auth.Token{Value: "t-suspended", Principal: auth.Principal{Subject: "idp", Tenant: "suspended"}}, auth.Token{Value: "t-odd", Principal: auth.Principal{Subject: "idp", Tenant: "odd"}},
-		auth.Token{Value: "t-expired", Principal: auth.Principal{Subject: "idp", Tenant: "expired"}},
+		auth.Token{Value: "t-expired", Principal: auth.Principal{Subject: "idp", Tenant: "expired"}}, auth.Token{Value: "t-limit", Principal: auth.Principal{Subject: "idp", Tenant: "limit"}},
 	)
 	calls := 0
 	resolve := func(_ context.Context, caller auth.Principal) (scim.Backend, error) {
@@ -172,6 +177,8 @@ func TestPerCallerMounts(t *testing.T) {
 			return scim.Backend{}, auth.ErrUnauthenticated
 		case "odd": // not the declared shape: it has no groups
 			return scim.Backend{Users: scimtest.NewMemoryBackend().Users}, nil
+		case "limit": // it has both, and discovery promised something else about one
+			return scim.Backend{Users: otherLimit{scimtest.NewMemoryBackend().Users}, Groups: scimtest.NewMemoryBackend().Groups}, nil
 		case "":
 			return scim.Backend{Users: scimtest.NewMemoryBackend().Users, Groups: scimtest.NewMemoryBackend().Groups}, nil
 		}
@@ -200,6 +207,7 @@ func TestPerCallerMounts(t *testing.T) {
 		"the resolver says forbidden":            {"scim", "t-suspended", 403, true},
 		"the resolver says unauthenticated":      {"scim", "t-expired", 401, true},
 		"a backend that is not the shape":        {"scim", "t-odd", 500, true},
+		"capabilities that are not the shape's":  {"scim", "t-limit", 500, true},
 		"no credentials":                         {"scim", "", 401, false},
 	} {
 		before := calls

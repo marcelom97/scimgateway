@@ -1243,9 +1243,15 @@ func checkWritePath(c *config, b scim.Backend) (out []Finding) {
 	if row, _, ok := kinds[0].Type.Lookup("", "members", ""); !ok || row.Mutability != scim.ReadWrite {
 		return nil
 	}
-	created, err := replicas[0].Create(ctx, kinds[0], writePathGroup(kinds[0].Type))
+	// By the store: the type may say that clients do not make groups, or do
+	// not name them
+	group, err := doc.Groups.To(writePathGroup(kinds[0].Type))
 	if err != nil {
-		return []Finding{{"Group/write path", "create: " + err.Error()}}
+		return []Finding{{"Group/write path", "the kit's own group: " + err.Error()}}
+	}
+	created, err := b.Groups.Create(ctx, group)
+	if err != nil || created == nil {
+		return []Finding{{"Group/write path", fmt.Sprintf("Create returned (%v, %v)", created != nil, err)}}
 	}
 	const writers = 8
 	var wg sync.WaitGroup
@@ -1258,12 +1264,12 @@ func checkWritePath(c *config, b scim.Backend) (out []Finding) {
 			body := fmt.Sprintf(`{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"Add","path":"members","value":[{"value":"kit-member-%d"}]}]}`, i)
 			var ops []patch.Op
 			if ops, errs[i] = svc.DecodePatch(k, []byte(body)); errs[i] == nil {
-				_, errs[i] = svc.Patch(ctx, k, created.Doc.ID(), ops, service.Precondition{})
+				_, errs[i] = svc.Patch(ctx, k, created.ID, ops, service.Precondition{})
 			}
 		}()
 	}
 	wg.Wait()
-	final, err := replicas[0].Get(ctx, kinds[0], created.Doc.ID(), scim.Projection{})
+	final, err := replicas[0].Get(ctx, kinds[0], created.ID, scim.Projection{})
 	if err != nil {
 		return []Finding{{"Group/write path", "get: " + err.Error()}}
 	}
@@ -1423,7 +1429,7 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 	}
 
 	// Attributes are a whole new state, not a change: what they lack is gone
-	if writable(groupSubject(b).typ, "externalId") {
+	if optional(groupSubject(b).typ, "externalId") {
 		with, without := group(1), group(1)
 		with.ExternalID, without.ExternalID = "kit-members-external", ""
 		change("attributes are the whole new state", scim.MemberChange{Attributes: with}, count)

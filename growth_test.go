@@ -28,7 +28,7 @@ func TestStructsThatGrowCannotBeCompared(t *testing.T) {
 		return n
 	}
 	for _, grows := range []any{
-		scimgateway.Options{}, scimgateway.PerCaller{}, scim.Backend{}, scim.Shape{}, scim.TypeShape{}, scim.GetOptions{}, scim.ReplaceOptions{},
+		scimgateway.Options{}, scimgateway.PerCaller{}, scim.Backend{}, scim.Shape{}, scim.TypeShape{}, scim.Capabilities{}, scim.GetOptions{}, scim.ReplaceOptions{},
 		scim.DeleteOptions{}, scim.Query{}, scim.Page[scim.User]{}, scim.MemberChange{}, scim.Attribute{}, scim.Schema{}, scim.ResourceType{},
 		scim.ParseOptions{}, scim.Projection{}, scim.User{}, scim.Group{}, scim.EnterpriseUser{}, scim.Manager{},
 		auth.Principal{}, auth.Refusal{}, auth.Scheme{}, auth.Token{}, scimtest.ClientOptions{},
@@ -41,7 +41,7 @@ func TestStructsThatGrowCannotBeCompared(t *testing.T) {
 	}
 	for _, compared := range []any{
 		// Numbers and switches, small enough to compare in a test
-		scimgateway.Limits{}, scim.Capabilities{}, scim.AttrInfo{}, scim.Sort{}, scim.SchemaExtension{}, scimtest.Finding{},
+		scimgateway.Limits{}, scim.AttrInfo{}, scim.Sort{}, scim.SchemaExtension{}, scimtest.Finding{},
 		// Values whose parts RFC 7643 fixes
 		scim.Meta{}, scim.Name{}, scim.MultiValue{}, scim.Address{}, scim.GroupRef{}, scim.MemberRef{},
 		// The filter language, which is fixed for v2, and an error with its cause

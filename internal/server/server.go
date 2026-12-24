@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -263,7 +264,7 @@ func (s *Server) kindsFor(ctx context.Context, m *Mount, caller auth.Principal) 
 			if t.Name != name {
 				continue
 			}
-			if got == nil || got.Capabilities != m.Caps[i] || got.Type != nil {
+			if got == nil || !reflect.DeepEqual(got.Capabilities, m.Caps[i]) || got.Type != nil {
 				return scimerr.Contract("mount %q: the resolved backend's %s store differs from the declared shape (a resolved backend sets no UserType or GroupType: the shape has them)", m.Name, name)
 			}
 			return nil
