@@ -18,7 +18,7 @@
 2. Choose "Report a vulnerability".
 3. Say what is affected, how to reproduce it, and what it allows. A request that shows it is the best description.
 
-You can expect a first answer within 48 hours and a status within 7 days. How long a fix takes depends on the severity: critical as soon as possible, high within 30 days, medium within 90 days.
+You can expect a first answer within 5 working days and a status within 7 days. How long a fix takes depends on the severity: critical as soon as possible, high within 30 days, medium within 90 days.
 
 ## What counts
 
