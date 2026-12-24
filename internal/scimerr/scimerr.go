@@ -29,7 +29,7 @@ var (
 	// import auth
 	ErrUnauthenticated = errors.New("auth: unauthenticated")
 	// ErrContention: the gateway's own read-modify-write kept losing to
-	// writers outside this process until Limits.WriteTimeout ran out. 429
+	// writers outside this process until Limits.WriteContentionTimeout ran out. 429
 	// with Retry-After, the one status for "try again" that a client is
 	// documented to honour (Okta); never 412, which belongs to a
 	// precondition the client set (RFC 9110 section 15.5.13), and not a 5xx,

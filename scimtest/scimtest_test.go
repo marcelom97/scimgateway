@@ -19,8 +19,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/marcelom97/scimgateway/v2/examples/sqlish"
 	"github.com/marcelom97/scimgateway/v2/internal/memstore"
+	"github.com/marcelom97/scimgateway/v2/internal/sqlish"
 	"github.com/marcelom97/scimgateway/v2/scim"
 	"github.com/marcelom97/scimgateway/v2/scim/inmem"
 	"github.com/marcelom97/scimgateway/v2/scimtest"

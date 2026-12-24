@@ -83,7 +83,7 @@ import (
 // Methods are called from many goroutines. The context is the request's and
 // is the same for every call one request makes. Within one process the
 // gateway runs the read-modify-write of one resource one request at a time,
-// as long as a request takes no more than half of Limits.WriteTimeout;
+// as long as a request takes no more than half of Limits.WriteContentionTimeout;
 // the store's version check is what protects a slower one, and all of them
 // across processes.
 type Store[T any] interface {
@@ -197,7 +197,7 @@ type Capabilities struct {
 	// writer wins and a concurrent change can be lost. Inside the process
 	// the writes of one resource wait for each other, without a time limit
 	// for the one that is running: when a call to the store hangs, the
-	// others answer 429 after Limits.WriteTimeout. The writes of two mounts
+	// others answer 429 after Limits.WriteContentionTimeout. The writes of two mounts
 	// wait for each other only when Gateway.Mount was given the same store
 	// value for both, one that == can compare. Nothing keeps two writes
 	// apart that come through two Gateways, through a MountPerCaller and

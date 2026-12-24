@@ -68,14 +68,14 @@ type Limits struct {
 	MaxFilterDepth       int   // levels of parentheses; default 64
 	MaxFilterComparisons int   // default 100
 	MaxAttributePaths    int   // entries of attributes and excludedAttributes; default 100
-	// WriteTimeout bounds how long a PATCH or PUT waits for its turn on a
+	// WriteContentionTimeout bounds how long a PATCH or PUT waits for its turn on a
 	// resource and retries after losing to a writer in another process;
 	// default 10 seconds. It does not limit a call to the store. When it
 	// runs out the client gets 429 with Retry-After. One request keeps its
 	// turn for at most half of this time while others wait, unless the store
 	// declares NoVersions; so give a store whose read and write together
 	// take longer than that more time.
-	WriteTimeout time.Duration
+	WriteContentionTimeout time.Duration
 	// BodyReadTimeout bounds the time a client may take to send a request
 	// body; default 30 seconds. A body that takes longer is 408. A shorter
 	// ReadTimeout of the http.Server stays in force. The limit is set through
@@ -97,8 +97,8 @@ func (l Limits) withDefaults() Limits {
 	if l.MaxBulkBytes <= 0 {
 		l.MaxBulkBytes = 1 << 20
 	}
-	if l.WriteTimeout <= 0 {
-		l.WriteTimeout = 10 * time.Second
+	if l.WriteContentionTimeout <= 0 {
+		l.WriteContentionTimeout = 10 * time.Second
 	}
 	if l.BodyReadTimeout <= 0 {
 		l.BodyReadTimeout = 30 * time.Second
@@ -165,7 +165,7 @@ func New(o Options) (*Gateway, error) {
 	}
 	g := &Gateway{server: &server.Server{
 		Service: service.New(service.Options{
-			WriteTimeout: limits.WriteTimeout, MaxPatchOperations: limits.MaxPatchOperations, MaxPatchValues: limits.MaxPatchValues,
+			WriteContentionTimeout: limits.WriteContentionTimeout, MaxPatchOperations: limits.MaxPatchOperations, MaxPatchValues: limits.MaxPatchValues,
 			MaxPageSize: limits.MaxPageSize, DefaultPageSize: limits.DefaultPageSize, Logger: logger,
 		}),
 		BaseURL:           strings.TrimRight(o.BaseURL, "/"),

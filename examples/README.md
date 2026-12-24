@@ -1,6 +1,6 @@
 # Examples
 
-Each example but `sqlish` is a module of its own, so `go test ./...` in the root of the repository leaves them out. Run one with `go run .` in its directory; the comment at the top of `main.go` says what it needs.
+Each example is a module of its own, so `go test ./...` in the root of the repository leaves them out. Run one with `go run .` in its directory; the comment at the top of `main.go` says what it needs.
 
 | Example | Shows |
 | --- | --- |
@@ -9,7 +9,6 @@ Each example but `sqlish` is a module of its own, so `go test ./...` in the root
 | [`sqlite`](sqlite/store.go) | The smallest store on a real database: one generic table of JSON documents, filters in SQL, password hashes. |
 | [`postgres`](postgres/store.go) | Many tenants in one database, the members of groups as rows, and indexes for what identity providers look up. |
 | [`jwt-auth`](jwt-auth/jwt.go) | OAuth 2.0 as Entra ID and Okta ask for it: a token endpoint for client credentials and workload identity federation, and an authenticator that checks its JWTs. Their signature is ML-DSA, which is post-quantum. |
-| [`sqlish`](sqlish/sqlish.go) | The shape of a SQL store with tenants, without a database. It is part of the library's own tests. |
 
 All stores pass the test kit, `scimtest.TestBackend`. The tests of `postgres` need a database they may write to:
 

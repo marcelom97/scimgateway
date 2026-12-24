@@ -1,7 +1,8 @@
-// Package sqlish is a backend shaped like a SQL store that several tenants
-// share, ported from v1's SQL examples. The database is three in-memory tables, so the
-// example runs without one; each method says in a comment which statement it
-// stands for, and the tables count the rows each statement reads.
+// Package sqlish is a backend for the library's own tests, shaped like a SQL
+// store that several tenants share. The database is three in-memory tables, so
+// the tests run without one; each method says in a comment which statement it
+// stands for, and the tables count the rows each statement reads. For a store
+// to copy from, see examples/postgres.
 //
 // It shows the four things a SQL backend needs from the contract:
 //

@@ -387,7 +387,7 @@ func TestClientPreconditionIsNotRetried(t *testing.T) {
 }
 
 // TestRetriesAreBoundedByTime: a resource that another process changes
-// under every read is given up when Limits.WriteTimeout runs out, with 429
+// under every read is given up when Limits.WriteContentionTimeout runs out, with 429
 // and Retry-After: the one "try again" a client is documented to honour.
 // Never 412, never a 5xx, never a silent success.
 func TestRetriesAreBoundedByTime(t *testing.T) {
@@ -395,7 +395,7 @@ func TestRetriesAreBoundedByTime(t *testing.T) {
 	p := newProbe(backend.Groups)
 	p.latency = time.Millisecond
 	k := groupKind(p)
-	svc := service.New(service.Options{WriteTimeout: 100 * time.Millisecond})
+	svc := service.New(service.Options{WriteContentionTimeout: 100 * time.Millisecond})
 	ctx := context.Background()
 	id := newGroup(t, svc, k)
 
@@ -537,14 +537,14 @@ func (h hangs) Replace(ctx context.Context, id string, g *scim.Group, o scim.Rep
 
 // TestAStuckCallDoesNotBlockTheResource: one request's call to the store
 // hangs. The queue is a courtesy, and the version check is what keeps
-// updates, so the others wait for the end of its turn and go on. When a turn had no end, each of them waited out WriteTimeout and was
+// updates, so the others wait for the end of its turn and go on. When a turn had no end, each of them waited out WriteContentionTimeout and was
 // answered 429, although the store would have served them at once.
 func TestAStuckCallDoesNotBlockTheResource(t *testing.T) {
 	const healthy = 8
 	backend := scimtest.NewMemoryBackend()
 	store := hangs{backend.Groups, make(chan struct{})}
 	k := groupKind(store)
-	svc := service.New(service.Options{WriteTimeout: 2 * time.Second}) // a turn is a second
+	svc := service.New(service.Options{WriteContentionTimeout: 2 * time.Second}) // a turn is a second
 	id := newGroup(t, svc, k)
 
 	stuck := make(chan error, 1)
@@ -637,15 +637,15 @@ func TestALosingRequestDoesNotHoldUpItsReplica(t *testing.T) {
 }
 
 // TestAWaitIsBoundedByTime: a request whose turn does not come within
-// Limits.WriteTimeout is answered 429 with Retry-After, without having
+// Limits.WriteContentionTimeout is answered 429 with Retry-After, without having
 // called the store. Every read hangs here, so each turn runs to its limit,
-// half of WriteTimeout, and the end of a long line is out of time.
+// half of WriteContentionTimeout, and the end of a long line is out of time.
 func TestAWaitIsBoundedByTime(t *testing.T) {
 	const requests = 30
 	backend := scimtest.NewMemoryBackend()
 	p := newProbe(backend.Groups)
 	k := groupKind(p)
-	svc := service.New(service.Options{WriteTimeout: 200 * time.Millisecond})
+	svc := service.New(service.Options{WriteContentionTimeout: 200 * time.Millisecond})
 	id := newGroup(t, svc, k)
 
 	hold := make(chan struct{})
@@ -667,7 +667,7 @@ func TestAWaitIsBoundedByTime(t *testing.T) {
 		t.Errorf("the first answer: %v (status %d, Retry-After %v), want 429 and 1s", err, res.Status, res.RetryAfter)
 	}
 	if took < 150*time.Millisecond || took > 2*time.Second {
-		t.Errorf("answered after %v, want about WriteTimeout", took)
+		t.Errorf("answered after %v, want about WriteContentionTimeout", took)
 	}
 	close(hold)
 	for range requests - 1 {
@@ -677,7 +677,7 @@ func TestAWaitIsBoundedByTime(t *testing.T) {
 
 // TestASlowStoreKeepsItsTurns: a store that needs a good part of the time a
 // request has still serves requests one after another. When a turn was a
-// tenth of WriteTimeout, each of these lost its turn while it was reading,
+// tenth of WriteContentionTimeout, each of these lost its turn while it was reading,
 // wrote to a group that had changed, and began again.
 func TestASlowStoreKeepsItsTurns(t *testing.T) {
 	const writers = 4
@@ -685,7 +685,7 @@ func TestASlowStoreKeepsItsTurns(t *testing.T) {
 	p := newProbe(backend.Groups)
 	p.afterGet = func(context.Context) { time.Sleep(120 * time.Millisecond) }
 	k := groupKind(p)
-	svc := service.New(service.Options{WriteTimeout: time.Second})
+	svc := service.New(service.Options{WriteContentionTimeout: time.Second})
 	id := newGroup(t, svc, k)
 	gets := p.gets.Load()
 	_, errs := patchAll([]*service.Service{svc}, []*service.Kind{k}, id, writers)
@@ -745,7 +745,7 @@ func (s slowWrites) Replace(ctx context.Context, id string, g *scim.Group, _ sci
 func TestWithoutVersionsATurnIsNotPassedOn(t *testing.T) {
 	backend := scimtest.NewMemoryBackend()
 	k := groupKind(slowWrites{backend.Groups, 170 * time.Millisecond})
-	svc := service.New(service.Options{WriteTimeout: 300 * time.Millisecond}) // a turn is 150 ms where it has a limit
+	svc := service.New(service.Options{WriteContentionTimeout: 300 * time.Millisecond}) // a turn is 150 ms where it has a limit
 	id := newGroup(t, svc, k)
 	_, errs := patchAll([]*service.Service{svc}, []*service.Kind{k}, id, 2)
 	if ok, first := succeeded(errs); ok != 2 {

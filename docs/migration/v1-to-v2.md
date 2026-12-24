@@ -339,7 +339,7 @@ If you truly have no version (a REST API without ETags, a file): declare `scim.C
 
 ### Groups with many members
 
-If a group can have thousands of members, set `Backend.Members`. The gateway then sends membership as a net change and never loads the list:
+If a group can have thousands of members, set `Backend.Members`. The gateway then sends membership as a net change and does not load the list, as long as members are named by their id, which is what Entra ID and Okta do. An operation such as `remove` on `members[display eq "Ann"]` still reads the whole list and writes it back.
 
 ```go
 func (m members) ChangeMembers(ctx context.Context, groupID string, c scim.MemberChange) (*scim.Group, error) {
@@ -490,7 +490,7 @@ The words in *italics* are names in [`v1check`](../../v1check). It sends the sam
 | --- | --- | --- |
 | *the ETag* | A hash of the response | The backend's version. **Every ETag changes once:** a client that kept one gets 412 for its first `If-Match` |
 | An unknown error of the backend | 404 on GET, PATCH and DELETE | 500 everywhere |
-| Overlapping writes to one resource | The last one wins, or your own lock | One after the other, none lost; 429 with `Retry-After` when one waits longer than `Limits.WriteTimeout` (10 s) |
+| Overlapping writes to one resource | The last one wins, or your own lock | One after the other, none lost; 429 with `Retry-After` when one waits longer than `Limits.WriteContentionTimeout` (10 s) |
 | *externalId in another case* | Found | Not found: it compares with case (RFC 7643 section 3.1), and *externalId sorts with case* |
 | `sortBy` on a backend that cannot sort | Sorted in the gateway | 400, and ServiceProviderConfig says so |
 | PATCH of a group on a backend with a member store | 200 with the group | 204 with the ETag; 200 when the request names `attributes` |

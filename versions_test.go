@@ -13,7 +13,7 @@ import (
 
 	scimgateway "github.com/marcelom97/scimgateway/v2"
 	"github.com/marcelom97/scimgateway/v2/auth"
-	"github.com/marcelom97/scimgateway/v2/examples/sqlish"
+	"github.com/marcelom97/scimgateway/v2/internal/sqlish"
 	"github.com/marcelom97/scimgateway/v2/scim"
 	"github.com/marcelom97/scimgateway/v2/scimtest"
 )
@@ -249,7 +249,7 @@ func testStoresDoNotWait(t *testing.T, of func(serial) scim.Store[scim.Group]) {
 	entered, held := make(chan struct{}, 1), make(chan struct{})
 	acme, globex := newSerial(t), newSerial(t)
 	acme.entered, acme.held = entered, held
-	gw, err := scimgateway.New(scimgateway.Options{BaseURL: "https://id.example.com", Limits: scimgateway.Limits{WriteTimeout: 300 * time.Millisecond}})
+	gw, err := scimgateway.New(scimgateway.Options{BaseURL: "https://id.example.com", Limits: scimgateway.Limits{WriteContentionTimeout: 300 * time.Millisecond}})
 	if err != nil {
 		t.Fatal(err)
 	}

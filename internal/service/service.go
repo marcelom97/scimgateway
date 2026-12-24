@@ -25,25 +25,25 @@ import (
 // requests are queued for, which is empty when it is idle, and the list of
 // unregistered extensions it has logged, which is bounded.
 type Service struct {
-	quirks             quirk.Set
-	writeTimeout       time.Duration
-	maxPatchOperations int
-	maxPatchValues     int
-	maxPageSize        int
-	defaultPageSize    int
-	logger             *slog.Logger
-	queues             queues
-	noticed            noticed
+	quirks                 quirk.Set
+	writeContentionTimeout time.Duration
+	maxPatchOperations     int
+	maxPatchValues         int
+	maxPageSize            int
+	defaultPageSize        int
+	logger                 *slog.Logger
+	queues                 queues
+	noticed                noticed
 }
 
 // Options configures a Service. Zero fields take the defaults.
 type Options struct {
-	WriteTimeout       time.Duration // default 10 s
-	MaxPatchOperations int           // default 1000
-	MaxPatchValues     int           // default 10000
-	MaxPageSize        int           // default 1000
-	DefaultPageSize    int           // default 100
-	Logger             *slog.Logger
+	WriteContentionTimeout time.Duration // default 10 s
+	MaxPatchOperations     int           // default 1000
+	MaxPatchValues         int           // default 10000
+	MaxPageSize            int           // default 1000
+	DefaultPageSize        int           // default 100
+	Logger                 *slog.Logger
 }
 
 // New returns a service.
@@ -55,12 +55,12 @@ func New(o Options) *Service {
 		return v
 	}
 	s := &Service{
-		quirks: quirk.Tolerant, writeTimeout: o.WriteTimeout, logger: o.Logger,
+		quirks: quirk.Tolerant, writeContentionTimeout: o.WriteContentionTimeout, logger: o.Logger,
 		maxPatchOperations: def(o.MaxPatchOperations, 1000), maxPatchValues: def(o.MaxPatchValues, 10000),
 		maxPageSize: def(o.MaxPageSize, 1000), defaultPageSize: def(o.DefaultPageSize, 100),
 	}
-	if s.writeTimeout <= 0 {
-		s.writeTimeout = 10 * time.Second
+	if s.writeContentionTimeout <= 0 {
+		s.writeContentionTimeout = 10 * time.Second
 	}
 	if s.logger == nil {
 		s.logger = slog.New(slog.DiscardHandler)
@@ -68,7 +68,7 @@ func New(o Options) *Service {
 	// A read and a write of a slow store must fit into a turn, or requests
 	// that would all succeed one after another refuse one another. And the
 	// request behind a call that hangs needs time for a turn of its own.
-	s.queues.limit = s.writeTimeout / 2
+	s.queues.limit = s.writeContentionTimeout / 2
 	return s
 }
 
@@ -522,7 +522,7 @@ func (s *Service) Replace(ctx context.Context, k *Kind, id string, body map[stri
 //     one round, and has a time limit, so a call to the store that hangs
 //     does not hold up the requests behind it; only without versions, when
 //     nothing would refuse its late write, a turn lasts until it is done.
-//     The whole loop, the waits included, has Limits.WriteTimeout to finish.
+//     The whole loop, the waits included, has Limits.WriteContentionTimeout to finish.
 //  1. Read the resource. Its meta.version is the version of this round.
 //  2. If the client named versions (If-Match) and none is this one: 412,
 //     before any work.
@@ -554,9 +554,9 @@ func (s *Service) update(
 	// The time limit bounds waiting and retrying, not one call to the
 	// store: a store that is slow is not "contended", and its calls keep
 	// the request's own context.
-	deadline := time.Now().Add(s.writeTimeout)
+	deadline := time.Now().Add(s.writeContentionTimeout)
 	contended := func() error {
-		s.logger.WarnContext(ctx, "write gave up", "resourceType", k.Type.Name, "id", id, "after", s.writeTimeout)
+		s.logger.WarnContext(ctx, "write gave up", "resourceType", k.Type.Name, "id", id, "after", s.writeContentionTimeout)
 		return scim.Errorf(scimerr.ErrContention, "%s %s is being changed by other requests", k.Type.Name, id)
 	}
 	round := func(attempt int) (Result, error) {

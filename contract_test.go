@@ -11,7 +11,7 @@ import (
 	"time"
 
 	scimgateway "github.com/marcelom97/scimgateway/v2"
-	"github.com/marcelom97/scimgateway/v2/examples/sqlish"
+	"github.com/marcelom97/scimgateway/v2/internal/sqlish"
 	"github.com/marcelom97/scimgateway/v2/scim"
 	"github.com/marcelom97/scimgateway/v2/scimtest"
 )
