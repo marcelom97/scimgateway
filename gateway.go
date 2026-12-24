@@ -16,6 +16,7 @@
 package scimgateway
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -328,6 +330,9 @@ func narrowing(base, t *scim.ResourceType) error {
 	if t.Schema == nil || t.Name != base.Name || t.Endpoint != base.Endpoint || !strings.EqualFold(t.Schema.ID, base.Schema.ID) {
 		return fmt.Errorf("name, endpoint and schema id are fixed; start from scim.%sType()", base.Name)
 	}
+	if err := wellFormed(t.Schema.Attributes, ""); err != nil {
+		return err
+	}
 	var rows func(path string, base, got []*scim.Attribute) error
 	rows = func(path string, base, got []*scim.Attribute) error {
 		for _, a := range got {
@@ -370,6 +375,9 @@ func narrowing(base, t *scim.ResourceType) error {
 		return err
 	}
 	common := t.Common()
+	if err := wellFormed(common, ""); err != nil {
+		return err
+	}
 	if err := rows("", base.Common(), common); err != nil {
 		return err
 	}
@@ -388,11 +396,48 @@ func narrowing(base, t *scim.ResourceType) error {
 			return errors.New("an extension needs a schema with a URN of its own as its id")
 		}
 		seen[strings.ToLower(e.Schema.ID)] = true
+		if err := wellFormed(e.Schema.Attributes, e.Schema.ID+":"); err != nil {
+			return err
+		}
 		if err := hidden(e.Schema.Attributes, e.Schema.ID+":"); err != nil {
 			return err
 		}
 	}
 	return defaults(t)
+}
+
+// attributeName is ATTRNAME of RFC 7643 section 2.1, and "$ref"
+var attributeName = regexp.MustCompile(`^(\$ref|[A-Za-z][A-Za-z0-9$_-]*)$`)
+
+// wellFormed refuses a table that says nothing, or two things at once, about
+// an attribute. Such a table would work for some requests and not for others:
+// of two rows with one name the first wins, and a column out of its range
+// fails /Schemas.
+func wellFormed(rows []*scim.Attribute, path string) error {
+	seen := map[string]bool{}
+	for _, a := range rows {
+		if a == nil {
+			return fmt.Errorf("%s: an attribute is nil", cmp.Or(path, "the schema"))
+		}
+		name := strings.ToLower(a.Name)
+		switch {
+		case !attributeName.MatchString(a.Name):
+			return fmt.Errorf("attribute %s%q: a name is a letter, then letters, digits, $, - and _", path, a.Name)
+		case seen[name]:
+			return fmt.Errorf("attribute %s%s is there twice; names are matched without case", path, a.Name)
+		case a.Type > scim.Complex || a.Mutability > scim.WriteOnly || a.Returned > scim.ReturnedRequest || a.Uniqueness > scim.UniqueGlobal:
+			return fmt.Errorf("attribute %s%s: a type, mutability, returned or uniqueness that does not exist", path, a.Name)
+		case a.Type != scim.Complex && len(a.SubAttributes) > 0:
+			return fmt.Errorf("attribute %s%s: only a complex attribute has sub-attributes", path, a.Name)
+		case a.Mutability == scim.WriteOnly && a.Returned != scim.ReturnedNever:
+			return fmt.Errorf("attribute %s%s is write-only, so it must be never returned too: without that, clients read it", path, a.Name)
+		}
+		seen[name] = true
+		if err := wellFormed(a.SubAttributes, path+a.Name+"."); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // hidden checks where a value that is never returned stands. The gateway does
@@ -423,8 +468,9 @@ func hasNever(rows []*scim.Attribute) bool {
 }
 
 // defaults checks the Default column: only an attribute of the core schema
-// has one, and it is a value the attribute may hold. A wrong one would
-// otherwise refuse every POST that leaves the attribute out.
+// has one, and it is one plain value that the attribute may hold. A wrong one
+// would otherwise refuse every POST that leaves the attribute out, and a list
+// or an object would be shared by all resources that got it.
 func defaults(t *scim.ResourceType) error {
 	var none func(rows []*scim.Attribute) error
 	none = func(rows []*scim.Attribute) error {
@@ -440,6 +486,9 @@ func defaults(t *scim.ResourceType) error {
 	}
 	for _, a := range t.Schema.Attributes {
 		if a.Default != nil {
+			if a.MultiValued || a.Type == scim.Complex {
+				return fmt.Errorf("attribute %s: a default is one plain value, not a list or an object", a.Name)
+			}
 			if _, err := (schema.Options{Type: t, Quirks: quirk.Strict}).Value(a, a.Default, a.Name); err != nil {
 				return fmt.Errorf("the default of attribute %s: %w", a.Name, err)
 			}

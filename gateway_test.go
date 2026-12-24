@@ -62,10 +62,10 @@ func (fakeMembers) ChangeMembers(context.Context, string, scim.MemberChange) (*s
 	return nil, scim.ErrNotSupported
 }
 
-// hides registers an extension with one attribute
-func hides(a *scim.Attribute) func(*scim.ResourceType) {
+// hides registers an extension with these attributes
+func hides(rows ...*scim.Attribute) func(*scim.ResourceType) {
 	return func(t *scim.ResourceType) {
-		t.Extensions = append(t.Extensions, scim.SchemaExtension{Schema: &scim.Schema{ID: "urn:acme:params:scim:schemas:extension:x:2.0:User", Name: "X", Attributes: []*scim.Attribute{a}}})
+		t.Extensions = append(t.Extensions, scim.SchemaExtension{Schema: &scim.Schema{ID: "urn:acme:params:scim:schemas:extension:x:2.0:User", Name: "X", Attributes: rows}})
 	}
 }
 
@@ -135,6 +135,64 @@ func TestMountFailsClosed(t *testing.T) {
 		},
 		"an object that is never returned": func() error {
 			return gw.Mount("a", withType(hides(&scim.Attribute{Name: "secret", Type: scim.Complex, Returned: scim.ReturnedNever, SubAttributes: []*scim.Attribute{{Name: "key", Type: scim.String}}})), auth.None())
+		},
+		// "Nobody may read it" is Returned; without it the value comes back
+		"a write-only value that is returned": func() error {
+			return gw.Mount("a", withType(hides(&scim.Attribute{Name: "pin", Type: scim.String, Mutability: scim.WriteOnly})), auth.None())
+		},
+		"a write-only value in an object that is returned": func() error {
+			return gw.Mount("a", withType(hides(&scim.Attribute{Name: "door", Type: scim.Complex, SubAttributes: []*scim.Attribute{{Name: "pin", Type: scim.String, Mutability: scim.WriteOnly, Returned: scim.ReturnedRequest}}})), auth.None())
+		},
+		"an attribute without a name": func() error {
+			return gw.Mount("a", withType(hides(&scim.Attribute{Type: scim.String})), auth.None())
+		},
+		"a name with a dot": func() error {
+			return gw.Mount("a", withType(hides(&scim.Attribute{Name: "a.b", Type: scim.String})), auth.None())
+		},
+		"a name with a space": func() error {
+			return gw.Mount("a", withType(hides(&scim.Attribute{Name: "a b", Type: scim.String})), auth.None())
+		},
+		"a name that starts with a digit": func() error {
+			return gw.Mount("a", withType(hides(&scim.Attribute{Name: "1st", Type: scim.String})), auth.None())
+		},
+		"one name twice": func() error {
+			return gw.Mount("a", withType(hides(&scim.Attribute{Name: "badge", Type: scim.String}, &scim.Attribute{Name: "Badge", Type: scim.String})), auth.None())
+		},
+		"one name twice in an object": func() error {
+			return gw.Mount("a", withType(hides(&scim.Attribute{Name: "door", Type: scim.Complex, SubAttributes: []*scim.Attribute{{Name: "pin", Type: scim.String}, {Name: "PIN", Type: scim.String}}})), auth.None())
+		},
+		"no attribute": func() error {
+			return gw.Mount("a", withType(hides(nil)), auth.None())
+		},
+		"an unknown type": func() error {
+			return gw.Mount("a", withType(hides(&scim.Attribute{Name: "x", Type: 99})), auth.None())
+		},
+		"an unknown mutability": func() error {
+			return gw.Mount("a", withType(hides(&scim.Attribute{Name: "x", Type: scim.String, Mutability: 99})), auth.None())
+		},
+		"an unknown returned rule": func() error {
+			return gw.Mount("a", withType(hides(&scim.Attribute{Name: "x", Type: scim.String, Returned: 99})), auth.None())
+		},
+		"an unknown uniqueness": func() error {
+			return gw.Mount("a", withType(hides(&scim.Attribute{Name: "x", Type: scim.String, Uniqueness: 99})), auth.None())
+		},
+		"a string with sub-attributes": func() error {
+			return gw.Mount("a", withType(hides(&scim.Attribute{Name: "x", Type: scim.String, SubAttributes: []*scim.Attribute{{Name: "y", Type: scim.String}}})), auth.None())
+		},
+		"a core attribute twice": func() error {
+			return gw.Mount("a", withType(func(t *scim.ResourceType) {
+				t.Schema.Attributes = append(t.Schema.Attributes, t.Attr("title"))
+			}), auth.None())
+		},
+		// Every new user would share the one list, with each other and with
+		// whoever made it
+		"a default that is a list": func() error {
+			return gw.Mount("a", withType(func(t *scim.ResourceType) {
+				t.Attr("emails").Default = []any{map[string]any{"value": "a@example.com"}}
+			}), auth.None())
+		},
+		"a default that is an object": func() error {
+			return gw.Mount("a", withType(func(t *scim.ResourceType) { t.Attr("name").Default = map[string]any{"givenName": "a"} }), auth.None())
 		},
 		"groups made writable": func() error {
 			return gw.Mount("a", withType(func(t *scim.ResourceType) { t.Attr("groups").Mutability = scim.ReadWrite }), auth.None())

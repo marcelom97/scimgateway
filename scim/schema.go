@@ -70,6 +70,10 @@ func (u Uniqueness) String() string {
 // these columns and from nowhere else: what is read-only, what is never
 // returned, what compares with case, what is required. /Schemas serves the
 // same rows.
+//
+// A backend is not mounted with a table that contradicts itself: names are
+// unique without case, and an attribute that is WriteOnly is ReturnedNever
+// too, because Returned alone decides whether clients can read it.
 type Attribute struct {
 	Name            string // as RFC 7643 spells it; matched without case
 	Type            AttrType
@@ -86,7 +90,8 @@ type Attribute struct {
 	// Default is the value a new resource gets when the request has none,
 	// such as true for a user's active. It is applied on create, for every
 	// caller, and is not published in /Schemas.
-	// Only a top-level attribute of the core schema may have one.
+	// Only a top-level attribute of the core schema that holds one plain
+	// value may have one.
 	Default any
 }
 
@@ -375,8 +380,3 @@ func (t *ResourceType) splitURN(path string) (urn, rest string, known bool) {
 	i := strings.LastIndexByte(path, ':')
 	return path[:i], path[i+1:], false
 }
-
-// Common returns a copy of the attributes every resource has. They are
-// rows like any other: id is case-exact, read-only and always returned;
-// meta is read-only.
-func Common() []*Attribute { return cloneAttrs(commonSchema.Attributes) }

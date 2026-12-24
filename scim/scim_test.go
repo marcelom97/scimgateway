@@ -372,7 +372,7 @@ func TestSchemaTablesAreNotShared(t *testing.T) {
 	a.Schema.Attr("emails").Sub("value").CaseExact = true
 	row, _, _ := a.Lookup("", "meta", "")
 	row.Mutability = scim.ReadWrite
-	scim.Common()[0].Mutability = scim.ReadWrite
+	a.Common()[0].Mutability = scim.ReadWrite
 
 	b := scim.UserType()
 	if b.Attr("id").Mutability != scim.ReadOnly || !b.Attr("userName").Required || b.Attr("externalId") == nil ||
