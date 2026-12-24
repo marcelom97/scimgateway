@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net/http"
@@ -65,6 +66,13 @@ func TestWhatAnAuthenticatorsErrorAnswers(t *testing.T) {
 		"a refusal":                      {&auth.Refusal{Cause: errors.New(secret)}, 401, false},
 		"a refusal because of an outage": {&auth.Refusal{Cause: scim.Errorf(scim.ErrUnavailable, secret)}, 401, false}, // what the author says counts
 		"a refusal that forbids":         {&auth.Refusal{Kind: auth.ErrForbidden, Cause: errors.New(secret)}, 403, false},
+		"a refusal that cannot check":    {&auth.Refusal{Kind: scim.ErrUnavailable, Cause: errors.New(secret)}, 503, false},
+		"a refusal of too many attempts": {&auth.Refusal{Kind: scim.ErrRateLimited, Header: http.Header{"retry-after": {"7"}}}, 429, false},
+		"a refusal that says when":       {&auth.Refusal{Kind: scim.RetryAfter(scim.ErrRateLimited, 7*time.Second, errors.New(secret))}, 429, false},
+		"a refusal of any other kind":    {&auth.Refusal{Kind: scim.Errorf(scim.ErrNotFound, "no %s", secret), Cause: errors.New(secret)}, 401, false},
+		// The outer kind is not the author's last word when a store's error is in it
+		"forbidden, and a store's not found":   {fmt.Errorf("%w: %w", auth.ErrForbidden, scim.Errorf(scim.ErrNotFound, "no %s", secret)), 401, false},
+		"unavailable, and a store's not found": {fmt.Errorf("%w: %w", scim.ErrUnavailable, scim.Errorf(scim.ErrNotFound, "no %s", secret)), 401, false},
 	} {
 		for wrapper, a := range map[string]auth.Authenticator{"": failsWith(c.err), " in AnyOf": auth.AnyOf(failsWith(c.err), auth.Bearer("t")), " last in AnyOf": auth.AnyOf(auth.Bearer("t"), failsWith(c.err))} {
 			var logs bytes.Buffer
@@ -83,6 +91,30 @@ func TestWhatAnAuthenticatorsErrorAnswers(t *testing.T) {
 			}
 			if strings.Contains(c.err.Error(), secret) && !strings.Contains(logs.String(), secret) {
 				t.Errorf("%s%s: the operator does not learn why: %s", name, wrapper, logs.String())
+			}
+		}
+	}
+}
+
+// Of several authenticators, one that forbids has the last word, then one
+// that could not check, then one that has seen too much. What one of them
+// calls wrong credentials is none of these, whatever else is in its error.
+func TestWhichErrorOfAnyOfWins(t *testing.T) {
+	wrong := fmt.Errorf("%w: tenant check: %w", auth.ErrUnauthenticated, auth.ErrForbidden)
+	for name, c := range map[string]struct {
+		a, b   error
+		status int
+	}{
+		"forbidden and down":     {auth.ErrForbidden, scim.ErrUnavailable, 403},
+		"forbidden and too many": {auth.ErrForbidden, scim.ErrRateLimited, 403},
+		"down and too many":      {scim.ErrUnavailable, scim.ErrRateLimited, 503},
+		"wrong and down":         {wrong, scim.ErrUnavailable, 503},
+		"wrong and too many":     {wrong, scim.ErrRateLimited, 429},
+		"wrong alone":            {wrong, wrong, 401},
+	} {
+		for _, pair := range [][2]error{{c.a, c.b}, {c.b, c.a}} {
+			if got := call(guarded(t, nil, auth.AnyOf(failsWith(pair[0]), failsWith(pair[1]))), "GET", "/hr/Users", ""); got.Code != c.status {
+				t.Errorf("%s: %d, want %d", name, got.Code, c.status)
 			}
 		}
 	}
@@ -300,15 +332,47 @@ func TestSchemesSayWhereTheyAreDescribed(t *testing.T) {
 // Beside another authenticator a refusal keeps its headers, and one refusal
 // may serve every request: no response writes into it.
 func TestARefusalIsShared(t *testing.T) {
-	values := append(make([]string, 0, 4), `Extra realm="x"`)
-	shared := &auth.Refusal{Challenges: []string{`DPoP error="use_dpop_nonce"`}, Header: http.Header{"DPoP-Nonce": {"n"}, "Www-Authenticate": values}}
+	spare := func(value string) []string { return append(make([]string, 0, 4), value) }
+	values, own := spare(`Extra realm="x"`), spare(`DPoP error="use_dpop_nonce"`)
+	shared := &auth.Refusal{Challenges: own, Header: http.Header{"DPoP-Nonce": {"n"}, "Www-Authenticate": values}}
+	silent := &auth.Refusal{Challenges: spare("")[:0]}
 	for name, a := range map[string]auth.Authenticator{"alone": failsWith(shared), "in AnyOf": auth.AnyOf(auth.Bearer("t"), failsWith(shared))} {
 		got := call(guarded(t, nil, a), "GET", "/hr/Users", "")
 		if got.Code != 401 || got.Header().Get("DPoP-Nonce") != "n" || !slices.Contains(challenges(got), `DPoP error="use_dpop_nonce"`) || !slices.Contains(challenges(got), `Extra realm="x"`) {
 			t.Errorf("%s: %d %v", name, got.Code, got.Header())
 		}
-		if left := values[:cap(values)]; left[1] != "" || len(shared.Header) != 2 {
-			t.Errorf("%s: the response wrote %q into the refusal", name, left[1])
+	}
+	if got := call(guarded(t, nil, failsWith(silent)), "GET", "/hr/Users", ""); got.Code != 401 || !slices.Equal(challenges(got), []string{`Bearer realm="hr"`}) {
+		t.Errorf("without challenges of its own: %d %q", got.Code, challenges(got))
+	}
+	for name, left := range map[string][]string{"Header": values[:4], "Challenges": own[:4]} {
+		if left[1] != "" {
+			t.Errorf("a response wrote %q into %s", left[1], name)
 		}
+	}
+	if left := silent.Challenges[:4]; left[0] != "" || len(shared.Header) != 2 {
+		t.Errorf("a response wrote %q into the refusal", left[0])
+	}
+}
+
+// Header names have no case: two spellings are one header, and lose nothing.
+// The headers of the body are the gateway's, which writes it.
+func TestHeadersOfARefusal(t *testing.T) {
+	one := &auth.Refusal{Header: http.Header{"DPoP-Nonce": {"a"}, "Content-Length": {"3"}, "content-type": {"text/html"}, "Transfer-Encoding": {"x"}}}
+	two := &auth.Refusal{Header: http.Header{"Dpop-Nonce": {"b"}}}
+	both := &auth.Refusal{Header: http.Header{"DPoP-Nonce": {"a"}, "Dpop-Nonce": {"b"}}}
+	for name, a := range map[string]auth.Authenticator{"in AnyOf": auth.AnyOf(failsWith(one), failsWith(two)), "alone": failsWith(both)} {
+		for range 20 { // the order of a map is random
+			got := call(guarded(t, nil, a), "GET", "/hr/Users", "")
+			nonces := slices.Sorted(slices.Values(got.Header().Values("DPoP-Nonce")))
+			if !slices.Equal(nonces, []string{"a", "b"}) || got.Header().Get("Content-Length") != "" || got.Header().Get("Transfer-Encoding") != "" || got.Header().Get("Content-Type") != "application/scim+json" {
+				t.Fatalf("%s: %v", name, got.Header())
+			}
+		}
+	}
+	// Once, also when the kind says it too
+	late := &auth.Refusal{Kind: scim.RetryAfter(scim.ErrUnavailable, time.Minute, nil), Header: http.Header{"Retry-After": {"5"}}}
+	if got := call(guarded(t, nil, failsWith(late)), "GET", "/hr/Users", ""); got.Code != 503 || !slices.Equal(got.Header().Values("Retry-After"), []string{"5"}) {
+		t.Errorf("%d, Retry-After %q", got.Code, got.Header().Values("Retry-After"))
 	}
 }

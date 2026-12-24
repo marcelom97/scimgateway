@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/marcelom97/scimgateway/v2/internal/scimerr"
 	"github.com/marcelom97/scimgateway/v2/scim"
 )
 
@@ -51,7 +52,8 @@ type Authenticator interface {
 	//     credentials could not be checked, for example because the keys of
 	//     the token's issuer cannot be fetched. With a 401 instead, the
 	//     provider would take its credentials for wrong and stop.
-	//   - 401 for every other error, an error of a store included.
+	//   - 401 for every other error, such as scim.ErrNotFound from a store
+	//     that was asked for the tenant.
 	//
 	// The text of an error is logged and not sent; only the Detail of a
 	// *scim.Error reaches the client, and only with 403, 429 and 503. To
@@ -83,7 +85,7 @@ type Scheme struct {
 var (
 	// ErrUnauthenticated: no or wrong credentials. 401, with the challenge
 	// of the mount's authenticator.
-	ErrUnauthenticated = errors.New("auth: unauthenticated")
+	ErrUnauthenticated = scimerr.ErrUnauthenticated
 	// ErrForbidden: the credentials are valid and not allowed here. 403. It
 	// is scim.ErrForbidden: an authenticator, a resolver and a store say
 	// "forbidden" with one value, and the gateway answers 403 wherever it
@@ -239,9 +241,10 @@ func (bearer) Schemes() []Scheme {
 type anyOf []Authenticator
 
 // AnyOf accepts a request that any of the authenticators accepts; the
-// first that does names the caller. A request that none accepts gets the
-// challenges of all. With none, or with one that Check rejects, it is itself
-// rejected.
+// first that does names the caller. When none accepts, a 403 of one of them
+// is the answer, or else a 503, or else a 429; and otherwise a 401 with the
+// challenges of all. With no authenticator, or with one that Check rejects,
+// AnyOf is itself rejected.
 func AnyOf(a ...Authenticator) Authenticator {
 	if len(a) == 0 {
 		return invalid{errors.New("auth: AnyOf needs at least one authenticator")}

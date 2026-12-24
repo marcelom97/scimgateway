@@ -25,8 +25,8 @@ var (
 	ErrTooLarge      = errors.New("scim: request too large")          // 413
 	ErrReference     = errors.New("scim: unresolved bulkId")          // 409, RFC 7644 section 3.7.2
 	ErrSlowBody      = errors.New("scim: request body took too long") // 408
-	// ErrUnauthenticated mirrors auth.ErrUnauthenticated for code that may
-	// not import net/http. 401.
+	// ErrUnauthenticated is auth.ErrUnauthenticated, for code that may not
+	// import auth
 	ErrUnauthenticated = errors.New("scim: unauthenticated")
 	// ErrContention: the gateway's own read-modify-write kept losing to
 	// writers outside this process until Limits.WriteTimeout ran out. 429
@@ -81,6 +81,10 @@ var table = []struct {
 	{ErrMutability, 400, "mutability", "The attribute cannot be changed"},
 	{scim.ErrNotFound, 404, "", "Resource not found"},
 }
+
+// Refusals are the kinds an authenticator can answer with besides 401. Of
+// several authenticators, the one whose kind comes first here is answered.
+var Refusals = []error{scim.ErrForbidden, scim.ErrUnavailable, scim.ErrRateLimited}
 
 // Is reports whether an error is of a kind, and of none that comes before it
 // in the table. Code that acts on what a store returned asks this and not

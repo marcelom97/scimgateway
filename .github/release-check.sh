@@ -32,12 +32,14 @@ waiting=$(awk 'index($0, "## [Unreleased]") == 1 { found = 1; next } index($0, "
 [[ -z ${waiting//[[:space:]]/} ]] || fail "$changelog has entries under [Unreleased]: they belong to $version, or do not belong in this commit"
 
 # What is final was a candidate: only documents may differ from the last one,
-# and the directories that are modules of their own and no part of this one
+# and the directories that are modules of their own, now and in the candidate
 if [[ -z $module && $version =~ ^v2\.0\.0$ ]]; then
 	candidate=$(git tag --list "$version-rc.*" --sort=-version:refname | head -n 1)
 	[[ -n $candidate ]] || fail "$version had no release candidate"
 	others=()
-	while read -r mod; do others+=(":(exclude)$(dirname "$mod")"); done < <(git ls-files '*/go.mod')
+	while read -r mod; do others+=(":(exclude)$(dirname "$mod")"); done < <(
+		comm -12 <(git ls-files '*/go.mod' | sort) <(git ls-tree -r --name-only "$candidate" | grep '/go\.mod$' | sort)
+	)
 	changed=$(git diff --name-only "$candidate" HEAD -- . ':(exclude,glob)**/*.md' "${others[@]}")
 	[[ -z $changed ]] || fail "since $candidate more than documents changed: ${changed//$'\n'/, }"
 fi

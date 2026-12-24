@@ -683,7 +683,7 @@ func (s *Server) NotFound(w http.ResponseWriter, r *http.Request) {
 // is authenticated yet: a *scim.Error of any other kind, such as "not found"
 // from a lookup of the tenant, would tell the caller what exists.
 func refused(err error) error {
-	for _, kind := range []error{scim.ErrForbidden, scim.ErrUnavailable, scim.ErrRateLimited} {
+	for _, kind := range scimerr.Refusals {
 		if scimerr.Is(err, kind) {
 			return err
 		}
@@ -704,23 +704,28 @@ func (u *unauthenticated) Unwrap() []error {
 // endpoint; the text of an error the backend returned is logged and never
 // sent. A request the client gave up on is not an error of the server.
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, m *Mount, err error) {
-	if errors.Is(err, auth.ErrUnauthenticated) && !errors.Is(err, scimerr.ErrUnauthenticated) {
-		// from a resolver: the same answer as from an authenticator
-		err = fmt.Errorf("%w: %w", scimerr.ErrUnauthenticated, err)
-	}
 	res := s.report(r, err)
 	headers := http.Header{}
-	if res.RetryAfter > 0 {
+	var refusal *auth.Refusal // may be shared: nothing here writes into it
+	refused := res.Status == http.StatusUnauthorized || res.Status == http.StatusForbidden
+	if refused || res.Status == http.StatusTooManyRequests || res.Status == http.StatusServiceUnavailable {
+		errors.As(err, &refusal)
+	}
+	if refusal != nil {
+		for name, values := range refusal.Header {
+			name = http.CanonicalHeaderKey(name)
+			if !strings.HasPrefix(name, "Content-") && name != "Transfer-Encoding" {
+				headers[name] = append(headers[name], values...)
+			}
+		}
+	}
+	if res.RetryAfter > 0 && headers.Get("Retry-After") == "" {
 		headers.Set("Retry-After", strconv.Itoa(int(math.Ceil(res.RetryAfter.Seconds()))))
 	}
-	if m != nil && (res.Status == http.StatusUnauthorized || res.Status == http.StatusForbidden) {
+	if m != nil && refused {
 		var challenges []string
-		var refusal *auth.Refusal
-		if errors.As(err, &refusal) {
-			challenges = refusal.Challenges
-			for name, values := range refusal.Header {
-				headers[http.CanonicalHeaderKey(name)] = slices.Clone(values) // the refusal may be shared
-			}
+		if refusal != nil {
+			challenges = slices.Clone(refusal.Challenges)
 		}
 		if len(challenges) == 0 && res.Status == http.StatusUnauthorized {
 			for _, scheme := range m.Auth.Schemes() {
