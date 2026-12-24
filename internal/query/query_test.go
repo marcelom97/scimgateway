@@ -65,6 +65,7 @@ func TestSortByEveryType(t *testing.T) {
 		values   []any // in ascending order
 	}{
 		{"numbers, as every Go type that holds one", "level", []any{int64(-7), number("0"), 2.0, int64(10), number("1e2")}},
+		{"integers that are one number as floats", "level", []any{int64(9007199254740992), int64(9007199254740993), number("9007199254740994")}},
 		{"decimals", "score", []any{number("-1.5"), 0.25, number("0.5"), int64(3), 20.5}},
 		{"booleans", "vip", []any{false, true}},
 		{"times with offsets and without digits", "hired", []any{"2024-01-01T01:00:00+02:00", "2024-01-01T00:00:00Z", "2024-01-01T00:00:00.5Z", "2023-12-31T23:00:01-01:00"}},
@@ -112,6 +113,36 @@ func TestSortByEveryType(t *testing.T) {
 
 // Data of an extension nobody registered has no type to sort by. The order
 // is still one order, whatever stands next to what.
+func TestALargeIntegerIsFoundAlone(t *testing.T) {
+	const hr = "urn:example:hr:User"
+	typ := scim.UserType()
+	typ.Extensions = append(typ.Extensions, scim.SchemaExtension{Schema: &scim.Schema{ID: hr, Name: "HR", Attributes: []*scim.Attribute{{Name: "badge", Type: scim.Integer}}}})
+	var all []doc.Doc
+	for _, id := range []string{"2", "3", "4"} {
+		badge, err := json.Number("900719925474099" + id).Int64()
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, doc.Doc{"id": id, hr: map[string]any{"badge": badge}})
+	}
+	for condition, want := range map[string]string{
+		"eq 9007199254740993": "3", "eq 9007199254740993.0": "3", "ne 9007199254740993": "24", "gt 9007199254740993": "4", "ge 9007199254740993": "34", "lt 9007199254740993": "2", "le 9007199254740993": "23",
+	} {
+		f, err := scim.ParseFilter(hr+":badge "+condition, scim.ParseOptions{Type: typ})
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, _ := query.List(all, scim.Query{Filter: f, StartIndex: 1, Count: 10})
+		got := ""
+		for _, i := range page {
+			got += all[i].ID()
+		}
+		if got != want {
+			t.Errorf("badge %s: %s, want %s", condition, got, want)
+		}
+	}
+}
+
 func TestSortWithoutAType(t *testing.T) {
 	path, err := scim.ParsePath("urn:example:x:n", scim.ParseOptions{})
 	if err != nil {

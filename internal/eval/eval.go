@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/marcelom97/scimgateway/v2/internal/doc"
+	"github.com/marcelom97/scimgateway/v2/internal/number"
 	"github.com/marcelom97/scimgateway/v2/scim"
 )
 
@@ -222,9 +223,8 @@ func equal(v, want any, exact, isTime bool) bool {
 		b, ok := want.(bool)
 		return ok && a == b
 	}
-	a, okA := number(v)
-	b, okB := number(want)
-	return okA && okB && a == b
+	c, ok := number.Compare(v, want)
+	return ok && c == 0
 }
 
 func test(op scim.Op, v, want any, exact, isTime bool) bool {
@@ -251,18 +251,8 @@ func test(op scim.Op, v, want any, exact, isTime bool) bool {
 		}
 		return ordered(op, strings.Compare(a, b))
 	}
-	a, okA := number(v)
-	b, okB := number(want)
-	if !okA || !okB {
-		return false
-	}
-	switch {
-	case a < b:
-		return ordered(op, -1)
-	case a > b:
-		return ordered(op, 1)
-	}
-	return ordered(op, 0)
+	c, ok := number.Compare(v, want)
+	return ok && ordered(op, c)
 }
 
 func ordered(op scim.Op, cmp int) bool {
@@ -283,19 +273,6 @@ func times(a, b string) (ta, tb time.Time, ok bool) {
 	ta, errA := time.Parse(time.RFC3339Nano, a)
 	tb, errB := time.Parse(time.RFC3339Nano, b)
 	return ta, tb, errA == nil && errB == nil
-}
-
-func number(v any) (float64, bool) {
-	switch x := v.(type) {
-	case int64:
-		return float64(x), true
-	case float64:
-		return x, true
-	case json.Number:
-		f, err := x.Float64()
-		return f, err == nil
-	}
-	return 0, false
 }
 
 // Text is a value of an attribute that is a string. The attribute's type

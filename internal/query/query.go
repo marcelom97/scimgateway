@@ -13,6 +13,7 @@ import (
 
 	"github.com/marcelom97/scimgateway/v2/internal/doc"
 	"github.com/marcelom97/scimgateway/v2/internal/eval"
+	"github.com/marcelom97/scimgateway/v2/internal/number"
 	"github.com/marcelom97/scimgateway/v2/scim"
 )
 
@@ -155,7 +156,8 @@ func compareKeys(a, b any, exact, isTime bool) int {
 		}
 		return 1
 	}
-	return cmp.Compare(num(a), num(b))
+	c, _ := number.Compare(a, b)
+	return c
 }
 
 // rank puts booleans before numbers and numbers before texts
@@ -169,17 +171,4 @@ func rank(v any) int {
 		return 2
 	}
 	return 3
-}
-
-func num(v any) float64 {
-	switch x := v.(type) {
-	case int64:
-		return float64(x)
-	case float64:
-		return x
-	case json.Number:
-		f, _ := x.Float64()
-		return f
-	}
-	return 0
 }

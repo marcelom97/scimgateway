@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/marcelom97/scimgateway/v2/internal/number"
 )
 
 // Conjuncts returns the terms of a filter that are joined by "and", in
@@ -26,7 +28,10 @@ func Conjuncts(f Filter) []Filter {
 
 // Filter is a parsed filter (RFC 7644 section 3.4.2.2). A store translates
 // it with a type switch over [And], [Or], [Not], [Compare], [Present] and
-// [ValuePath]. The interface is sealed: only this package defines nodes.
+// [ValuePath]. The interface is sealed: only this package defines nodes. In
+// v2 there will be no others, no other operators, and no other Go types in
+// Compare.Value. A translator still ends its switch with a default that
+// returns [ErrInvalidFilter], for what it does not know.
 //
 // The filter a store receives in a [Query] is already validated and bound
 // to the schema of the resource type: every [AttrPath] carries the
@@ -528,16 +533,9 @@ func (p *parser) value() (any, error) {
 		end++
 	}
 	text := p.s[p.pos:end]
-	if i, err := strconv.ParseInt(text, 10, 64); err == nil {
+	if n, ok := number.Parse(text); ok && n != math.Inf(1) && n != math.Inf(-1) {
 		p.pos = end
-		return i, nil
-	}
-	if f, err := strconv.ParseFloat(text, 64); err == nil && text != "" {
-		p.pos = end
-		if -1<<63 <= f && f < 1<<63 && f == math.Trunc(f) {
-			return int64(f), nil // 5.0 and 5 are one number in JSON
-		}
-		return f, nil
+		return n, nil
 	}
 	return nil, p.fail("expected a value at offset %d", p.pos)
 }
