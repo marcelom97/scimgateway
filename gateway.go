@@ -297,6 +297,13 @@ func validateShape(s scim.Shape) error {
 	if s.Members && s.Groups.Type != nil && s.Groups.Type.Attr("members") == nil {
 		return errors.New("the backend sets Members and its GroupType has no members attribute")
 	}
+	// A member store is told what to change and nobody reads the list, so no
+	// rule about the list as a whole can be checked
+	if s.Members && s.Groups.Type != nil {
+		if members := s.Groups.Type.Attr("members"); members.Mutability != scim.ReadWrite || members.Required {
+			return errors.New("the backend sets Members, so clients change the members of its groups: its GroupType cannot make them read-only, immutable or required")
+		}
+	}
 	if s.Users != nil && s.Users.Type != nil {
 		if err := narrowing(scim.UserType(), s.Users.Type); err != nil {
 			return fmt.Errorf("UserType: %w", err)
@@ -421,6 +428,8 @@ func wellFormed(rows []*scim.Attribute, path string) error {
 			return fmt.Errorf("attribute %s%s: a type, mutability, returned or uniqueness that does not exist", path, a.Name)
 		case a.Type != scim.Complex && len(a.SubAttributes) > 0:
 			return fmt.Errorf("attribute %s%s: only a complex attribute has sub-attributes", path, a.Name)
+		case a.Mutability == scim.WriteOnly && a.Type == scim.Complex:
+			return fmt.Errorf("attribute %s%s: an object cannot be write-only; say so of its sub-attributes", path, a.Name)
 		case a.Mutability == scim.WriteOnly && a.Returned != scim.ReturnedNever:
 			return fmt.Errorf("attribute %s%s is write-only, so it must be never returned too: without that, clients read it", path, a.Name)
 		}

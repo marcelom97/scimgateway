@@ -316,6 +316,7 @@ func (p provisioning) List(_ context.Context, q scim.Query) (scim.Page[scim.User
 | --- | --- |
 | Set `meta.version` on every resource you return, and change it whenever a full read would return something else | It is the ETag, and what makes PATCH safe. A counter, a column, an upstream ETag without its `W/` and quotes, or `inmem.ContentVersion(resource)` |
 | Compare `ExpectedVersion` in `Replace` and `Delete`, in one step with the write; on a mismatch change nothing | The gateway retries a refused write, which is only correct if the attempt left no trace |
+| Let `Get` see every write that is done: read where you write, not from a cache or a replica that lags | The gateway compares with what it read. From a stale read, "disable this user" can look done already: 200, and the user stays active |
 | Return a missing resource as `scim.ErrNotFound` | Section 1 |
 | Answer a list exactly, or return `scim.ErrInvalidFilter` | The gateway no longer filters, sorts or pages what you return |
 | Change the version of a group that loses a deleted user | A foreign key with `ON DELETE CASCADE` removes the row and leaves the version, so a client that has the old ETag keeps the old members |
@@ -323,7 +324,7 @@ func (p provisioning) List(_ context.Context, q scim.Query) (scim.Page[scim.User
 | Keep the stored password when `Replace` gets none | Section 1 |
 | Keep every other value that is never returned, when `Replace` gets none | The gateway never sees it. `scim.KeepNeverReturned(type, stored.Extensions, &next.Extensions)` does it for extensions kept as one document |
 
-If your backend has no version (a REST API without ETags, a file): compute one with `inmem.ContentVersion` from the whole resource, and compare it under a lock of your own, in the same step as the write. The lock protects the writes of one process. With several replicas, or other programs that write to that backend, a concurrent change can still be lost: only the backend itself can prevent that.
+If your backend has no version (a REST API without ETags, a file): compute one with `inmem.ContentVersion` from the whole resource, with its lists in the same order each time, and compare it under a lock of your own, in the same step as the write. The lock protects the writes of one process. With several replicas, or other programs that write to that backend, a concurrent change can still be lost: only the backend itself can prevent that.
 
 | You no longer | Because |
 | --- | --- |
@@ -332,7 +333,7 @@ If your backend has no version (a REST API without ETags, a file): compute one w
 | Refuse `id`, `meta`, `groups` or `password` in your own grammar | The schema table does, once |
 | Set `schemas`, `meta.resourceType`, `meta.location`, `$ref` | The gateway sets them, and answers filters on them |
 | Default `active` | The gateway does, for every caller including the kit |
-| Return resources in a stable byte form (sorted e-mails, sorted members) | The ETag is your version, not a hash of the response |
+| Return resources in a stable byte form (sorted e-mails, sorted members) | The ETag is your version, not a hash of the response, unless you compute it with `inmem.ContentVersion` |
 | Lock around read-modify-write of a PATCH | The gateway queues the requests for one resource; your version check covers other replicas |
 | Implement `GetUsers` beside `QueryUsers`, or PUT twice | One list call, one write |
 | Write group stubs for a users-only backend | `scim.Backend{Users: s}` |

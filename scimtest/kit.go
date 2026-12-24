@@ -139,7 +139,9 @@ func Check(newBackend func() scim.Backend, opts ...Option) []Finding {
 		var members func(context.Context, string, *scim.Group) error
 		if n.Members != nil {
 			members = func(ctx context.Context, id string, g *scim.Group) error {
-				_, err := n.Members.ChangeMembers(ctx, id, scim.MemberChange{Attributes: g})
+				attributes := *g
+				attributes.Members = nil
+				_, err := n.Members.ChangeMembers(ctx, id, scim.MemberChange{Attributes: &attributes})
 				return err
 			}
 		}
@@ -588,8 +590,11 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 	if now, err := s.store.Get(ctx, id, scim.GetOptions{}); err != nil || now == nil {
 		fail("get", "Get after Replace: (%v, %v)", now != nil, err)
 		return out
-	} else if version(now) != version(replaced) || s.label(now) != "kit first writer" {
-		fail(seesWrites, "Replace returned version %q with %s %q; a Get right after it returned version %q with %q (%v); %s", version(replaced), s.text, "kit first writer", version(now), s.label(now), err, staleGet)
+	} else if s.label(now) != "kit first writer" {
+		fail(seesWrites, "Replace returned version %q with %s %q; a Get right after it returned version %q with %q; %s", version(replaced), s.text, "kit first writer", version(now), s.label(now), staleGet)
+		return out
+	} else if version(now) != version(replaced) {
+		fail("the version is stable", "Replace returned version %q; a Get right after it returned %q for the same state", version(replaced), version(now))
 		return out
 	}
 	if _, err := s.store.Replace(ctx, id, labelled("kit second writer"), scim.ReplaceOptions{ExpectedVersion: meta.Version}); !errors.Is(err, scim.ErrVersionMismatch) {
@@ -1154,6 +1159,7 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 		}
 	}
 
+	c.settle()
 	// A lookup compares as the schema's row says, and the row travels with
 	// the filter (Compare.Path.Attr.CaseExact): userName compares without
 	// case, externalId with it. A store that looks a userName up with its
@@ -1311,10 +1317,12 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 			return read()
 		}
 		switch got := read(); {
-		case got.Meta.Version != after.Meta.Version:
-			fail(seesWrites, "%s: ChangeMembers returned version %q; a Get right after it returned version %q; %s", check, after.Meta.Version, got.Meta.Version, staleGet)
+		case len(got.Members) != want && got.Meta.Version != after.Meta.Version:
+			fail(seesWrites, "%s: ChangeMembers returned version %q; a Get right after it returned version %q and %d members, want %d; %s", check, after.Meta.Version, got.Meta.Version, len(got.Members), want, staleGet)
 		case len(got.Members) != want:
 			fail(check, "the group has %d members, want %d", len(got.Members), want)
+		case got.Meta.Version != after.Meta.Version:
+			fail("the version is stable", "%s: ChangeMembers returned version %q; a Get right after it returned version %q", check, after.Meta.Version, got.Meta.Version)
 		}
 		return after
 	}
@@ -1382,5 +1390,48 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 	if renamed.DisplayName != "Kit Members Renamed" {
 		fail("attributes and members together", "displayName is %q", renamed.DisplayName)
 	}
+	count--
+
+	// Attributes also come alone: that is how a PATCH of the name arrives. The
+	// gateway reads the group for it, and does not ask for the members.
+	withoutMembers := func() *scim.Group {
+		got, err := b.Groups.Get(ctx, g.ID, scim.GetOptions{Attributes: scim.Except("members")})
+		if err != nil || got == nil || got.Meta == nil {
+			fail("get", "a group without its members: %v", err)
+			return &scim.Group{Meta: &scim.Meta{}}
+		}
+		return got
+	}
+	withoutMembers() // what a cache would keep
+	label := groupSubject(b).label
+	attributes := func(text string) *scim.Group { r := group(1); groupSubject(b).relabel(r, text); return r }
+	before := read()
+	alone := change("attributes alone are written", scim.MemberChange{Attributes: attributes("Kit Members Alone"), ExpectedVersion: before.Meta.Version}, count)
+	switch got := read(); {
+	case label(got) != "Kit Members Alone":
+		fail("attributes alone are written", "ChangeMembers with Attributes and no member left %q; a PATCH of an attribute arrives this way", label(got))
+	case got.Meta.Version == before.Meta.Version:
+		fail("attributes alone are written", "the version stayed %q", got.Meta.Version)
+	}
+	if got := withoutMembers(); label(got) != label(read()) || got.Meta.Version != alone.Meta.Version {
+		fail(seesWrites, "ChangeMembers returned version %q; a Get without the members right after it returned version %q with %q; %s", alone.Meta.Version, got.Meta.Version, label(got), staleGet)
+	}
+	if _, err := b.Members.ChangeMembers(ctx, g.ID, scim.MemberChange{Attributes: attributes("Kit Members Stale"), ExpectedVersion: before.Meta.Version}); !errors.Is(err, scim.ErrVersionMismatch) {
+		fail("the expected version is compared for attributes alone", "a stale version returned %v; two PATCH requests at once lose one", err)
+	} else if got := label(read()); got == "Kit Members Stale" {
+		fail("a refused change has no effect", "after a change with a stale version the group has %q", got)
+	}
+
+	// Attributes are a whole new state, not a change: what they lack is gone
+	if writable(groupSubject(b).typ, "externalId") {
+		with, without := group(1), group(1)
+		with.ExternalID, without.ExternalID = "kit-members-external", ""
+		change("attributes are the whole new state", scim.MemberChange{Attributes: with}, count)
+		change("attributes are the whole new state", scim.MemberChange{Attributes: without}, count)
+		if got := read(); got.ExternalID != "" {
+			fail("attributes are the whole new state", "externalId is still %q after Attributes without one: a PUT that leaves it out would keep it", got.ExternalID)
+		}
+	}
+	change("replace all with nobody", scim.MemberChange{ReplaceAll: true}, 0)
 	return out
 }

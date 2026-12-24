@@ -394,6 +394,28 @@ func (g keepsMembers) Replace(ctx context.Context, id string, next *scim.Group, 
 	return g.groups.Replace(ctx, id, next, o)
 }
 
+// cachesNames answers a Get that needs no members from a cache nobody clears
+type cachesNames struct {
+	groups
+	cache *sync.Map
+}
+
+func (g cachesNames) Get(ctx context.Context, id string, o scim.GetOptions) (*scim.Group, error) {
+	if o.Attributes.Wants("members") {
+		return g.groups.Get(ctx, id, o)
+	}
+	if hit, ok := g.cache.Load(id); ok {
+		r := *hit.(*scim.Group)
+		return &r, nil
+	}
+	r, err := g.groups.Get(ctx, id, o)
+	if err == nil {
+		kept := *r
+		g.cache.Store(id, &kept)
+	}
+	return r, err
+}
+
 // brokenMembers is a member store that breaks one promise
 type brokenMembers struct {
 	scim.MemberStore
@@ -414,6 +436,30 @@ func (m brokenMembers) ChangeMembers(ctx context.Context, id string, c scim.Memb
 					c.Remove = append(c.Remove, member.Value)
 				}
 			}
+		}
+	case "forgets attributes that come alone":
+		if len(c.Add)+len(c.Remove) == 0 && !c.ReplaceAll {
+			c.Attributes = nil
+		}
+	case "gives attributes that come alone a version and nothing else":
+		if len(c.Add)+len(c.Remove) == 0 && !c.ReplaceAll && c.Attributes != nil {
+			c.Attributes = &scim.Group{DisplayName: cur.DisplayName, ExternalID: cur.ExternalID}
+		}
+	case "does not compare for attributes that come alone":
+		if len(c.Add)+len(c.Remove) == 0 && !c.ReplaceAll {
+			c.ExpectedVersion = ""
+		}
+	case "merges attributes": // UPDATE groups SET external_id = COALESCE(NULLIF($3, ''), external_id)
+		if c.Attributes != nil && c.Attributes.ExternalID == "" {
+			c.Attributes.ExternalID = cur.ExternalID
+		}
+	case "takes an empty list for no list":
+		if len(c.Add) == 0 {
+			c.ReplaceAll = false
+		}
+	case "wants no members in the attributes":
+		if c.Attributes != nil && c.Attributes.Members != nil {
+			return nil, errors.New("Attributes.Members is empty, says the contract")
 		}
 	case "always bumps": // UPDATE groups SET version = version + 1, whatever changed
 		if c.Attributes == nil {
@@ -570,6 +616,16 @@ func TestTheKitCatchesEveryMutant(t *testing.T) {
 		{"groups: drops extension data", groupsOf(func(b groups) groups { return dropsGroupExtensions{b} }), "Group/a full read returns what was stored", nil},
 		{"a new group loses the members it came with", groupsOf(func(b groups) groups { return forgetsMembersOnCreate{b} }), "Group/create stores the members a group arrives with", nil},
 		{"skips the members and then filters on them", groupsOf(func(b groups) groups { return filtersWithoutMembers{b} }), "Group/a filter sees attributes the response leaves out", nil},
+		{"member store: forgets attributes that come alone", membersOf("forgets attributes that come alone"), "Members/attributes alone are written", nil},
+		{"member store: gives attributes that come alone a version and nothing else", membersOf("gives attributes that come alone a version and nothing else"), "Members/attributes alone are written", nil},
+		{"member store: does not compare for attributes that come alone", membersOf("does not compare for attributes that come alone"), "Members/the expected version is compared for attributes alone", nil},
+		{"member store: merges attributes", membersOf("merges attributes"), "Members/attributes are the whole new state", nil},
+		{"member store: takes an empty list for no list", membersOf("takes an empty list for no list"), "Members/replace all with nobody", nil},
+		{"member store: a group without its members comes from a cache", func() scim.Backend {
+			b := sqlish.Open().For("acme")
+			b.Groups = cachesNames{b.Groups, &sync.Map{}}
+			return b
+		}, "Members/a Get sees every write that is done", nil},
 		{"member store: removes a member that differs only in case", membersOf("folds case"), "Members/member values compare with case", nil},
 		{"member store: a change that changes nothing bumps the version", membersOf("always bumps"), "Members/a member change that changes nothing leaves the version", nil},
 		{"member store: adding a present member rewrites it", membersOf("upserts"), "Members/adding a member that is present changes nothing", nil},
@@ -688,7 +744,13 @@ func TestAListMayLagBehind(t *testing.T) {
 			*i.rows = page.Resources
 		}
 	}
-	for _, f := range scimtest.Check(backend, scimtest.WithoutPasswordCheck(), scimtest.Settle(update)) {
+	withoutPasswords := func() scim.Backend {
+		b := backend()
+		b.UserType = scim.UserType()
+		b.UserType.Remove("password")
+		return b
+	}
+	for _, f := range append(scimtest.Check(backend, scimtest.WithoutPasswordCheck(), scimtest.Settle(update)), scimtest.Check(withoutPasswords, scimtest.Settle(update))...) {
 		t.Error(f)
 	}
 	if len(scimtest.Check(backend, scimtest.WithoutPasswordCheck())) == 0 {
@@ -1210,7 +1272,9 @@ func TestAMemberStoreKeepsWhatIsNeverReturned(t *testing.T) {
 			store := keepsHidden{b.Groups, typ}
 			b.Users, b.Groups, b.GroupType = nil, store, typ
 			if keeps {
-				b.Members = hiddenMembers{b.Members, store}
+				// The contract says that Attributes.Members is empty. The kit
+				// keeps to it.
+				b.Members = brokenMembers{hiddenMembers{b.Members, store}, store, "wants no members in the attributes"}
 			}
 			return b
 		})
@@ -1664,5 +1728,29 @@ func TestTheKitTakesAStoresOwnRules(t *testing.T) {
 		if name == "an e-mail address has a type" && !turned.Load() {
 			t.Errorf("%s: the kit stored no letter that is not ASCII", name)
 		}
+	}
+}
+
+// twoSpellings gives a version another spelling when it is read
+type twoSpellings struct{ users }
+
+func (u twoSpellings) Replace(ctx context.Context, id string, r *scim.User, o scim.ReplaceOptions) (*scim.User, error) {
+	o.ExpectedVersion = strings.TrimLeft(o.ExpectedVersion, "0")
+	stored, err := u.users.Replace(ctx, id, r, o)
+	if stored != nil {
+		stored.Meta.Version = "0" + stored.Meta.Version
+	}
+	return stored, err
+}
+
+// A Get that shows the write and gives its version another name is not stale,
+// and what the kit says about it must not send anyone to look for a cache.
+func TestAVersionWithTwoSpellingsIsNotAStaleRead(t *testing.T) {
+	var found []string
+	for _, f := range scimtest.Check(func() scim.Backend { return scim.Backend{Users: twoSpellings{scimtest.NewMemoryBackend().Users}} }, scimtest.WithoutPasswordCheck()) {
+		found = append(found, f.Check)
+	}
+	if !slices.Contains(found, "User/the version is stable") || slices.Contains(found, "User/a Get sees every write that is done") {
+		t.Errorf("%q", found)
 	}
 }

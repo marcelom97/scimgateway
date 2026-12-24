@@ -237,6 +237,8 @@ type ParseOptions struct {
 	// Limits on the work one expression can cause. Zero means the default:
 	// 64 KiB, 64 levels of parentheses, 100 comparisons.
 	MaxBytes, MaxDepth, MaxComparisons int
+
+	_ grows
 }
 
 func (o ParseOptions) withDefaults() ParseOptions {

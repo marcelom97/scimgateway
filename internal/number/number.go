@@ -12,26 +12,50 @@ import (
 )
 
 // Parse returns the number a text stands for: an int64 when it is an integer
-// that fits, also written as 5.0 or 5e0, and else a float64. A number too
-// large for that is an infinity.
+// that fits, also written as 5.0 or 5e0, and else the nearest float64. A
+// number too large for that is an infinity.
 func Parse(text string) (any, bool) {
 	if strings.Trim(text, "+-.eE0123456789") != "" { // ParseFloat also reads "NaN" and "0x10"
 		return nil, false
 	}
-	whole, fraction, _ := strings.Cut(text, ".")
-	if strings.Trim(fraction, "0") == "" {
-		if i, err := strconv.ParseInt(whole, 10, 64); err == nil {
-			return i, true
-		}
+	if i, err := strconv.ParseInt(text, 10, 64); err == nil {
+		return i, true
 	}
 	f, err := strconv.ParseFloat(text, 64)
 	if err != nil && !errors.Is(err, strconv.ErrRange) {
 		return nil, false
 	}
-	if inInt64(f) && f == math.Trunc(f) {
-		return int64(f), true
+	if i, ok := integer(text); ok {
+		return i, true
 	}
 	return f, true
+}
+
+// integer reads a number with a fraction or an exponent by its digits, and
+// not through a float, which rounds
+func integer(text string) (int64, bool) {
+	text, power, exponential := strings.Cut(strings.ToLower(text), "e")
+	whole, fraction, _ := strings.Cut(text, ".")
+	fraction = strings.TrimRight(fraction, "0")
+	digits, exponent := whole+fraction, -len(fraction)
+	if strings.Trim(digits, "+-0") == "" {
+		return 0, true
+	}
+	if exponential {
+		n, err := strconv.Atoi(power)
+		if err != nil || n > 1e6 || n < -1e6 { // no text within the limits has digits for it
+			return 0, false
+		}
+		exponent += n
+	}
+	for ; exponent < 0 && strings.HasSuffix(digits, "0"); exponent++ {
+		digits = digits[:len(digits)-1]
+	}
+	if exponent < 0 || exponent > 18 {
+		return 0, false
+	}
+	i, err := strconv.ParseInt(digits+strings.Repeat("0", exponent), 10, 64)
+	return i, err == nil
 }
 
 // Compare orders two numbers, each an int64, a float64 or a json.Number. It

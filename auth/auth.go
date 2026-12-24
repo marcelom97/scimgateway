@@ -53,8 +53,8 @@ type Authenticator interface {
 	//     the token's issuer cannot be fetched. With a 401 instead, the
 	//     provider would take its credentials for wrong and stop.
 	//   - 401 for every other error, such as scim.ErrNotFound from a store
-	//     that was asked for the tenant, and for ErrUnauthenticated that
-	//     wraps one of the above.
+	//     that was asked for the tenant, and for ErrUnauthenticated, also when
+	//     it wraps ErrForbidden.
 	//
 	// A *scim.Error anywhere in the error decides by its own kind.
 	//
@@ -83,6 +83,8 @@ type Scheme struct {
 	// SpecURI and DocumentationURI are optional: where the scheme is
 	// specified, and where your documentation describes how to use it
 	SpecURI, DocumentationURI string
+
+	_ [0]func() // not comparable, so that it may get fields of any kind
 }
 
 var (

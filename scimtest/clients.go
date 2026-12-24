@@ -107,7 +107,9 @@ func RunClientFixtures(t *testing.T, newHandler func(t *testing.T) http.Handler,
 }
 
 // servedEndpoints returns the endpoints that /ResourceTypes lists, such as
-// "/Users", or nil when it does not answer: then all are tried
+// "/Users". It is nil when there is no such list, or one that names neither
+// users nor groups in that way: then all are tried, and nothing is skipped
+// because of a spelling.
 func servedEndpoints(h http.Handler, prefix string) map[string]bool {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, prefix+"/ResourceTypes", nil))
@@ -122,6 +124,9 @@ func servedEndpoints(h http.Handler, prefix string) map[string]bool {
 	served := map[string]bool{}
 	for _, t := range types.Resources {
 		served["/"+strings.Trim(t.Endpoint, "/")] = true
+	}
+	if !served["/Users"] && !served["/Groups"] {
+		return nil
 	}
 	return served
 }

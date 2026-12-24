@@ -56,3 +56,30 @@ func TestTheSequencesOfClientsNeedOnlyWhatIsServed(t *testing.T) {
 		t.Errorf("of %d sequences: %d replayed for both types, %d for users, %d for groups", names, all, users, groups)
 	}
 }
+
+// An endpoint whose /ResourceTypes writes the addresses in another way is not
+// one that serves nothing: every sequence is tried.
+func TestTheSequencesOfClientsAreNotAllSkipped(t *testing.T) {
+	tried := 0
+	scimtest.RunClientFixtures(t, func(t *testing.T) http.Handler {
+		h, err := scimgateway.NewHandler(scimtest.NewMemoryBackend().Backend(), auth.None(), scimgateway.Options{BaseURL: "https://scim.example.com"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if strings.Contains(t.Name(), ".json") && !t.Skipped() {
+				tried++
+			}
+		})
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/ResourceTypes") {
+				_, _ = w.Write([]byte(`{"Resources":[{"endpoint":"https://scim.example.com/Users"},{"endpoint":"https://scim.example.com/Groups"}]}`))
+				return
+			}
+			h.ServeHTTP(w, r)
+		})
+	}, scimtest.ClientOptions{})
+	if want := len(scimtest.ClientFixtureNames()); tried != want {
+		t.Errorf("%d of %d sequences were tried", tried, want)
+	}
+}

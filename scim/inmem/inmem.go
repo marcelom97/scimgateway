@@ -110,7 +110,9 @@ func Match[T Resource](f scim.Filter, v *T) (bool, error) {
 //	    return nil, scim.ErrVersionMismatch
 //	}
 //
-// A resource read without some attributes hashes differently. A store that
+// The order of e-mail addresses, members and other lists is content: return
+// them in the same order each time, or an unchanged resource gets a new
+// version. A resource read without some attributes hashes differently. A store that
 // honours projections and has no version column keeps the token it computed
 // at the last write. A counter is simpler when the backend can hold one.
 func ContentVersion[T Resource](v *T) string {

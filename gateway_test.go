@@ -241,6 +241,24 @@ func TestMountFailsClosed(t *testing.T) {
 			b.GroupType.Remove("members")
 			return gw.Mount("a", b, auth.None())
 		},
+		"a member store and members that clients cannot change": func() error {
+			b := scimtest.NewMemoryBackend().Backend()
+			b.Members, b.GroupType = fakeMembers{}, scim.GroupType()
+			b.GroupType.Attr("members").Mutability = scim.ReadOnly
+			return gw.Mount("a", b, auth.None())
+		},
+		"a member store and members that are set once": func() error {
+			b := scimtest.NewMemoryBackend().Backend()
+			b.Members, b.GroupType = fakeMembers{}, scim.GroupType()
+			b.GroupType.Attr("members").Mutability = scim.Immutable
+			return gw.Mount("a", b, auth.None())
+		},
+		"a member store and members that are required": func() error {
+			b := scimtest.NewMemoryBackend().Backend()
+			b.Members, b.GroupType = fakeMembers{}, scim.GroupType()
+			b.GroupType.Attr("members").Required = true
+			return gw.Mount("a", b, auth.None())
+		},
 		// The request's token is trimmed, so these could never match
 		"Bearer with a line end":     func() error { return gw.Mount("a", good, auth.Bearer("token\n")) },
 		"Bearer with a space before": func() error { return gw.Mount("a", good, auth.Bearer(" token")) },
@@ -273,6 +291,21 @@ func TestMountFailsClosed(t *testing.T) {
 	// Nothing of the failed mounts is served
 	if got := call(gw, "GET", "/a/Users/1", ""); got.Code != 404 || !strings.Contains(got.Body.String(), "urn:ietf:params:scim:api:messages:2.0:Error") {
 		t.Errorf("a mount that failed answers %d %s", got.Code, got.Body)
+	}
+}
+
+// The message about an object that is write-only says what to do, whatever its
+// returned is: neither is possible.
+func TestAWriteOnlyObjectIsRefusedOnce(t *testing.T) {
+	for _, returned := range []scim.Returned{scim.ReturnedDefault, scim.ReturnedNever} {
+		b := scimtest.NewMemoryBackend().Backend()
+		b.UserType = scim.UserType()
+		b.UserType.Extensions = append(b.UserType.Extensions, scim.SchemaExtension{Schema: &scim.Schema{ID: "urn:acme:door", Attributes: []*scim.Attribute{
+			{Name: "door", Type: scim.Complex, Mutability: scim.WriteOnly, Returned: returned, SubAttributes: []*scim.Attribute{{Name: "pin", Mutability: scim.WriteOnly, Returned: scim.ReturnedNever}}},
+		}}})
+		if err := newGateway(t, nil).Mount("a", b, auth.None()); err == nil || !strings.Contains(err.Error(), "say so of its sub-attributes") {
+			t.Errorf("returned %v: %v", returned, err)
+		}
 	}
 }
 

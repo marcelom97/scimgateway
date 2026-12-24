@@ -84,7 +84,7 @@ import (
 // Get sees every write that is done: once Create, Replace, Delete or
 // ChangeMembers has returned, on any replica of the program, a Get returns
 // that state or a later one. The gateway decides from a Get whether a PATCH
-// changes anything. From a stale one it can decide that a user is disabled
+// or a PUT changes anything. From a stale one it can decide that a user is disabled
 // already, write nothing and answer 200, and the user stays active. So Get
 // reads from where the store writes, not from a cache or a read replica.
 //
@@ -98,9 +98,9 @@ import (
 // # Concurrency
 //
 // Methods are called from many goroutines. The context is the request's and
-// is the same for every call one request makes. Within one process the
-// gateway runs the read-modify-write of one resource one request at a time,
-// as long as a request takes no more than half of Limits.WriteContentionTimeout;
+// is the same for every call one request makes. Within one process and one
+// mount the gateway runs the read-modify-write of one resource one request at
+// a time, as long as a request takes no more than half of Limits.WriteContentionTimeout;
 // the store's version check is what protects a slower one, and all of them
 // across processes.
 type Store[T any] interface {
@@ -353,6 +353,8 @@ type MemberStore interface {
 	// A change that changes nothing (every member to add is present, every
 	// member to remove is absent, no attributes) leaves the version as it
 	// is, as a PATCH that changes nothing does for every other resource.
+	// ReplaceAll and Attributes may change it also when they set what is
+	// stored already.
 	ChangeMembers(ctx context.Context, groupID string, c MemberChange) (*Group, error)
 }
 
