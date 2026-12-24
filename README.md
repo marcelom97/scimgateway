@@ -68,7 +68,7 @@ Start from the example that is closest to what you have:
 | [`custom-backend`](examples/custom-backend/employees.go) | An application with users of its own, and a schema narrowed to what it keeps. **Start here** |
 | [`sqlite`](examples/sqlite/store.go) | One JSON document per resource, filters in SQL |
 | [`postgres`](examples/postgres/store.go) | Many tenants, members as rows |
-| [`jwt-auth`](examples/jwt-auth/jwt.go) | An authenticator of your own, for JWTs with a post-quantum signature |
+| [`jwt-auth`](examples/jwt-auth/jwt.go) | An authenticator of your own: OAuth 2.0 with a token endpoint, and a post-quantum signature |
 
 [All examples](examples/README.md).
 

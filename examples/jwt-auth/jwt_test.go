@@ -152,7 +152,7 @@ func TestEveryKeySize(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		token, err := newToken(key)
+		token, err := newToken(key, issuer, audience, "okta", "acme")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -212,7 +212,7 @@ func TestTheSignaturesOfTheRFC(t *testing.T) {
 	}
 }
 
-// What "keys" writes is what "serve" and "token" read
+// What "keys" writes is what "serve" and "token" read, and one pair
 func TestKeyFiles(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if err := writeKeys(); err != nil {
@@ -222,17 +222,46 @@ func TestKeyFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, err := readPublicKey()
+	raw, err := os.ReadFile("public-key.pem")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !private.PublicKey().Equal(public) || public.Parameters() != mldsa.MLDSA87() {
-		t.Errorf("a pair of %s keys that do not belong together", public.Parameters())
+	block, _ := pem.Decode(raw)
+	public, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !private.PublicKey().Equal(public) || private.PublicKey().Parameters() != mldsa.MLDSA87() {
+		t.Errorf("a pair of %s keys that do not belong together", private.PublicKey().Parameters())
 	}
 	if info, err := os.Stat("private-key.pem"); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("the private key can be read by others: %v, %v", info.Mode(), err)
 	}
 	if err := writeKeys(); err == nil {
 		t.Error("the keys are replaced without a word")
+	}
+}
+
+func TestClientsFromTheEnvironment(t *testing.T) {
+	const guid, secret = "11111111-2222-3333-4444-555555555555", "0123456789abcdef0123456789abcdef"
+	for name, c := range map[string]struct {
+		env  map[string]string
+		want int // clients; 0 is an error
+	}{
+		"nothing":        {nil, 0},
+		"a short secret": {map[string]string{"SCIM_CLIENT_SECRET": "demo"}, 0},
+		"a secret":       {map[string]string{"SCIM_CLIENT_SECRET": secret}, 1},
+		"no tenant id":   {map[string]string{"ENTRA_TENANT_ID": "acme"}, 0},
+		"both":           {map[string]string{"SCIM_CLIENT_SECRET": secret, "ENTRA_TENANT_ID": guid, "ENTRA_AUDIENCE": "a", "ENTRA_AUTHORIZED_PARTY": "p"}, 2},
+	} {
+		clients, err := clientsFrom(func(name string) string { return c.env[name] })
+		if len(clients) != c.want || (err == nil) != (c.want > 0) {
+			t.Errorf("%s: %d clients, %v", name, len(clients), err)
+		}
+		for id, client := range clients {
+			if err := client.check(); err != nil {
+				t.Errorf("%s: %s: %v", name, id, err)
+			}
+		}
 	}
 }

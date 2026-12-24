@@ -19,7 +19,9 @@ As of December 2026 they are leaving fixed credentials for OAuth 2.0 with short-
 1. **A token endpoint** gives the provider an access token that is good for an hour or so. It checks a client secret, or a JWT that the provider signed (RFC 7523). It belongs to your application or to an authorization server you use. The gateway has none.
 2. **An authenticator** checks that access token on every SCIM request.
 
-The provider does not look into the access token. If the token endpoint is yours, you choose what the token is and how it is signed, so you can use the post-quantum signature ML-DSA today. [`examples/jwt-auth`](../examples/jwt-auth/jwt.go) does.
+[`examples/jwt-auth`](../examples/jwt-auth/main.go) has both: [`token.go`](../examples/jwt-auth/token.go) is the endpoint, for a secret and for workload identity federation with Entra ID, [`keyset.go`](../examples/jwt-auth/keyset.go) fetches the keys of a provider, and [`jwt.go`](../examples/jwt-auth/jwt.go) is the authenticator. It is an example to copy from. It keeps its clients in memory, and has not been tried against Entra ID or Okta themselves.
+
+The provider does not look into the access token. If the token endpoint is yours, you choose what the token is and how it is signed, so you can use the post-quantum signature ML-DSA today, as the example does. Such a token has more than 6,000 characters: try it with your provider and your proxies first.
 
 ## What an authenticator can answer
 
@@ -61,7 +63,8 @@ Each of these but introspection has a small authenticator in [`authenticators_te
 
 - **You choose the algorithm,** never the header of the token.
 - **Check the expiry, the audience and the issuer,** and require each of them to be there.
-- **Keys change without notice.** Keep the keys of an issuer by their `kid`. Fetch them again for a `kid` you do not know, and not more often than once in a while, because anybody can invent one. If you cannot fetch them, that is `scim.ErrUnavailable`.
+- **Keys change without notice.** Keep the keys of an issuer by their `kid`. Fetch them again for a `kid` you do not know, and not more often than once in a while, because anybody can invent one. If you cannot fetch them, that is `scim.ErrUnavailable`. `KeySet` in the example does this.
+- **Do not fetch an address that a customer typed in.** It could be one inside your network. Ask for the tenant's id, and make the address from it.
 - **Change over without an outage:** `auth.AnyOf(yours, auth.Bearer(old))` accepts both until the provider has moved.
 - **Tenants:** put the tenant into `auth.Principal`. `MountPerCaller` then picks the backend, and `auth.ForTenant` keeps a token out of another tenant's mount.
 

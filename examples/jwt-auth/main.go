@@ -1,22 +1,31 @@
-// Command jwt-auth guards a gateway with JWTs. jwt.go is the part to read.
+// Command jwt-auth guards a gateway with OAuth 2.0, as Entra ID and Okta ask
+// for it. An identity provider gets an access token from /oauth2/token, and
+// sends it with every SCIM request.
 //
 //	go run . keys
+//	export SCIM_CLIENT_SECRET=$(openssl rand -hex 32)
 //	go run . &
-//	curl -H "Authorization: Bearer $(go run . token)" http://localhost:8080/scim/Users
+//	curl -u "demo:$SCIM_CLIENT_SECRET" -d grant_type=client_credentials http://localhost:8080/oauth2/token
+//	curl -H "Authorization: Bearer <the access_token>" http://localhost:8080/scim/Users
 //
-// "keys" and "token" stand for your identity provider: it has a pair of keys,
-// and signs a token that is good for an hour.
+// jwt.go checks an access token. token.go hands them out, for a secret or for
+// a JWT of the provider, whose keys keyset.go fetches. For workload identity
+// federation with Entra ID, set the three values that its portal shows:
+// ENTRA_TENANT_ID, ENTRA_AUDIENCE and ENTRA_AUTHORIZED_PARTY; the client's id
+// is "entra".
 //
-// The keys are ML-DSA-87, the largest size of the post-quantum signature
-// ML-DSA. Its tokens have more than 6,000 characters, and many proxies refuse
-// a header line of more than 8 KB: with more claims than these, ML-DSA-65 is
-// the smaller choice.
+// The tokens are signed with ML-DSA-87, the largest size of the post-quantum
+// signature ML-DSA. They have more than 6,000 characters, and many proxies
+// refuse a header line of more than 8 KB: with more claims than these,
+// ML-DSA-65 is the smaller choice. "go run . token" prints one to look at.
 package main
 
 import (
 	"crypto/mldsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -24,15 +33,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
-
 	scimgateway "github.com/marcelom97/scimgateway/v2"
+	"github.com/marcelom97/scimgateway/v2/auth"
 	"github.com/marcelom97/scimgateway/v2/scimtest"
 )
 
 const (
-	audience = "scim.example.com"
-	issuer   = "https://login.example.com"
+	audience = "scim.example.com"          // this service
+	issuer   = "https://login.example.com" // its token endpoint
+	tenant   = "acme"                      // the one customer it has
 )
 
 func main() {
@@ -48,23 +57,62 @@ func main() {
 }
 
 func serve() error {
-	key, err := readPublicKey()
+	key, err := readPrivateKey()
 	if err != nil {
 		return err
 	}
-	guard, err := JWT(key, audience, issuer)
+	clients, err := clientsFrom(os.Getenv)
 	if err != nil {
 		return err
 	}
-	h, err := scimgateway.NewHandler(scimtest.NewMemoryBackend().Backend(), guard, scimgateway.Options{
+	endpoint, err := NewTokenEndpoint(key, issuer, audience, clients, slog.Default())
+	if err != nil {
+		return err
+	}
+	guard, err := JWT(key.PublicKey(), audience, issuer)
+	if err != nil {
+		return err
+	}
+	// The users are those of one tenant. MountPerCaller serves many.
+	gateway, err := scimgateway.NewHandler(scimtest.NewMemoryBackend().Backend(), auth.ForTenant(tenant, guard), scimgateway.Options{
 		BaseURL: "http://localhost:8080/scim",
 		Logger:  slog.Default(),
 	})
 	if err != nil {
 		return err
 	}
-	slog.Info("serving SCIM", "url", "http://localhost:8080/scim")
-	return (&http.Server{Addr: "localhost:8080", Handler: http.StripPrefix("/scim", h), ReadHeaderTimeout: 10 * time.Second}).ListenAndServe()
+	slog.Info("serving SCIM", "url", "http://localhost:8080/scim", "tokens", "http://localhost:8080/oauth2/token")
+	return (&http.Server{Addr: "localhost:8080", Handler: newMux(endpoint, gateway), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second}).ListenAndServe()
+}
+
+func newMux(endpoint, gateway http.Handler) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle("/oauth2/token", endpoint)
+	mux.Handle("/scim/", http.StripPrefix("/scim", gateway))
+	return mux
+}
+
+// clientsFrom reads the clients from the environment. A service with
+// customers has them in a database, each secret with the day it expires.
+func clientsFrom(env func(string) string) (map[string]Client, error) {
+	clients := map[string]Client{}
+	if secret := env("SCIM_CLIENT_SECRET"); secret != "" {
+		if len(secret) < 32 {
+			return nil, errors.New("SCIM_CLIENT_SECRET is too short to be random: use openssl rand -hex 32")
+		}
+		clients["demo"] = Client{Tenant: tenant, SecretHash: sha256.Sum256([]byte(secret)), SecretExpires: time.Now().AddDate(1, 0, 0)}
+	}
+	if id := env("ENTRA_TENANT_ID"); id != "" {
+		trust, err := Entra(id, env("ENTRA_AUDIENCE"), env("ENTRA_AUTHORIZED_PARTY"))
+		if err != nil {
+			return nil, err
+		}
+		clients["entra"] = Client{Tenant: tenant, Trust: trust}
+	}
+	if len(clients) == 0 {
+		return nil, errors.New("no client: set SCIM_CLIENT_SECRET or ENTRA_TENANT_ID")
+	}
+	return clients, nil
 }
 
 func printToken() error {
@@ -72,23 +120,15 @@ func printToken() error {
 	if err != nil {
 		return err
 	}
-	token, err := newToken(key)
+	token, err := newToken(key, issuer, audience, "demo", tenant)
 	if err == nil {
 		fmt.Println(token)
 	}
 	return err
 }
 
-func newToken(key *mldsa.PrivateKey) (string, error) {
-	return jwt.NewWithClaims(mlDSA{key.PublicKey().Parameters()}, claims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Subject: "an identity provider", Issuer: issuer, Audience: jwt.ClaimStrings{audience},
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
-		},
-		Scope: scope,
-	}).SignedString(key)
-}
-
+// writeKeys makes the key that signs access tokens. The public half is for
+// others who check them; this program does not read it.
 func writeKeys() error {
 	key, err := mldsa.GenerateKey(mldsa.MLDSA87())
 	if err != nil {
@@ -122,30 +162,21 @@ func writePEM(name, kind string, der []byte) error {
 }
 
 func readPrivateKey() (*mldsa.PrivateKey, error) {
-	return readPEM[*mldsa.PrivateKey]("private-key.pem", x509.ParsePKCS8PrivateKey)
-}
-
-func readPublicKey() (*mldsa.PublicKey, error) {
-	return readPEM[*mldsa.PublicKey]("public-key.pem", x509.ParsePKIXPublicKey)
-}
-
-func readPEM[K any](name string, parse func([]byte) (any, error)) (K, error) {
-	var none K
-	raw, err := os.ReadFile(name)
+	raw, err := os.ReadFile("private-key.pem")
 	if err != nil {
-		return none, err
+		return nil, fmt.Errorf("%w; make one with: go run . keys", err)
 	}
 	block, _ := pem.Decode(raw)
 	if block == nil {
-		return none, fmt.Errorf("%s is no PEM file", name)
+		return nil, errors.New("private-key.pem is no PEM file")
 	}
-	parsed, err := parse(block.Bytes)
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
-		return none, fmt.Errorf("%s: %w", name, err)
+		return nil, fmt.Errorf("private-key.pem: %w", err)
 	}
-	key, ok := parsed.(K)
+	key, ok := parsed.(*mldsa.PrivateKey)
 	if !ok {
-		return none, fmt.Errorf("%s holds a %T and no ML-DSA key", name, parsed)
+		return nil, fmt.Errorf("private-key.pem holds a %T and no ML-DSA key", parsed)
 	}
 	return key, nil
 }
