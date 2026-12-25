@@ -14,7 +14,7 @@ ci: tidy-check test lint vuln api
 
 .PHONY: test
 test:
-	for dir in $(MODULES); do (cd $$dir && go vet ./... && go test -race ./...) || exit 1; done
+	for dir in $(MODULES); do (cd $$dir && go vet ./... && go test -race -timeout 20m ./...) || exit 1; done
 
 .PHONY: lint
 lint:

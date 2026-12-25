@@ -27,6 +27,9 @@ import (
 // such as the long s, which is an s to scim.Fold and to no database, are not.
 func checkFilters[T inmem.Resource](c *config, s subject[T]) []Finding {
 	ctx := context.Background()
+	if c.noFilters {
+		return nil
+	}
 	check := s.name + "/every filter is answered exactly or refused"
 	first, second := s.linked(ctx, s.full(1), 11), s.linked(ctx, s.full(2), 12)
 	bare := func(n int) doc.Doc { d, _ := s.codec.From(s.make(n)); return d }

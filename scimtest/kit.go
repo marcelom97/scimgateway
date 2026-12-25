@@ -46,6 +46,7 @@ type config struct {
 	settle     func()
 	password   func(userID, password string) bool
 	noPassword bool
+	noFilters  bool // only in the kit's own tests
 }
 
 // Settle makes the kit call wait before every List that has to see an earlier

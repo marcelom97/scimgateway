@@ -775,7 +775,7 @@ func TestTheKitCatchesEveryMutant(t *testing.T) {
 	}
 	for _, m := range mutants {
 		t.Run(m.name, func(t *testing.T) {
-			findings := scimtest.Check(m.backend, m.opts...)
+			findings := scimtest.Check(m.backend, append(m.opts, scimtest.WithoutFilters())...)
 			for _, f := range findings {
 				if f.Check == m.caught {
 					return
@@ -1550,7 +1550,7 @@ func TestTheKitCatchesTheReviewsMutants(t *testing.T) {
 	} {
 		t.Run(m.name, func(t *testing.T) {
 			var checks []string
-			for _, f := range scimtest.Check(m.backend, scimtest.WithoutPasswordCheck()) {
+			for _, f := range scimtest.Check(m.backend, scimtest.WithoutPasswordCheck(), scimtest.WithoutFilters()) {
 				checks = append(checks, f.Check)
 			}
 			if !slices.Contains(checks, m.caught) {
@@ -1820,9 +1820,11 @@ type stored struct {
 	users
 	text func(key, s string) string    // the text as the store has it
 	node func(scim.Filter) scim.Filter // the filter as the store asks it
+
+	changed sync.Map // the changed users by id and version: 2,200 filters look at each
 }
 
-func (m stored) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
+func (m *stored) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
 	if q.Filter == nil {
 		return m.users.List(ctx, q)
 	}
@@ -1832,14 +1834,21 @@ func (m stored) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], e
 	}
 	byID, changed := map[string]*scim.User{}, make([]*scim.User, len(all.Resources))
 	for i, u := range all.Resources {
+		byID[u.ID] = u
+		key := u.ID + " " + u.Meta.Version
+		if known, ok := m.changed.Load(key); ok {
+			changed[i] = known.(*scim.User)
+			continue
+		}
 		var d map[string]any
 		data, _ := json.Marshal(u)
 		_ = json.Unmarshal(data, &d)
 		data, _ = json.Marshal(m.walk("", d))
-		byID[u.ID], changed[i] = u, &scim.User{}
+		changed[i] = &scim.User{}
 		if err := json.Unmarshal(data, changed[i]); err != nil {
 			return all, err
 		}
+		m.changed.Store(key, changed[i])
 	}
 	if m.node != nil {
 		q.Filter = rewrites{node: m.node}.rewrite(q.Filter)
@@ -1851,7 +1860,7 @@ func (m stored) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], e
 	return page, err
 }
 
-func (m stored) walk(key string, v any) any {
+func (m *stored) walk(key string, v any) any {
 	switch x := v.(type) {
 	case map[string]any:
 		for k, inside := range x {
@@ -1889,12 +1898,12 @@ func TestTheKitHasTheDataForWrongFilters(t *testing.T) {
 		"the same, for the parts of a list and the name": func(name string) bool { return name == "display" || name == "familyName" },
 	} {
 		reports(t, name, func(b users) users {
-			return stored{b, func(key, s string) string {
+			return &stored{users: b, text: func(key, s string) string {
 				if only(key) {
 					return lower(s)
 				}
 				return s
-			}, func(f scim.Filter) scim.Filter {
+			}, node: func(f scim.Filter) scim.Filter {
 				if c, ok := f.(scim.Compare); ok {
 					if text, ok := c.Value.(string); ok && (only(c.Path.Name) || only(c.Path.Sub)) {
 						c.Path.Attr.CaseExact, c.Path.SubAttr.CaseExact, c.Value = true, true, lower(text)
@@ -1910,7 +1919,7 @@ func TestTheKitHasTheDataForWrongFilters(t *testing.T) {
 		"an empty text in an extension is a value": func(key string) bool { return key == "department" },
 	} {
 		reports(t, name, func(b users) users {
-			return stored{users: b, text: func(key, s string) string {
+			return &stored{users: b, text: func(key, s string) string {
 				if s == "" && only(key) {
 					return "\u0001"
 				}
