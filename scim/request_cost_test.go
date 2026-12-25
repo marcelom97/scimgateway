@@ -316,3 +316,12 @@ func TestLongTextsInLongTextsCount(t *testing.T) {
 	op := map[string]any{"op": "remove", "path": `members[display co "` + strings.Repeat("a", 60<<10) + `b"]`}
 	wantTooLarge(t, "40 times 60 KiB in 8 MiB", NewPatchProcessor().ApplyPatch(group, patchOf(t, repeated(40, op))))
 }
+
+// To add a member, the operation looks for it among all others
+func TestAddsToALongListCount(t *testing.T) {
+	ops := make([]map[string]any, 1000)
+	for i := range ops {
+		ops[i] = map[string]any{"op": "add", "path": "members", "value": []any{map[string]any{"value": fmt.Sprint("new-", i)}}}
+	}
+	wantTooLarge(t, "1000 adds to 60000 members", NewPatchProcessor().ApplyPatch(largeGroup(60000), patchOf(t, ops)))
+}

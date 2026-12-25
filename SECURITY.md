@@ -67,8 +67,8 @@ Built-in limits prevent resource exhaustion. The server enforces them, and `Serv
 | Limit | Value | When exceeded |
 |-------|-------|---------------|
 | Request body | 10 MiB | 413 Payload Too Large |
-| JSON values in a request body | 500,000; with a `MaxRequestBodyBytes` above 10 MB, one for every 20 bytes of it | 413 Payload Too Large |
-| Work of a PATCH, or of all operations of a bulk request | 50 million looks at a stored value; long values and slow comparisons count more, and in a bulk request so does the size of the resource that an operation reads | 413 Payload Too Large |
+| JSON values in a request body | 500,000; with a larger `MaxRequestBodyBytes` than the default, one for every 21 bytes of it | 413 Payload Too Large |
+| Work of a PATCH, or of all operations of a bulk request | 55 million looks at a stored value, and in proportion more when `MaxBulkOperations` is raised; long values and slow comparisons count more, and in a bulk request so does the size of the resource that an operation reads | 413 Payload Too Large |
 | Copies that a PATCH writes of the values it carries | 1 MiB | 413 Payload Too Large |
 | Bulk MaxPayloadSize | 1 MiB | 413 Payload Too Large |
 | Bulk MaxOperations | 1,000 | 413 Payload Too Large |
@@ -81,9 +81,9 @@ Built-in limits prevent resource exhaustion. The server enforces them, and `Serv
 
 `Gateway.Start()` serves with a 10 second `ReadHeaderTimeout`, a 20 second `ReadTimeout`, a 5 minute `WriteTimeout` and a 120 second `IdleTimeout`. When you embed the gateway with `Handler()`, configure timeouts on your own `http.Server`.
 
-### Requests from Other Sites
+### Requests from Other Origins
 
-A browser adds Basic credentials and client certificates to a request that a page of another site makes. A `POST`, `PUT`, `PATCH` or `DELETE` whose `Sec-Fetch-Site` or `Origin` header names another site is answered 403, unless its `Content-Type` is JSON: for that a browser asks first, and your own CORS rules decide. Identity providers send neither header.
+A browser adds Basic credentials and client certificates to a request that a page of another origin makes. A `POST` whose `Sec-Fetch-Site` or `Origin` header names one is answered 403, unless its `Content-Type` is JSON: for that, and for `PUT`, `PATCH` and `DELETE`, a browser asks first, and your own CORS rules decide. Identity providers send neither header.
 
 ### Read-Only and Write-Only Attributes
 

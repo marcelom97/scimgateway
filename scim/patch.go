@@ -34,10 +34,6 @@ func NewPatchProcessor() *PatchProcessor {
 // What the operations may cost is bounded. Beyond that the error is a
 // *SCIMError with status 413.
 func (pp *PatchProcessor) ApplyPatch(resource any, patch *PatchOp) (err error) {
-	work := patch.work
-	if work == nil {
-		work = new(patchWork)
-	}
 	defer func() {
 		if r := recover(); r != nil {
 			tooLarge, ok := r.(patchTooLarge)
@@ -53,12 +49,13 @@ func (pp *PatchProcessor) ApplyPatch(resource any, patch *PatchOp) (err error) {
 		return fmt.Errorf("resource must be a non-nil pointer to a struct, got %T", resource)
 	}
 	resourceType := target.Elem().Type()
+	work := workOf(patch)
 
 	data, err := json.Marshal(resource)
 	if err != nil {
 		return err
 	}
-	if patch.work != nil { // one of many in a bulk request
+	if work.bulk {
 		work.look(len(data) / 2)
 	}
 	var doc map[string]any
@@ -733,18 +730,17 @@ func identifiedByValue(attr string) bool {
 // valueKey returns a key that identifies a value of a multi-valued attribute,
 // so that membership can be checked with a map instead of a scan
 func valueKey(w *patchWork, value any, byValue bool) string {
-	cost := looks(value)
 	if obj, ok := value.(map[string]any); ok && byValue {
 		if v, ok := obj[w.findKey(obj, "value", "value")]; ok {
 			if s, isString := v.(string); isString {
-				w.look(cost)
+				w.look(1 + len(s)/smallValue)
 				return "s:" + s
 			}
-			w.look(slowComparison * cost)
+			w.look(slowComparison * looks(value))
 			return "v:" + canonicalJSON(v)
 		}
 	}
-	w.look(slowComparison * cost)
+	w.look(slowComparison * looks(value))
 	return wholeValue + canonicalJSON(value)
 }
 

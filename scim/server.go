@@ -125,7 +125,7 @@ func (s *Server) setupRoutes() {
 // ServeHTTP implements http.Handler
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if fromAnotherSite(r) {
-		s.handler.WriteError(w, http.StatusForbidden, "a page of another site may not send this request", "")
+		s.handler.WriteError(w, http.StatusForbidden, "a page of another origin may not send this request; if yours should, send it as application/scim+json", "")
 		return
 	}
 	if !s.limitRequestBody(w, r) {
@@ -777,7 +777,7 @@ func (s *Server) modifyUser(w http.ResponseWriter, r *http.Request, plugin Plugi
 		return
 	}
 
-	if err := plugin.ModifyUser(r.Context(), id, &patch); err != nil {
+	if err := s.newPatchWork(false).during(&patch, func() error { return plugin.ModifyUser(r.Context(), id, &patch) }); err != nil {
 		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
 	}
@@ -1055,7 +1055,7 @@ func (s *Server) modifyGroup(w http.ResponseWriter, r *http.Request, plugin Plug
 		return
 	}
 
-	if err := plugin.ModifyGroup(r.Context(), id, &patch); err != nil {
+	if err := s.newPatchWork(false).during(&patch, func() error { return plugin.ModifyGroup(r.Context(), id, &patch) }); err != nil {
 		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
 	}

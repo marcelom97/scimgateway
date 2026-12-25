@@ -132,7 +132,7 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool)
 // the default also accepts more values, one for every bytesPerValue.
 const (
 	maxBodyValues = 500_000
-	bytesPerValue = 20
+	bytesPerValue = 21
 )
 
 // countJSONValues counts the values of a JSON text without decoding it:
@@ -174,12 +174,16 @@ func readQuery(r *http.Request) (url.Values, error) {
 	return q, nil
 }
 
-// fromAnotherSite reports a write that a page of another site made a browser
+// fromAnotherSite reports a POST that a page of another origin made a browser
 // send without asking first: the browser adds the credentials it has for this
 // one, such as those of Basic authentication or a client certificate. It asks
-// first (CORS) when the body is said to be JSON. Clients that are no browser
-// send neither of the headers this goes by.
+// first (CORS) for every other method that writes, and when the body is said
+// to be JSON. Clients that are no browser send neither of the headers this
+// goes by.
 func fromAnotherSite(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err == nil && (media == "application/json" || strings.HasSuffix(media, "+json")) {
 		return false

@@ -97,7 +97,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request, pluginName s
 		Operations: make([]BulkOperationResponse, 0, len(bulkReq.Operations)),
 	}
 
-	bc := &bulkContext{r: r, plugin: plugin, pluginName: pluginName, bulkIDs: map[string]string{}}
+	bc := &bulkContext{r: r, plugin: plugin, pluginName: pluginName, bulkIDs: map[string]string{}, patchWork: s.newPatchWork(true)}
 	errorCount := 0
 	for _, op := range bulkReq.Operations {
 		opResp := s.processBulkOperation(bc, op)
@@ -117,7 +117,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request, pluginName s
 
 // bulkContext is the state shared by the operations of one bulk request
 type bulkContext struct {
-	patchWork  patchWork // of all operations together
+	patchWork  *patchWork // of all operations together
 	r          *http.Request
 	plugin     PluginGetter
 	pluginName string
@@ -325,8 +325,7 @@ func runBulkOperation[T any](s *Server, bc *bulkContext, kind bulkKind[T], resp 
 		if _, err := current(); err != nil {
 			return s.bulkFailure(bc, resp, err, http.StatusNotFound, "")
 		}
-		patch.work = &bc.patchWork
-		if err := kind.modify(ctx, id, &patch); err != nil {
+		if err := bc.patchWork.during(&patch, func() error { return kind.modify(ctx, id, &patch) }); err != nil {
 			return s.bulkFailure(bc, resp, err, http.StatusNotFound, "")
 		}
 		resp.Status = "204"
