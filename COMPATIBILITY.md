@@ -14,8 +14,11 @@ scimgateway follows [semantic versioning](https://semver.org/). Four things can 
 
 - Structs may get new fields: write `scim.Backend{Users: users}`, with field names. Those that may get a field of any kind cannot be compared with `==`. A new ability of a backend is a new field that may stay empty.
 - No method is ever added to `scim.Store`, `scim.MemberStore` or `auth.Authenticator` in a minor release.
+- `inmem.Resource` may get more types than `scim.User` and `scim.Group`. `gorelease` calls that incompatible; calls of the functions in `inmem` stay as they are.
 
 **What a backend must do.** The contract is the documentation of `scim.Store` and `scim.MemberStore`. A minor release does not add to it.
+
+**What a backend has stored.** The JSON of `scim.User` and `scim.Group` that one release writes, every later one reads. `inmem.ContentVersion` may compute another version for the same resource in a minor release: the ETags of a backend that uses it then change once, and the release notes say so.
 
 **The test kit.** `scimtest.TestBackend` may get a new check of something the contract already says, in a minor release. Your tests can then fail with a mistake that was there before. `scimtest.RunClientFixtures` may get new sequences of a client, also in a minor release; `ClientOptions.Skip` leaves one out. The text of a finding is for people and may change at any time.
 

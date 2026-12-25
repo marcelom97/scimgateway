@@ -20,7 +20,7 @@ v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to co
 * **`contrib/sqlfilter`,** a module of its own, turns filters into SQL for PostgreSQL and SQLite and says what SQL cannot answer exactly.
 * **`scimtest.TestBackend`** checks the whole contract, including about 2,200 filters. **`scimtest.RunClientFixtures`** replays the sequences of Entra ID, Okta and OneLogin against the endpoint you serve.
 * **One request has bounds.** `scimgateway.Limits` covers bodies, filters, pages, PATCH operations and what they do to long lists.
-* **Mistakes are found at startup.** A schema that contradicts itself and a token that is there twice are refused, before a request comes in.
+* **Mistakes are found at startup.** A schema that contradicts itself, a token that is there twice, a `BaseURL` that cannot start a link and credentials that could never name a tenant are refused, before a request comes in.
 
 ### Upgrade notes
 * Go 1.27 or later. The library has no dependencies.

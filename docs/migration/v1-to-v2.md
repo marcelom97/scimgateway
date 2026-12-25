@@ -322,6 +322,7 @@ func (p provisioning) List(_ context.Context, q scim.Query) (scim.Page[scim.User
 | Answer a list exactly, or return `scim.ErrInvalidFilter` | The gateway no longer filters, sorts or pages what you return |
 | Change the version of a group that loses a deleted user | A foreign key with `ON DELETE CASCADE` removes the row and leaves the version, so a client that has the old ETag keeps the old members |
 | Return everything you store for a `Get` with an empty projection | The gateway writes back what it read |
+| Refuse a `userName` that another user has in another case, with `scim.ErrUniqueness` | A filter compares without case, so an identity provider would find two users for one |
 | Keep the stored password when `Replace` gets none | Section 1 |
 | Keep every other value that is never returned, when `Replace` gets none | The gateway never sees it. `scim.KeepNeverReturned(type, stored.Extensions, &next.Extensions)` does it for extensions kept as one document |
 
@@ -333,7 +334,7 @@ If your backend has no version (a REST API without ETags, a file): compute one w
 | Validate (`userName` required, `displayName` required, types of values) | The gateway validates every result |
 | Refuse `id`, `meta`, `groups` or `password` in your own grammar | The schema table does, once |
 | Set `schemas`, `meta.resourceType`, `meta.location`, `$ref` | The gateway sets them, and answers filters on them |
-| Default `active` when a user is created | The gateway does. A PUT without `active` still gives `Replace` a nil: decide what it means, and do not read through it |
+| Default `active` when a user is created | The gateway does. A PUT without `active` still gives `Replace` a nil. That is no value, and never means false: keep what you have, and do not read through it |
 | Return resources in a stable byte form (sorted e-mails, sorted members) | The ETag is your version, not a hash of the response, unless you compute it with `inmem.ContentVersion` |
 | Lock around read-modify-write of a PATCH | The gateway queues the requests for one resource; your version check covers other replicas |
 | Implement `GetUsers` beside `QueryUsers`, or PUT twice | One list call, one write |

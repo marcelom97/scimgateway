@@ -20,7 +20,8 @@ import (
 //
 // # Who sets what
 //
-// The store sets id, meta.created, meta.lastModified and meta.version. An
+// The store sets id, meta.created, meta.lastModified and meta.version.
+// meta.lastModified is the time of the last write that changed something. An
 // id belongs to one resource of the backend: a user and a group never have
 // the same one (RFC 7643, section 3.1), so two tables that count from 1 need
 // a prefix for one of them. The store may set a user's groups, which are
@@ -147,8 +148,10 @@ type Store[T any] interface {
 
 	// Create stores a new resource and returns it as stored, with its id,
 	// meta.created, meta.lastModified and meta.version. A value that breaks
-	// a uniqueness rule is ErrUniqueness. A group is stored with the
-	// members it arrives with, member store or not.
+	// a uniqueness rule is ErrUniqueness, here and in Replace. One rule
+	// every store has: no two users of a backend have the same userName,
+	// compared without case, as [Fold] does (RFC 7643, section 4.1.1). A
+	// group is stored with the members it arrives with, member store or not.
 	//
 	// A value that the store does not take is ErrInvalidValue, here and in
 	// every other write: a second e-mail address where there is room for
@@ -384,7 +387,9 @@ type MemberStore interface {
 // lose one another's change.
 type MemberChange struct {
 	// Add lists members to add. A member that is present stays as it is
-	// stored, display and type included: adding it changes nothing.
+	// stored, display and type included: adding it changes nothing. A value
+	// is text a client wrote that could be an id; see [Store.Get] for what
+	// that can hold, and escape it in the same places.
 	Add []MemberRef
 	// Remove lists the values of members to remove, compared exactly, with
 	// case: "0015000000Abcde" does not remove "0015000000aBcde". Removing a

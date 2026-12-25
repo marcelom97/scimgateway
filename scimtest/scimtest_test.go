@@ -261,6 +261,81 @@ func newUserTable(keep, hide bool, unique bool) *memstore.Table[scim.User] {
 	return memstore.NewTable(cfg)
 }
 
+// cached keeps what a Get returned, by id, until a Replace
+type cached[T inmem.Resource] struct {
+	scim.Store[T]
+	forgetsDelete bool
+	cut           func(*T, scim.Projection) // what a projection leaves out
+
+	mu   sync.Mutex
+	rows map[string]T
+}
+
+func (c *cached[T]) Get(ctx context.Context, id string, o scim.GetOptions) (*T, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r, ok := c.rows[id]; ok {
+		return &r, nil
+	}
+	r, err := c.Store.Get(ctx, id, o)
+	if err != nil {
+		return nil, err
+	}
+	if c.cut != nil {
+		c.cut(r, o.Attributes)
+	}
+	if c.rows == nil {
+		c.rows = map[string]T{}
+	}
+	c.rows[id] = *r
+	out := *r
+	return &out, nil
+}
+
+func (c *cached[T]) Replace(ctx context.Context, id string, r *T, o scim.ReplaceOptions) (*T, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.rows, id)
+	return c.Store.Replace(ctx, id, r, o)
+}
+
+func (c *cached[T]) Delete(ctx context.Context, id string, o scim.DeleteOptions) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.forgetsDelete {
+		delete(c.rows, id)
+	}
+	return c.Store.Delete(ctx, id, o)
+}
+
+// movesWhatIsWritten lists in the order of the last write, as PostgreSQL
+// tends to when nothing tells it an order
+type movesWhatIsWritten struct{ users }
+
+func (m movesWhatIsWritten) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
+	if q.Sort != nil {
+		return m.users.List(ctx, q)
+	}
+	all, err := m.users.List(ctx, scim.Query{Filter: q.Filter, StartIndex: 1, Count: 1000})
+	if err != nil {
+		return all, err
+	}
+	slices.SortFunc(all.Resources, func(a, b *scim.User) int { return a.Meta.LastModified.Compare(*b.Meta.LastModified) })
+	from := min(q.StartIndex-1, len(all.Resources))
+	all.Resources = all.Resources[from:min(from+q.Count, len(all.Resources))]
+	return all, nil
+}
+
+type listsWithoutVersion struct{ users }
+
+func (l listsWithoutVersion) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
+	page, err := l.users.List(ctx, q)
+	for _, u := range page.Resources {
+		u.Meta.Version = ""
+	}
+	return page, err
+}
+
 // changesItsArgument has no column for extensions and says so by clearing
 // them on the user it was handed. The argument is the store's to keep, so
 // what the kit handed over cannot tell what was asked for.
@@ -449,6 +524,14 @@ func (m brokenMembers) ChangeMembers(ctx context.Context, id string, c scim.Memb
 		if len(c.Add)+len(c.Remove) == 0 && !c.ReplaceAll {
 			c.ExpectedVersion = ""
 		}
+	case "compares in two steps":
+		if c.ExpectedVersion != "" {
+			if cur.Meta.Version != c.ExpectedVersion {
+				return nil, scim.ErrVersionMismatch
+			}
+			runtime.Gosched() // see twoSteps
+			c.ExpectedVersion = ""
+		}
 	case "merges attributes": // UPDATE groups SET external_id = COALESCE(NULLIF($3, ''), external_id)
 		if c.Attributes != nil && c.Attributes.ExternalID == "" {
 			c.Attributes.ExternalID = cur.ExternalID
@@ -634,6 +717,44 @@ func TestTheKitCatchesEveryMutant(t *testing.T) {
 			b.Groups = cachesNames{b.Groups, &sync.Map{}}
 			return b
 		}, "Members/a Get sees every write that is done", nil},
+		{"active is a column that is NOT NULL DEFAULT 0", usersOf(func(b users) users {
+			return changesOnReplace{b, func(_, next *scim.User) {
+				if next.Active == nil {
+					next.Active = scim.Bool(false)
+				}
+			}}
+		}), "User/a Replace without active disables nobody", nil},
+		{"userName is unique as it is written", func() scim.Backend {
+			return scim.Backend{Users: memstore.NewTable(memstore.Config[scim.User]{
+				Head:   func(u *scim.User) (*string, **scim.Meta) { return &u.ID, &u.Meta },
+				Unique: func(u *scim.User) string { return u.UserName },
+				Hide:   func(u *scim.User) { u.Password = "" },
+			})}
+		}, "User/userName is unique without case", nil},
+		{"a cache that Delete forgets", usersOf(func(b users) users { return &cached[scim.User]{Store: b, forgetsDelete: true} }), "User/a deleted resource is gone", nil},
+		{"a cache by id that a projected read fills", usersOf(func(b users) users {
+			return &cached[scim.User]{Store: b, cut: func(u *scim.User, p scim.Projection) {
+				if !p.Wants("displayName") {
+					u.DisplayName = ""
+				}
+			}}
+		}), "User/a full read is whole after a shorter one", nil},
+		{"groups: a cache by id that a projected read fills", groupsOf(func(b groups) groups {
+			return &cached[scim.Group]{Store: b, cut: func(g *scim.Group, p scim.Projection) {
+				if !p.Wants("members") {
+					g.Members = nil
+				}
+			}}
+		}), "Group/a full read is whole after a shorter one", nil},
+		{"no ORDER BY: what is written moves to the end", usersOf(func(b users) users { return movesWhatIsWritten{b} }), "User/a write between two pages moves nothing", nil},
+		{"displayName VARCHAR(64), and the database cuts", usersOf(func(b users) users {
+			return hooked{users: b, write: func(_ string, u *scim.User) error {
+				u.DisplayName = u.DisplayName[:min(64, len(u.DisplayName))]
+				return nil
+			}}
+		}), "User/a long text is stored whole or refused", nil},
+		{"List leaves out the version", usersOf(func(b users) users { return listsWithoutVersion{b} }), "User/a listed resource has its version", nil},
+		{"member store: compares the version, then writes, in two steps", membersOf("compares in two steps"), "Members/the version check and the write are one step", nil},
 		{"member store: removes a member that differs only in case", membersOf("folds case"), "Members/member values compare with case", nil},
 		{"member store: a change that changes nothing bumps the version", membersOf("always bumps"), "Members/a member change that changes nothing leaves the version", nil},
 		{"member store: adding a present member rewrites it", membersOf("upserts"), "Members/adding a member that is present changes nothing", nil},
@@ -1150,6 +1271,30 @@ func TestTheKitPassesCorrectBackends(t *testing.T) {
 	immutable.Attr("userName").Mutability = scim.Immutable
 
 	backends := map[string]func() scim.Backend{
+		"a password policy": usersOf(nil, func(b users) users {
+			return hooked{users: b, write: func(_ string, u *scim.User) error {
+				has := func(is func(rune) bool) bool { return strings.ContainsFunc(u.Password, is) }
+				if u.Password != "" && (len(u.Password) < 12 || !has(unicode.IsUpper) || !has(unicode.IsLower) || !has(unicode.IsDigit) || !has(unicode.IsPunct) || has(unicode.IsSpace)) {
+					return scim.Errorf(scim.ErrInvalidValue, "the password is too simple")
+				}
+				return nil
+			}}
+		}),
+		"a column that cannot hold a long text": usersOf(nil, func(b users) users {
+			return hooked{users: b, write: func(_ string, u *scim.User) error {
+				if len(u.DisplayName) > 64 {
+					return scim.Errorf(scim.ErrInvalidValue, "displayName is too long")
+				}
+				return nil
+			}}
+		}),
+		"active is true or false, and stays when a PUT does not say": usersOf(nil, func(b users) users {
+			return changesOnReplace{b, func(stored, next *scim.User) {
+				if next.Active == nil {
+					next.Active = stored.Active
+				}
+			}}
+		}),
 		"a unique index on the first e-mail address": index(func(u *scim.User) string {
 			if len(u.Emails) == 0 {
 				return ""

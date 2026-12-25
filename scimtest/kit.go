@@ -120,6 +120,7 @@ func Check(newBackend func() scim.Backend, opts ...Option) []Finding {
 		if out = append(out, checkStore(c, s)...); stale(out) {
 			return out
 		}
+		out = append(out, checkReads(c, userSubject(newBackend()))...)
 		out = append(out, checkCollision(c, userSubject(newBackend()))...)
 		out = append(out, checkSort(c, userSubject(newBackend()))...)
 		out = append(out, checkFilters(c, userSubject(newBackend()))...)
@@ -131,6 +132,7 @@ func Check(newBackend func() scim.Backend, opts ...Option) []Finding {
 		if out = append(out, checkStore(c, groupSubject(b))...); stale(out) {
 			return out
 		}
+		out = append(out, checkReads(c, groupSubject(newBackend()))...)
 		out = append(out, checkCollision(c, groupSubject(newBackend()))...)
 		out = append(out, checkSort(c, groupSubject(newBackend()))...)
 		out = append(out, checkFilters(c, groupSubject(newBackend()))...)
@@ -344,6 +346,7 @@ func full(t *scim.ResourceType, n int) doc.Doc {
 // resource.
 var samples = map[string]string{
 	"userName": "kit.full%d@example.com", "emails.value": "kit.full%d@example.com", "phoneNumbers.value": "+30 210 00000%02d",
+	"password":   "Kit-Secret-%d-aB", // long, and of every kind, for a store with a password policy
 	"profileUrl": "https://example.com/kit/%d", "photos.value": "https://example.com/kit/%d.jpg",
 	"locale": "en-US", "preferredLanguage": "en", "timezone": "Europe/Athens", "addresses.country": "GR",
 	// A certificate for the name "kit", made for this; its key was never kept
@@ -766,7 +769,8 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 		}
 	}
 
-	// Delete
+	// Delete, of a resource that was just read: a cache may have it
+	_, _ = s.store.Get(ctx, id, scim.GetOptions{})
 	if err := s.store.Delete(ctx, id, scim.DeleteOptions{ExpectedVersion: version(replaced)}); err != nil {
 		fail("delete", "Delete with the current version: %v", err)
 	}
@@ -1152,6 +1156,18 @@ func checkCollision[T inmem.Resource](c *config, s subject[T]) []Finding {
 	if id, _ = s.head(created); err != nil || id == "" || version == "" {
 		return nil // checkStore has reported it
 	}
+	return collide(s.name, "Replace", version, func(label, version string) (string, error) {
+		next := s.make(1)
+		s.relabel(next, label)
+		stored, err := s.store.Replace(ctx, id, next, scim.ReplaceOptions{ExpectedVersion: version})
+		return s.version(stored), err
+	})
+}
+
+// collide lets several writers write to one resource at once, each with a
+// label of its own and all with the version they read. write returns the
+// new version.
+func collide(name, method, version string, write func(label, version string) (string, error)) []Finding {
 	const writers, rounds = 8, 25
 	for round := range rounds {
 		var wg sync.WaitGroup
@@ -1161,11 +1177,9 @@ func checkCollision[T inmem.Resource](c *config, s subject[T]) []Finding {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				next := s.make(1)
-				s.relabel(next, fmt.Sprintf("kit round %d writer %d", round, i))
 				<-start
-				if stored, err := s.store.Replace(ctx, id, next, scim.ReplaceOptions{ExpectedVersion: version}); err == nil {
-					won[i], versions[i] = true, s.version(stored)
+				if stored, err := write(fmt.Sprintf("kit round %d writer %d", round, i), version); err == nil {
+					won[i], versions[i] = true, stored
 				}
 			}()
 		}
@@ -1178,14 +1192,109 @@ func checkCollision[T inmem.Resource](c *config, s subject[T]) []Finding {
 			}
 		}
 		if winners != 1 {
-			return []Finding{{s.name + "/the version check and the write are one step",
-				fmt.Sprintf("%d writers called Replace with the same expected version at once and %d succeeded, want exactly 1: the store compares and then writes, and a write can slip in between", writers, winners)}}
+			return []Finding{{name + "/the version check and the write are one step",
+				fmt.Sprintf("%d writers called %s with the same expected version at once and %d succeeded, want exactly 1: the store compares and then writes, and a write can slip in between", writers, method, winners)}}
 		}
 		if version = next; version == "" {
 			return nil // checkStore has reported it
 		}
 	}
 	return nil
+}
+
+// checkReads checks reads that go wrong only beside another read or a write:
+// what a cache by id keeps, what a page shows while somebody writes, and what
+// a column does with a text that it has no room for.
+func checkReads[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
+	ctx := context.Background()
+	fail := func(check, format string, args ...any) {
+		out = append(out, Finding{s.name + "/" + check, fmt.Sprintf(format, args...)})
+	}
+	state := s.linked(ctx, s.full(1), 1)
+	for key := range state { // an extension can have rules the kit does not know
+		if strings.HasPrefix(key, "urn:") && !required(s.typ, key) {
+			delete(state, key)
+		}
+	}
+	for n := 1; n <= 5; n++ {
+		r := s.make(n)
+		if n == 1 {
+			r, _ = s.codec.To(state)
+		}
+		created, err := s.store.Create(ctx, r, scim.CreateOptions{})
+		id, _ := s.head(created)
+		if err != nil || id == "" {
+			return nil // checkStore and checkState have reported it
+		}
+		if n > 1 {
+			continue
+		}
+		short, _ := s.store.Get(ctx, id, scim.GetOptions{Attributes: scim.Only("id")})
+		whole, err := s.store.Get(ctx, id, scim.GetOptions{})
+		if err != nil || short == nil || whole == nil {
+			return nil
+		}
+		// Create returns what is stored, and nothing was read before it
+		had, _ := s.codec.From(created)
+		has, _ := s.codec.From(whole)
+		for _, what := range missing(had, has) {
+			fail("a full read is whole after a shorter one", "a Get of the id alone, then a Get of everything: %s is not there any more. The gateway writes back what it reads, so the next PATCH would remove it: a cache by id must know what was asked for", what.key)
+		}
+	}
+
+	// Pages, while somebody writes. The label stays where it is in an order
+	// by label.
+	c.settle()
+	all, total, err := s.read(ctx) // and the users that the first refers to
+	if err != nil || len(all) != total {
+		return out
+	}
+	seen, perPage := map[string]bool{}, s.size(2)
+	for start := 1; start <= total; start += perPage {
+		page, err := s.store.List(ctx, scim.Query{StartIndex: start, Count: perPage})
+		if err != nil || len(page.Resources) == 0 {
+			return out // checkStore has reported it
+		}
+		for i, r := range page.Resources {
+			id, _ := s.head(r)
+			seen[id] = true
+			now, err := s.store.Get(ctx, id, scim.GetOptions{})
+			if err != nil || now == nil {
+				return out
+			}
+			if version := s.version(r); version != s.version(now) {
+				fail("a listed resource has its version", "List returned %q at version %q; Get returns version %q", id, version, s.version(now))
+				return out
+			}
+			if start == 1 && i == 0 {
+				s.relabel(now, s.label(now)+"x")
+				if _, err := s.store.Replace(ctx, id, now, scim.ReplaceOptions{}); err != nil {
+					return out
+				}
+				c.settle()
+			}
+		}
+	}
+	if len(seen) != total {
+		fail("a write between two pages moves nothing", "after the first page its first resource was replaced; the pages then held %d of %d resources, so a client that reads all of them misses some: order by something that a write does not change, such as the id", len(seen), total)
+	}
+
+	// A long text
+	long := s.make(6)
+	s.relabel(long, "Kit "+strings.Repeat("long ", 60)+"end")
+	want := s.label(long)
+	created, err := s.store.Create(ctx, long, scim.CreateOptions{})
+	if err != nil {
+		if !errors.Is(err, scim.ErrInvalidValue) {
+			fail("a long text is stored whole or refused", "%s with %d characters: %v; a store that has no room for it returns ErrInvalidValue", s.text, len(want), err)
+		}
+		return out
+	}
+	id, _ := s.head(created)
+	if got, err := s.store.Get(ctx, id, scim.GetOptions{}); err == nil && s.label(got) != want {
+		fail("a long text is stored whole or refused", "%s was given with %d characters and Get returns %d; the client was told that it is stored", s.text, len(want), len(s.label(got)))
+	}
+	return out
 }
 
 // checkUsers checks what only users have: a password that goes in and
@@ -1220,6 +1329,32 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 		return out
 	}
 
+	// A user that is active, and a request that does not say
+	if writable(typ, "active") {
+		silent := *got
+		silent.Active = scim.Bool(true)
+		if _, err := b.Users.Replace(ctx, created.ID, &silent, scim.ReplaceOptions{}); err != nil {
+			fail("replace", "%v", err)
+		}
+		silent = *got
+		silent.Active = nil
+		if _, err := b.Users.Replace(ctx, created.ID, &silent, scim.ReplaceOptions{}); err != nil && !errors.Is(err, scim.ErrInvalidValue) {
+			fail("replace", "without active: %v", err)
+		}
+		if now, err := b.Users.Get(ctx, created.ID, scim.GetOptions{}); err == nil && now != nil && now.Active != nil && !*now.Active {
+			fail("a Replace without active disables nobody", "the user was active; after a Replace with a nil Active it is not. A PUT that leaves active out arrives this way: nil is no value, and never false")
+		}
+	}
+	// Two users whose names differ only in case are one user to a filter,
+	// and to an identity provider that looks one up
+	if row := typ.Schema.Attr("userName"); row != nil {
+		other, _ := doc.Users.To(minimal(typ, 2))
+		other.UserName = strings.ToUpper(sent.UserName)
+		if _, err := b.Users.Create(ctx, other, scim.CreateOptions{}); !errors.Is(err, scim.ErrUniqueness) {
+			fail("userName is unique without case", "there is a user %q; a Create of %q returned %v, want ErrUniqueness", sent.UserName, other.UserName, err)
+		}
+	}
+
 	// Passwords
 	if row := typ.Schema.Attr("password"); row != nil && row.Mutability != scim.ReadOnly {
 		c.settle()
@@ -1245,10 +1380,10 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 			} else if !c.password(created.ID, sent.Password) {
 				fail("a Replace without a password keeps the stored one", "after a Replace with an empty password the old password no longer verifies")
 			}
-			keep.Password = "kit-new-secret"
+			keep.Password = "Kit-New-Secret-7"
 			if _, err := b.Users.Replace(ctx, created.ID, &keep, scim.ReplaceOptions{}); err != nil {
 				fail("replace", "%v", err)
-			} else if !c.password(created.ID, "kit-new-secret") {
+			} else if !c.password(created.ID, "Kit-New-Secret-7") {
 				fail("a Replace with a password sets it", "the new password does not verify")
 			}
 		}
@@ -1535,6 +1670,15 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 	} else if got := label(read()); got == "Kit Members Stale" {
 		fail("a refused change has no effect", "after a change with a stale version the group has %q", got)
 	}
+
+	// Several writers with one version
+	out = append(out, collide("Members", "ChangeMembers", read().Meta.Version, func(label, version string) (string, error) {
+		stored, err := b.Members.ChangeMembers(ctx, g.ID, scim.MemberChange{Attributes: attributes(label), ExpectedVersion: version})
+		if err != nil || stored == nil || stored.Meta == nil {
+			return "", err
+		}
+		return stored.Meta.Version, nil
+	})...)
 
 	// Attributes are a whole new state, not a change: what they lack is gone
 	if optional(groupSubject(b).typ, "externalId") {
