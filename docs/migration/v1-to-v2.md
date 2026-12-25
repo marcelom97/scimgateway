@@ -541,7 +541,7 @@ New in v2, each with an answer of its own:
 - 400 `invalidValue` when the query of the URL cannot be read, such as one with a `%` that is not escaped. A `;` in it is a character like others.
 - 400 `invalidValue` for a member whose value could not be the id of a resource: it has a control character, or a part between slashes that is `.` or `..`.
 - 400 `invalidFilter` for a comparison that the gateway cannot answer: `meta.location` with another operator than `eq` and `ne`, and the `$ref` of a member. Compare the `value` instead.
-- 403 when a page of another site makes a browser send a write whose `Content-Type` is not JSON. Clients that are no browser are not asked for a `Content-Type`.
+- 403 when a page of another site makes a browser send a `POST` whose `Content-Type` is not JSON. For everything else that writes a browser asks first, and your CORS rules decide. Clients that are no browser are not asked for a `Content-Type`.
 
 ### What a request may hold
 

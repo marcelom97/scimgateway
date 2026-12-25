@@ -679,6 +679,14 @@ func TestAPageOfAnotherSiteCannotWrite(t *testing.T) {
 			t.Errorf("%s: %d, want 403", path, got.Code)
 		}
 	}
+	// Of the other methods that write a browser always asks first
+	if got := call(gw, "DELETE", "/hr/Users/nobody", "", func(r *http.Request) {
+		r.SetBasicAuth("admin", "s3cret-pass")
+		r.Header.Set("Origin", "https://admin.example.com")
+		r.Header.Set("Sec-Fetch-Site", "same-site")
+	}); got.Code != 404 {
+		t.Errorf("DELETE from an application that may: %d, want 404", got.Code)
+	}
 	// Links from elsewhere to what can be read work
 	if got := call(gw, "GET", "/hr/ServiceProviderConfig", "", func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }); got.Code != 200 {
 		t.Errorf("GET: %d", got.Code)

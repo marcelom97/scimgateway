@@ -724,13 +724,16 @@ func (s *Server) NotFound(w http.ResponseWriter, r *http.Request) {
 	s.fail(w, r, nil, scim.Errorf(scim.ErrNotFound, "no such endpoint"))
 }
 
-// fromAnotherSite reports a write that a page of another site made a browser
+// fromAnotherSite reports a POST that a page of another site made a browser
 // send without asking first: the browser adds the credentials it has for this
 // one, such as those of Basic authentication or a client certificate. It asks
-// first (CORS) when the body is said to be JSON. Clients that are no browser
+// first (CORS) for every other method that writes, and when the body is said to be JSON. Clients that are no browser
 // send neither of the headers this goes by, and may say what they like about
 // the body, as with v1.
 func fromAnotherSite(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err == nil && (media == "application/json" || strings.HasSuffix(media, "+json")) {
 		return false
