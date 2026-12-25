@@ -474,6 +474,7 @@ err = gw.MountPerCaller("scim", scimgateway.PerCaller{
   ```
 
 - **`meta.version` in stored documents** was written by v1 plugins and never read. Do not use it as the version: keep a column or a counter and set `Meta.Version` when you load.
+- **An id belongs to one resource.** A user and a group with the same id, as two tables that each count from 1 give out, are a finding of the test kit. Do not change the ids that are stored, since identity providers keep them: give the new ones of one table a prefix, such as `g-1`.
 - **Go names that changed** (the JSON is the same): `User.PreferredLang` is `PreferredLanguage`; `Primary scim.Boolean` is `Primary bool`; `Email`, `Role` and the other five are distinct types.
 - **Custom extensions are now kept** in `User.Extensions` and `Group.Extensions`. Data that v1 dropped is not recovered; new writes keep it. Read one with `scim.Extension[T](user.Extensions, urn)`.
 - **Use `encoding/json`** for the resource types. Another encoder does not know the `embed` option and drops extensions.

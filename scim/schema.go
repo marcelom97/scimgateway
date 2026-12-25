@@ -75,15 +75,18 @@ func (u Uniqueness) String() string {
 // unique without case, and an attribute that is WriteOnly is ReturnedNever
 // too, because Returned alone decides whether clients can read it.
 type Attribute struct {
-	Name            string // as RFC 7643 spells it; matched without case
-	Type            AttrType
-	MultiValued     bool
-	Required        bool
-	CaseExact       bool
-	Mutability      Mutability
-	Returned        Returned
-	Uniqueness      Uniqueness
-	Description     string
+	Name        string // as RFC 7643 spells it; matched without case
+	Type        AttrType
+	MultiValued bool
+	Required    bool
+	CaseExact   bool
+	Mutability  Mutability
+	Returned    Returned
+	Uniqueness  Uniqueness
+	Description string
+	// CanonicalValues are what a client is told to use, in /Schemas. The
+	// gateway takes any other value too: a store that does not refuses it
+	// with ErrInvalidValue. The test kit writes the first two of them.
 	CanonicalValues []string
 	ReferenceTypes  []string
 	SubAttributes   []*Attribute // for Complex

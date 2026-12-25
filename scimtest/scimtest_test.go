@@ -543,6 +543,9 @@ func TestTheKitCatchesEveryMutant(t *testing.T) {
 		{"members: cannot read a version it did not give out", membersOf("numeric versions"), "Members/an expected version can be any text", nil},
 		{"users: compares the version, then writes, in two steps", usersOf(func(b users) users { return twoSteps[scim.User]{b, userVersion} }), "User/the version check and the write are one step", nil},
 		{"groups: compares the version, then writes, in two steps", groupsOf(func(b groups) groups { return twoSteps[scim.Group]{b, groupVersion} }), "Group/the version check and the write are one step", nil},
+		{"keeps the first e-mail address and drops the others", usersOf(func(b users) users {
+			return hooked{users: b, write: func(_ string, u *scim.User) error { u.Emails = u.Emails[:min(1, len(u.Emails))]; return nil }}
+		}), "User/a full read returns what was stored", nil},
 		{"stores a write it then refuses", usersOf(func(b users) users { return writesThenRefuses{b} }), "User/a refused write has no effect", nil},
 		{"members: Replace of the group store leaves them alone", func() scim.Backend {
 			b := sqlish.Open().For("acme")
@@ -613,6 +616,11 @@ func TestTheKitCatchesEveryMutant(t *testing.T) {
 		{"sorts a missing value to the wrong end", usersOf(func(b users) users { return putsMissingValuesFirst{b} }), "User/a declared sort is honoured", nil},
 		{"returns another order on every call", usersOf(func(b users) users { return hasNoOrder{b} }), "User/the order is the same on every call", nil},
 		{"keeps passwords and cannot show it", wipes, "User/a password can be tried", nil},
+		{"numbers users and groups from 1, each", func() scim.Backend {
+			b := scimtest.NewMemoryBackend().Backend()
+			b.Users, b.Groups = &numbered[scim.User]{Store: b.Users, id: func(u *scim.User) *string { return &u.ID }, page: inmem.List[scim.User]}, &numbered[scim.Group]{Store: b.Groups, id: func(g *scim.Group) *string { return &g.ID }, page: inmem.List[scim.Group]}
+			return b
+		}, "Group/an id is not the id of a user as well", nil},
 		{"groups: drops extension data", groupsOf(func(b groups) groups { return dropsGroupExtensions{b} }), "Group/a full read returns what was stored", nil},
 		{"a new group loses the members it came with", groupsOf(func(b groups) groups { return forgetsMembersOnCreate{b} }), "Group/create stores the members a group arrives with", nil},
 		{"skips the members and then filters on them", groupsOf(func(b groups) groups { return filtersWithoutMembers{b} }), "Group/a filter sees attributes the response leaves out", nil},
@@ -642,6 +650,53 @@ func TestTheKitCatchesEveryMutant(t *testing.T) {
 		})
 	}
 	t.Logf("%d mutants, each caught by the check that names its obligation", len(mutants))
+}
+
+// What a finding says is all that the author of a backend has to go by
+func TestFindingsSayWhatIsWrong(t *testing.T) {
+	out := func(change func(*scim.User)) func() scim.Backend {
+		return func() scim.Backend {
+			b := scimtest.NewMemoryBackend().Backend()
+			b.Users, b.Groups = hooked{users: b.Users, out: change}, nil
+			return b
+		}
+	}
+	for _, c := range []struct {
+		name, check string
+		change      func(*scim.User)
+		says        []string
+	}{
+		{"no version", "User/create sets id and meta", func(u *scim.User) { u.Meta.Version = "" }, []string{"has no meta.version"}},
+		{"a role without its type", "User/a full read returns what was stored", func(u *scim.User) {
+			for i := range u.Roles {
+				u.Roles[i].Type = ""
+			}
+		}, []string{"attribute roles", `"type":"kit roles.type 1"`, `returns [{"display":"kit roles.display 1","primary":true,"value":"kit roles.value 1"}]`}},
+	} {
+		var details []string
+		for _, f := range scimtest.Check(out(c.change)) {
+			if f.Check == c.check {
+				details = append(details, f.Detail)
+			}
+		}
+		all := strings.Join(details, "\n")
+		for _, want := range c.says {
+			if !strings.Contains(all, want) {
+				t.Errorf("%s: no finding says %q: %s", c.name, want, all)
+			}
+		}
+	}
+	// The hint about columns and types comes once, not with each attribute
+	findings := scimtest.Check(out(func(u *scim.User) {
+		*u = scim.User{ID: u.ID, Meta: u.Meta, UserName: u.UserName, DisplayName: u.DisplayName, Password: u.Password}
+	}))
+	hints := 0
+	for _, f := range findings {
+		hints += strings.Count(f.Detail, "DropUnregistered")
+	}
+	if hints != 1 || len(findings) < 10 {
+		t.Errorf("%d findings, %d of them with the hint, want it once", len(findings), hints)
+	}
 }
 
 // A backend that is honest about what it does not store passes. The first
@@ -891,6 +946,118 @@ func (s hashed[T]) List(ctx context.Context, q scim.Query) (scim.Page[T], error)
 	return page, err
 }
 
+// numbered gives out the ids of a sequence of its own, as a table with a
+// serial column does
+type numbered[T any] struct {
+	scim.Store[T]
+	id   func(*T) *string
+	page func([]*T, scim.Query) (scim.Page[T], error)
+
+	mu  sync.Mutex
+	ids []string // the store's own, in the order of creation
+}
+
+func (n *numbered[T]) inner(id string) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if i, err := strconv.Atoi(id); err == nil && i >= 1 && i <= len(n.ids) {
+		return n.ids[i-1]
+	}
+	return id
+}
+
+func (n *numbered[T]) outer(r *T, err error) (*T, error) {
+	if r != nil {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		*n.id(r) = strconv.Itoa(slices.Index(n.ids, *n.id(r)) + 1)
+	}
+	return r, err
+}
+
+func (n *numbered[T]) Create(ctx context.Context, r *T) (*T, error) {
+	created, err := n.Store.Create(ctx, r)
+	if err == nil {
+		n.mu.Lock()
+		n.ids = append(n.ids, *n.id(created))
+		n.mu.Unlock()
+	}
+	return n.outer(created, err)
+}
+
+func (n *numbered[T]) Get(ctx context.Context, id string, o scim.GetOptions) (*T, error) {
+	return n.outer(n.Store.Get(ctx, n.inner(id), o))
+}
+
+func (n *numbered[T]) Replace(ctx context.Context, id string, r *T, o scim.ReplaceOptions) (*T, error) {
+	return n.outer(n.Store.Replace(ctx, n.inner(id), r, o))
+}
+
+func (n *numbered[T]) Delete(ctx context.Context, id string, o scim.DeleteOptions) error {
+	return n.Store.Delete(ctx, n.inner(id), o)
+}
+
+func (n *numbered[T]) List(ctx context.Context, q scim.Query) (scim.Page[T], error) {
+	all, err := n.Store.List(ctx, scim.Query{StartIndex: 1, Count: 1000})
+	if err != nil {
+		return all, err
+	}
+	for _, r := range all.Resources {
+		_, _ = n.outer(r, nil)
+	}
+	return n.page(all.Resources, q)
+}
+
+// allKnown is the foreign key of a table of members
+func allKnown(ctx context.Context, members []scim.MemberRef, u users) error {
+	for _, m := range members {
+		if _, err := u.Get(ctx, m.Value, scim.GetOptions{}); err != nil {
+			return scim.Errorf(scim.ErrInvalidValue, "no user has the id %q", m.Value)
+		}
+	}
+	return nil
+}
+
+// knownMembers refuses a group with a member who is no user
+type knownMembers struct {
+	groups
+	users users
+}
+
+func (g knownMembers) Create(ctx context.Context, r *scim.Group) (*scim.Group, error) {
+	if err := allKnown(ctx, r.Members, g.users); err != nil {
+		return nil, err
+	}
+	return g.groups.Create(ctx, r)
+}
+
+func (g knownMembers) Replace(ctx context.Context, id string, r *scim.Group, o scim.ReplaceOptions) (*scim.Group, error) {
+	if _, err := g.Get(ctx, id, scim.GetOptions{}); err != nil {
+		return nil, err
+	}
+	if err := allKnown(ctx, r.Members, g.users); err != nil {
+		return nil, err
+	}
+	return g.groups.Replace(ctx, id, r, o)
+}
+
+type knownMemberStore struct {
+	scim.MemberStore
+	users users
+}
+
+func (m knownMemberStore) ChangeMembers(ctx context.Context, id string, c scim.MemberChange) (*scim.Group, error) {
+	err := allKnown(ctx, c.Add, m.users)
+	if err != nil { // a missing group and a stale version are noticed first
+		c.Add = nil
+		if _, first := m.MemberStore.ChangeMembers(ctx, id, scim.MemberChange{ExpectedVersion: c.ExpectedVersion}); first != nil {
+			return nil, first
+		}
+		return nil, err
+	}
+	return m.MemberStore.ChangeMembers(ctx, id, c)
+}
+
 // needsExternalID refuses a group without one, as its GroupType says
 type needsExternalID struct{ scim.MemberStore }
 
@@ -1039,6 +1206,24 @@ func TestTheKitPassesCorrectBackends(t *testing.T) {
 			}
 			if _, err := b.Get(context.Background(), e.Manager.Value, scim.GetOptions{}); err != nil {
 				return scim.Errorf(scim.ErrInvalidValue, "no such manager")
+			}
+			return nil
+		}}
+	})
+	backends["members are a foreign key"] = func() scim.Backend {
+		b := scimtest.NewMemoryBackend().Backend()
+		b.Groups = knownMembers{b.Groups, b.Users}
+		return b
+	}
+	backends["members are a foreign key, with a member store"] = func() scim.Backend {
+		b := sqlish.Open().For("acme")
+		b.Groups, b.Members = knownMembers{b.Groups, b.Users}, knownMemberStore{b.Members, b.Users}
+		return b
+	}
+	backends["one e-mail address, and a second is refused"] = usersOf(nil, func(b users) users {
+		return hooked{users: b, write: func(_ string, u *scim.User) error {
+			if len(u.Emails) > 1 {
+				return scim.Errorf(scim.ErrInvalidValue, "one e-mail address at most")
 			}
 			return nil
 		}}

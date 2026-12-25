@@ -20,11 +20,14 @@ import (
 //
 // # Who sets what
 //
-// The store sets id, meta.created, meta.lastModified and meta.version. It
-// may set a user's groups, which are read-only for clients; without them a
-// client reads memberships from the groups. The gateway sets schemas, meta.resourceType,
-// meta.location and every $ref, and has already removed what the client may
-// not write and what the store's schema does not hold.
+// The store sets id, meta.created, meta.lastModified and meta.version. An
+// id belongs to one resource of the backend: a user and a group never have
+// the same one (RFC 7643, section 3.1), so two tables that count from 1 need
+// a prefix for one of them. The store may set a user's groups, which are
+// read-only for clients; without them a client reads memberships from the
+// groups. The gateway sets schemas, meta.resourceType, meta.location and
+// every $ref, and has already removed what the client may not write and what
+// the store's schema does not hold.
 //
 // # Passwords
 //
@@ -146,6 +149,12 @@ type Store[T any] interface {
 	// meta.created, meta.lastModified and meta.version. A value that breaks
 	// a uniqueness rule is ErrUniqueness. A group is stored with the
 	// members it arrives with, member store or not.
+	//
+	// A value that the store does not take is ErrInvalidValue, here and in
+	// every other write: a second e-mail address where there is room for
+	// one, or a member or a manager that it does not know. A store never
+	// leaves such a value out and reports success. What it never keeps is
+	// not in its type: see [Backend].
 	Create(ctx context.Context, r *T) (*T, error)
 
 	// Replace stores r as the whole new state of the resource with this id

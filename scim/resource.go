@@ -56,7 +56,10 @@ type User struct {
 	PreferredLanguage string   `json:"preferredLanguage,omitempty"`
 	Locale            string   `json:"locale,omitempty"`
 	Timezone          string   `json:"timezone,omitempty"`
-	Active            *bool    `json:"active,omitempty"`
+	// Active is true when a client creates a user without saying: the
+	// gateway sets it. In Replace it is nil when a PUT leaves it out, and
+	// the store decides what that means: do not read through the pointer.
+	Active *bool `json:"active,omitempty"`
 	// Password is write-only, and travels one way: from a request to the
 	// store. In Create and Replace a non-empty Password is new clear text
 	// and an empty one means "keep what is stored".

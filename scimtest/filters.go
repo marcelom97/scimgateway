@@ -37,7 +37,7 @@ func checkFilters[T inmem.Resource](c *config, s subject[T]) []Finding {
 	// A store may have rules of its own, and refuse what stands before the
 	// last in a row
 	for _, choices := range [][]doc.Doc{
-		{twoValues(s.typ, first, s.full(4))},
+		{twoValues(s.typ, first, s.full(4)), first},
 		{withoutTypes(s.typ, otherCase(s.typ, second)), otherCase(s.typ, second), withoutTypes(s.typ, second), second},
 		{bare(3)},
 		{emptyLists(s.typ, bare(5)), bare(5)},
