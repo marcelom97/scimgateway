@@ -13,6 +13,7 @@ import (
 	"github.com/marcelom97/scimgateway/v2/internal/patch"
 	"github.com/marcelom97/scimgateway/v2/internal/scimerr"
 	"github.com/marcelom97/scimgateway/v2/internal/service"
+	"github.com/marcelom97/scimgateway/v2/internal/sqlish"
 	"github.com/marcelom97/scimgateway/v2/scim"
 	"github.com/marcelom97/scimgateway/v2/scimtest"
 )
@@ -725,5 +726,63 @@ func TestALostRaceDoesNotCountAsWork(t *testing.T) {
 	}
 	if _, err := svc.Patch(ctx, k, g.ID, ops(3), service.Precondition{}); err != nil {
 		t.Errorf("3 in a request of their own: %v", err)
+	}
+}
+
+// keepsWhatItIsGiven changes the lists of a change, which are its own by
+// contract, and loses the first race
+type keepsWhatItIsGiven struct {
+	scim.MemberStore
+	seen []string
+}
+
+func (m *keepsWhatItIsGiven) ChangeMembers(ctx context.Context, id string, c scim.MemberChange) (*scim.Group, error) {
+	m.seen = append(m.seen, fmt.Sprint(c.Add, c.Remove))
+	first := len(m.seen) == 1
+	var out *scim.Group
+	err := error(scim.ErrVersionMismatch)
+	if !first {
+		out, err = m.MemberStore.ChangeMembers(ctx, id, c)
+	}
+	for i := range c.Add {
+		c.Add[i].Value = "changed by the store"
+	}
+	for i := range c.Remove {
+		c.Remove[i] = "changed by the store"
+	}
+	return out, err
+}
+
+func TestAMemberStoreMayKeepWhatItIsGiven(t *testing.T) {
+	for name, send := range map[string]func(*service.Service, *service.Kind, string) (service.Result, error){
+		"PATCH of members and a name": func(svc *service.Service, k *service.Kind, id string) (service.Result, error) {
+			ops, err := svc.DecodePatch(k, []byte(`{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"add","path":"members","value":[{"value":"a"}]},{"op":"remove","path":"members[value eq \"b\"]"},{"op":"replace","path":"displayName","value":"New"}]}`))
+			if err != nil {
+				return service.Result{}, err
+			}
+			return svc.Patch(context.Background(), k, id, ops, service.Precondition{})
+		},
+		"PUT": func(svc *service.Service, k *service.Kind, id string) (service.Result, error) {
+			return svc.Replace(context.Background(), k, id, map[string]any{"displayName": "New", "members": []any{map[string]any{"value": "a"}}}, service.Precondition{})
+		},
+	} {
+		b := sqlish.Open().For("acme")
+		store := &keepsWhatItIsGiven{MemberStore: b.Members}
+		var k *service.Kind
+		for _, kind := range service.Kinds(scim.Backend{Groups: b.Groups, Members: store}, "test") {
+			k = kind
+		}
+		svc := service.New(service.Options{})
+		id := newGroup(t, svc, k)
+		res, err := send(svc, k, id)
+		if err != nil || len(store.seen) != 2 || store.seen[0] != store.seen[1] {
+			t.Errorf("%s: %v; the store was given %q", name, err, store.seen)
+		}
+		if members := membersOf(t, b.Groups, id); len(members) != 1 || !members["a"] {
+			t.Errorf("%s: the group has %v", name, members)
+		}
+		if text := fmt.Sprint(res.Doc["members"]); strings.Contains(text, "changed") {
+			t.Errorf("%s answers with %s", name, text)
+		}
 	}
 }

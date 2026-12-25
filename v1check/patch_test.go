@@ -147,6 +147,19 @@ var patchRules = map[string]func(c change) bool{
 		text, isText := sent["manager"].(string)
 		return c.bothOK() && isText && two["value"] == text
 	},
+	"a manager in a list of one is that manager": func(c change) bool {
+		got, _ := c.v2.body[enterprise].(map[string]any)
+		one, _ := got["manager"].(map[string]any)
+		var sent []any
+		_ = json.Unmarshal([]byte(c.value), &sent)
+		if len(sent) != 1 || !c.v2.ok() || !c.under(enterprise+":manager") {
+			return false
+		}
+		if obj, isObject := sent[0].(map[string]any); isObject {
+			return obj["value"] == one["value"]
+		}
+		return sent[0] == one["value"]
+	},
 	"a number for an extension attribute is stored as text": func(c change) bool {
 		return c.bothOK() && c.value == "5" && strings.HasPrefix(c.path, enterprise+":") && strings.ReplaceAll(c.v1.String(), `:5`, `:"5"`) == c.v2.String()
 	},

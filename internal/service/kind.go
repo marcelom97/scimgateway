@@ -54,8 +54,9 @@ type Page struct {
 //
 //   - converts it at once, copying, so the engine holds no memory a store
 //     may still write to;
-//   - refuses a nil resource without an error, and a version that cannot be
-//     an ETag: both are bugs of the store, answered 500, never 404;
+//   - refuses a nil resource without an error, one without an id, and a
+//     version that cannot be an ETag: bugs of the store, answered 500, never
+//     404;
 //   - removes what is never returned (the User codec has already left the
 //     password out; this covers what a schema table adds);
 //   - derives schemas, which the gateway owns.
@@ -88,6 +89,9 @@ func (e erased[T]) in(v *T, err error) (doc.Doc, error) {
 func boundary(d doc.Doc, t *scim.ResourceType) (doc.Doc, error) {
 	if version := d.Version(); !validVersion(version) {
 		return nil, scimerr.Contract("the %s store returned meta.version %q: a version is visible ASCII without quotes, commas or spaces (an upstream ETag goes in without its W/ and quotes)", t.Name, version)
+	}
+	if d.ID() == "" {
+		return nil, scimerr.Contract("the %s store returned a resource without an id", t.Name)
 	}
 	schema.StripNever(d, t)
 	schema.SetSchemas(d, t)

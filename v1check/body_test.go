@@ -69,6 +69,19 @@ var bodyRules = map[string]func(body string, v1, v2 outcome) bool{
 		}
 		return v1.ok() && v2.ok() && members != nil && equalWithout("", v1, v2)
 	},
+	// RFC 7643 section 2.4
+	"of two primary values the last is primary": func(body string, v1, v2 outcome) bool {
+		one, two := primaries(v1.body["emails"]), primaries(v2.body["emails"])
+		return v1.ok() && v2.ok() && len(one) == 2 && slices.Equal(one[1:], two) && reflect.DeepEqual(without(v1.body, "primary"), without(v2.body, "primary"))
+	},
+	"a member is named once": func(body string, v1, v2 outcome) bool {
+		one, _ := v1.body["members"].([]any)
+		two, _ := v2.body["members"].([]any)
+		return v1.ok() && v2.ok() && len(one) == 2 && len(two) == 1 && one[0].(map[string]any)["value"] == two[0].(map[string]any)["value"]
+	},
+	"a member needs a value": func(body string, v1, v2 outcome) bool {
+		return v1.ok() && v2.refused("invalidValue") && containsAny(body, `"members":[{"value":""}]`, `"members":[{"display":"only"}]`)
+	},
 	// RFC 7644 section 3.5.2.2
 	"removing a required attribute is mutability": func(_ string, v1, v2 outcome) bool {
 		return v1.refused("invalidValue") && v2.refused("mutability")
@@ -114,7 +127,7 @@ func TestBodiesAsV1(t *testing.T) {
 	add("POST", "/Users", users...)
 	add("PUT", "/Users/{user}", users...)
 	add("POST", "/Groups", `{}`, `{"displayName":""}`, `{"displayName":"g"}`, `{"displayName":"g","members":null}`, `{"displayName":"g","members":[]}`, `{"displayName":"g","members":["x"]}`, `{"displayName":"g","members":[{}]}`,
-		`{"displayName":"g","members":[{"value":""}]}`, `{"displayName":"g","members":[{"value":"x"},{"value":"x"}]}`, `{"displayName":"g","members":[{"value":5}]}`, `{"displayName":"g","members":{"value":"x"}}`, `{"displayName":"g","members":[{"display":"only"}]}`, `{"displayName":5}`)
+		`{"displayName":"g","members":[{"value":""}]}`, `{"displayName":"g","members":[{"value":"x"}]}`, `{"displayName":"g","members":[{"value":"x"},{"value":"x"}]}`, `{"displayName":"g","members":[{"value":5}]}`, `{"displayName":"g","members":{"value":"x"}}`, `{"displayName":"g","members":[{"display":"only"}]}`, `{"displayName":5}`)
 	add("PATCH", "/Users/{user}", ``, `null`, `[]`, `{}`, `{"Operations":[]}`, `{"Operations":[{"op":"replace","path":"title","value":"t"}]}`, `{"schemas":[],"Operations":[{"op":"replace","path":"title","value":"t"}]}`,
 		`{"schemas":["urn:x"],"Operations":[{"op":"replace","path":"title","value":"t"}]}`, patchHead+`[]}`, patchHead+`null}`, patchHead+`{}}`, patchHead+`[null]}`, patchHead+`[{}]}`, patchHead+`[{"op":""}]}`, patchHead+`[{"op":"move","path":"title"}]}`,
 		patchHead+`[{"op":5,"path":"title"}]}`, patchHead+`[{"op":"REPLACE","path":"title","value":"t"}]}`, patchHead+`[{"op":"replace","path":5,"value":"t"}]}`, patchHead+`[{"op":"replace","path":"","value":{"title":"t"}}]}`, patchHead+`[{"op":"replace","path":null,"value":{"title":"t"}}]}`,

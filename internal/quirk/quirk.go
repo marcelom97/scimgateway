@@ -48,7 +48,7 @@ const (
 	// no value creates the value from the filter's equalities. Entra ID:
 	// microsoft-entra/user-patch-multivalued-and-name.json
 	ReplaceCreatesTarget
-	// ValueForComplex: a plain string where a single-valued complex
+	// ValueForComplex: a plain string, or a list of one, where a single-valued complex
 	// attribute with a value sub-attribute is expected is read as that
 	// value: "manager": "<id>". Entra ID, as server projects report it
 	ValueForComplex
@@ -56,6 +56,11 @@ const (
 	// text: "employeeNumber": 701984. For a core attribute it is an error, as
 	// it was in v1.
 	NumberAsText
+	// ExtensionWithoutURN: the path of a PATCH, or a key in its value, that
+	// is no core attribute names the attribute of the one extension that has
+	// it: "path": "manager". Example 5 of Microsoft's tutorial for SCIM and
+	// Entra ID
+	ExtensionWithoutURN
 
 	// Tolerant is the default: every switch
 	Tolerant Set = 1<<iota - 1

@@ -27,7 +27,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Doc is one resource.
@@ -138,9 +141,38 @@ func Empty(v any) bool {
 	return false
 }
 
+// IsID reports whether text can be the id of a resource: what a client can
+// put into a URL and a store may put into one of its own, or into a file
+// name. A part between slashes that is "." or ".." would name something
+// else there.
+func IsID(text string) bool {
+	return text != "" && utf8.ValidString(text) && !strings.ContainsFunc(text, unicode.IsControl) &&
+		!slices.ContainsFunc(strings.Split(text, "/"), func(part string) bool { return part == "." || part == ".." })
+}
+
+// Unchanged reports whether a resource is what it was. It is Equal, but for
+// a text that is empty, and an object that holds nothing else: they are no
+// value, as they are none in the typed structs a store is given.
+func Unchanged(a, b Doc) bool { return equal(a, b, true) }
+
+// blank reports whether a value is none to Unchanged
+func blank(v any) bool {
+	if obj, ok := v.(map[string]any); ok {
+		for _, inside := range obj {
+			if !blank(inside) {
+				return false
+			}
+		}
+		return true
+	}
+	return v == nil || v == ""
+}
+
 // Equal compares two values of the data model. Raw extension data compares
 // by its bytes first and by its content otherwise.
-func Equal(a, b any) bool {
+func Equal(a, b any) bool { return equal(a, b, false) }
+
+func equal(a, b any, blanks bool) bool {
 	if d, ok := a.(Doc); ok {
 		a = map[string]any(d)
 	}
@@ -163,12 +195,16 @@ func Equal(a, b any) bool {
 	switch x := a.(type) {
 	case map[string]any:
 		y, ok := b.(map[string]any)
-		if !ok || len(x) != len(y) {
+		if !ok || !blanks && len(x) != len(y) {
 			return false
 		}
 		for k, v := range x {
-			w, has := y[k]
-			if !has || !Equal(v, w) {
+			if w, has := y[k]; has && !equal(v, w, blanks) || !has && !(blanks && blank(v)) {
+				return false
+			}
+		}
+		for k, w := range y {
+			if _, has := x[k]; !has && !(blanks && blank(w)) {
 				return false
 			}
 		}
@@ -179,7 +215,7 @@ func Equal(a, b any) bool {
 			return false
 		}
 		for i := range x {
-			if !Equal(x[i], y[i]) {
+			if !equal(x[i], y[i], blanks) {
 				return false
 			}
 		}

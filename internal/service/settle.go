@@ -94,7 +94,11 @@ func keep(rows []*scim.Attribute, stored, next map[string]any, prefix string) er
 				return scim.Errorf(scimerr.ErrMutability, "attribute %s%s cannot be changed once it is set", prefix, a.Name)
 			}
 			next[a.Name] = was
-		case sentIt && a.Type == scim.Complex && kept(a.SubAttributes):
+		case !sentIt && a.MultiValued:
+		case a.Type == scim.Complex && kept(a.SubAttributes):
+			if !sentIt { // what is the server's in it stays, as it does when the object is sent without it
+				value = map[string]any{}
+			}
 			merged, err := keepInside(a, was, value, prefix+a.Name+".")
 			if err != nil {
 				return err

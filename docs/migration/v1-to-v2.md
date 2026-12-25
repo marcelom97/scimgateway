@@ -536,6 +536,8 @@ New in v2, each with an answer of its own:
 - 413 when a body has more than `Limits.MaxBodyValues` values (500,000; a body of members reaches `MaxBodyBytes` first), or when the operations of one PATCH, or of one bulk request, look at stored values more than `Limits.MaxPatchComparisons` times (50 million). Members that are removed by value are read once, however many operations name them.
 - 400 `invalidFilter` when a filter in the path of a PATCH is beyond `Limits.MaxFilterBytes`, `MaxFilterDepth` or `MaxFilterComparisons`, as for any other filter.
 - 400 `invalidValue` when the query of the URL cannot be read, such as one with a `%` that is not escaped. A `;` in it is a character like others.
+- 400 `invalidValue` for a member whose value could not be the id of a resource: it has a control character, or a part between slashes that is `.` or `..`.
+- 400 `invalidFilter` for a comparison that the gateway cannot answer: `meta.location` with another operator than `eq` and `ne`, and the `$ref` of a member. Compare the `value` instead.
 - 403 when a page of another site makes a browser send a write whose `Content-Type` is not JSON. Clients that are no browser are not asked for a `Content-Type`.
 
 ### What a request may hold
@@ -549,11 +551,15 @@ New in v2, each with an answer of its own:
 | *a boolean for department* | Stored | 400: *a value of an extension is checked against the schema* |
 | *a member the enterprise schema does not have* | Kept | Dropped, and in a PATCH *a part of a manager no schema describes is dropped* |
 | A string for `manager` in a PATCH | Stored as it is | *a manager given as text is its value* |
+| `[{"value": "<id>"}]` for `manager`, as Microsoft's tutorial has it | Stored as a list | *a manager in a list of one is that manager* |
+| `manager` or `department` as the path of a PATCH, without the URN | 400 | The attribute of the one extension that has it |
 | `id`, `meta`, `groups` or `schemas` with a value of the wrong type | 400 | *a read-only attribute is ignored whatever it holds* |
 | An empty name, list or entry | Kept empty, or refused | *an empty object, array or null is no value* |
 | `schemas` in a response | What the client sent | *schemas says what the resource holds* |
 | *$ref of a member* | Absent | *a member has a $ref* |
-| A member without a value in a PATCH of a group | Stored | 400 `invalidValue` |
+| A member without a value | Stored | 400 `invalidValue`: *a member needs a value* |
+| One member twice in a request | Stored twice | *a member is named once* |
+| Two values with `"primary": true` in a POST or a PUT | Both are primary | *of two primary values the last is primary* |
 | A wrong JSON type | 400 `invalidSyntax` | *a value of the wrong type is invalidValue* |
 | A PatchOp or a bulk request that is not one | 400 `invalidValue` | *a message that is not one is invalidSyntax* |
 | An id with `..` between escaped slashes, `/Users/..%2Fkeys` | Your plugin is asked | 404 |

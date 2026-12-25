@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/marcelom97/scimgateway/v2/internal/doc"
 	"github.com/marcelom97/scimgateway/v2/internal/patch"
@@ -206,13 +204,11 @@ func DecodeBody(data []byte) (map[string]any, error) {
 // away from another resource.
 func ParseID(segment string) (string, error) {
 	id, err := url.PathUnescape(segment)
-	if err != nil || strings.Contains(segment, "/") || slices.ContainsFunc(strings.Split(id, "/"), isDots) || !utf8.ValidString(id) || strings.ContainsFunc(id, unicode.IsControl) {
+	if err != nil || strings.Contains(segment, "/") || id != "" && !doc.IsID(id) {
 		return "", scim.Errorf(scim.ErrNotFound, "no such resource")
 	}
 	return id, nil
 }
-
-func isDots(segment string) bool { return segment == "." || segment == ".." }
 
 // Get returns one resource.
 func (s *Service) Get(ctx context.Context, k *Kind, id string, want scim.Projection) (Result, error) {
@@ -297,6 +293,9 @@ func (s *Service) List(ctx context.Context, k *Kind, r ListRequest) (ListResult,
 		q.Sort = nil // every resource ties: the default order
 	}
 	out := ListResult{StartIndex: q.StartIndex}
+	if err := answerable(q.Filter, k.Type); err != nil {
+		return ListResult{}, err
+	}
 	folded, always, never := foldOwned(q.Filter, k.Type, r.Location)
 	switch {
 	case never:
@@ -410,7 +409,7 @@ func (s *Service) PatchWithin(ctx context.Context, work *patch.Work, k *Kind, id
 		// Members only, named by value: one call, no read, no queue. The
 		// change is idempotent and commutes with other such changes, so it
 		// needs no version of its own and there is nothing to retry.
-		change := m.Change
+		change := copied(m.Change)
 		change.ExpectedVersion = version
 		g, err := k.Members.ChangeMembers(ctx, id, change)
 		if pre.Any && scimerr.Is(err, scim.ErrNotFound) {
@@ -430,7 +429,7 @@ func (s *Service) PatchWithin(ctx context.Context, work *patch.Work, k *Kind, id
 		attributes, rest := false, apply(m.Rest)
 		return noBody(s.update(ctx, k, id, pre, withoutMembers, true, func(cur doc.Doc) (doc.Doc, error) {
 			next, err := rest(cur)
-			attributes = err == nil && !doc.Equal(cur, next)
+			attributes = err == nil && !doc.Unchanged(cur, next)
 			return next, err
 		}, func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error) {
 			return s.changeMembers(k, id, m.Change, attributes)(ctx, next, expected)
@@ -463,11 +462,18 @@ func (s *Service) memberResult(k *Kind, g *scim.Group) (doc.Doc, error) {
 	return d, nil
 }
 
+// copied is a change with lists of its own. A store may keep what it is
+// given, and change it; the next round, and the response, need it unchanged.
+func copied(c scim.MemberChange) scim.MemberChange {
+	c.Add, c.Remove = slices.Clone(c.Add), slices.Clone(c.Remove)
+	return c
+}
+
 // changeMembers returns the write step of a read-modify-write that ends in
 // the member store
 func (s *Service) changeMembers(k *Kind, id string, change scim.MemberChange, withAttributes bool) func(context.Context, doc.Doc, string) (doc.Doc, error) {
 	return func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error) {
-		c := change
+		c := copied(change)
 		c.ExpectedVersion = expected
 		if withAttributes {
 			g, err := doc.Groups.To(next)
@@ -507,14 +513,7 @@ func (s *Service) Replace(ctx context.Context, k *Kind, id string, body map[stri
 	// One atomic call sets the attributes and the whole member list. The
 	// response is what the store returned plus the members the request set:
 	// a PUT answers with the resource, and nothing is read back for it.
-	var members []scim.MemberRef
-	named := map[string]bool{}
-	for _, m := range doc.ListToMembers(sent["members"]) { // each once, as a store keeps them
-		if !named[m.Value] {
-			named[m.Value] = true
-			members = append(members, m)
-		}
-	}
+	members := doc.ListToMembers(sent["members"])
 	res, err := s.update(ctx, k, id, pre, scim.Except("members"), true, merge, s.changeMembers(k, id, scim.MemberChange{ReplaceAll: true, Add: members}, true))
 	if err == nil && len(members) > 0 {
 		res.Doc["members"] = doc.MembersToList(members)
@@ -597,7 +596,7 @@ func (s *Service) update(
 		if err != nil {
 			return Result{}, err
 		}
-		if !always && doc.Equal(cur, next) {
+		if !always && doc.Unchanged(cur, next) {
 			return Result{Doc: cur, Version: version, Attempts: attempt}, nil
 		}
 		s.notice(ctx, k, next)

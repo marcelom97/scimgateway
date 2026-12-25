@@ -17,6 +17,47 @@ func undescribed(p scim.AttrPath) bool {
 	return p.Schema == "" && p.Name != "" && !p.Untyped && (!p.Attr.Known || p.Sub != "" && !p.SubAttr.Known)
 }
 
+// stampedRef reports whether a path is the $ref of a value of a list, which
+// the gateway makes from the value in each response. If so it returns the
+// path of that value.
+func stampedRef(p scim.AttrPath, t *scim.ResourceType) (value scim.AttrPath, ok bool) {
+	row, _, known := t.Lookup(p.Schema, p.Name, "")
+	if p.Schema != "" || !strings.EqualFold(p.Sub, "$ref") || !known || !row.MultiValued || row.Sub("value") == nil {
+		return p, false
+	}
+	p.Sub, p.SubAttr = "value", row.Sub("value").Info()
+	return p, true
+}
+
+// answerable refuses the conditions on what the gateway sets that neither
+// foldOwned nor a store can answer. To find nobody would be a wrong answer.
+func answerable(f scim.Filter, t *scim.ResourceType) error {
+	both := func(a, b scim.Filter) error {
+		if err := answerable(a, t); err != nil {
+			return err
+		}
+		return answerable(b, t)
+	}
+	switch x := f.(type) {
+	case scim.And:
+		return both(x.Left, x.Right)
+	case scim.Or:
+		return both(x.Left, x.Right)
+	case scim.Not:
+		return answerable(x.Term, t)
+	case scim.ValuePath:
+		return both(x.Where, x.Then)
+	case scim.Compare:
+		if _, made := stampedRef(x.Path, t); made {
+			return scim.Errorf(scim.ErrInvalidFilter, "%s cannot be compared; compare the value beside it", x.Path)
+		}
+		if x.Path.Schema == "" && strings.EqualFold(x.Path.Name, "meta") && strings.EqualFold(x.Path.Sub, "location") && x.Op != scim.OpEq && x.Op != scim.OpNe {
+			return scim.Errorf(scim.ErrInvalidFilter, "meta.location can be compared with eq and ne")
+		}
+	}
+	return nil
+}
+
 // foldOwned answers the parts of a filter that are about attributes the
 // gateway sets and a store does not keep: meta.resourceType, schemas and
 // meta.location. A store answers every filter exactly, so these must not
@@ -30,7 +71,9 @@ func undescribed(p scim.AttrPath) bool {
 //     has data for. A condition the core URN meets is true; one that
 //     extension URNs meet means "has data for one of these", which the store
 //     can answer. An extension nobody registered is only found by eq.
-//   - meta.location eq <url> names one id.
+//   - meta.location eq <url> names one id. The other operators, but for ne,
+//     are refused before; see answerable.
+//   - The $ref of a member is there when its value is.
 //   - meta.version is compared with what the store keeps, which is what
 //     stands between the quotes of the ETag that a client was shown.
 //   - An attribute no schema describes has no value: the condition is what
@@ -114,6 +157,9 @@ func foldOwned(f scim.Filter, t *scim.ResourceType, location string) (rest scim.
 		if owned(x.Path) != "" {
 			return constant(true)
 		}
+		if value, made := stampedRef(x.Path, t); made {
+			return scim.Present{Path: value}, false, false
+		}
 		if undescribed(x.Path) {
 			return constant(eval.Match(x, doc.Doc{}))
 		}
@@ -158,6 +204,9 @@ func foldOwned(f scim.Filter, t *scim.ResourceType, location string) (rest scim.
 			}
 			return has, false, has == nil
 		case "location":
+			if x.Op == scim.OpNe {
+				return foldOwned(scim.Not{Term: scim.Compare{Path: x.Path, Op: scim.OpEq, Value: x.Value}}, t, location)
+			}
 			id, err := ParseID(strings.TrimPrefix(value, location))
 			if !isString || x.Op != scim.OpEq || !strings.HasPrefix(value, location) || err != nil || id == "" {
 				return constant(false)
@@ -196,6 +245,14 @@ func text(op scim.Op, have, want string) bool {
 		return strings.HasPrefix(have, want)
 	case scim.OpEw:
 		return strings.HasSuffix(have, want)
+	case scim.OpGt:
+		return have > want
+	case scim.OpGe:
+		return have >= want
+	case scim.OpLt:
+		return have < want
+	case scim.OpLe:
+		return have <= want
 	}
 	return false
 }

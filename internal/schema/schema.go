@@ -93,6 +93,9 @@ func Normalize(body map[string]any, o Options) (doc.Doc, error) {
 			continue
 		}
 		val, err := o.Value(attr, v, attr.Name)
+		if list, isList := val.([]any); err == nil && isList && attr.Sub("$ref") != nil {
+			val, err = References(attr, list)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -176,6 +179,33 @@ func (o Options) attrs(obj map[string]any, rows []*scim.Attribute, prefix string
 	return out, nil
 }
 
+// References checks a list that refers to resources, such as the members of a
+// group, and returns it with each of them once: what refers to one resource
+// is one value, whatever else is said about it. The first stays.
+func References(row *scim.Attribute, list []any) ([]any, error) {
+	id := row.Sub("value")
+	seen := make(map[string]bool, len(list))
+	out := make([]any, 0, len(list))
+	for _, e := range list {
+		obj, _ := e.(map[string]any)
+		value, _ := obj["value"].(string)
+		switch {
+		case value == "":
+			return nil, invalid("a value of %s needs a value: the id of a resource", row.Name)
+		case !doc.IsID(value):
+			return nil, invalid("%q in %s cannot be the id of a resource", value, row.Name)
+		}
+		if id != nil && !id.CaseExact {
+			value = strings.ToLower(value)
+		}
+		if !seen[value] {
+			seen[value] = true
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
 // Value checks one attribute value against its row and returns it in the
 // form the document holds
 func (o Options) Value(row *scim.Attribute, v any, path string) (any, error) {
@@ -187,14 +217,20 @@ func (o Options) Value(row *scim.Attribute, v any, path string) (any, error) {
 		return nil, invalid("%s must be an array", path)
 	}
 	out := make([]any, 0, len(list))
+	var primary map[string]any // the last that says so: at most one is (RFC 7643 section 2.4)
 	for _, e := range list {
 		val, err := o.single(row, e, path)
 		if err != nil {
 			return nil, err
 		}
-		if !doc.Empty(val) {
-			out = append(out, val)
+		if doc.Empty(val) {
+			continue
 		}
+		if obj, _ := val.(map[string]any); obj["primary"] == true {
+			delete(primary, "primary")
+			primary = obj
+		}
+		out = append(out, val)
 	}
 	return out, nil
 }
@@ -202,8 +238,13 @@ func (o Options) Value(row *scim.Attribute, v any, path string) (any, error) {
 func (o Options) single(row *scim.Attribute, v any, path string) (any, error) {
 	switch row.Type {
 	case scim.Complex:
-		if s, isString := v.(string); isString && !row.MultiValued && row.Sub("value") != nil && o.Quirks.Has(quirk.ValueForComplex) {
-			v = map[string]any{"value": s} // "manager": "<id>", as v1 stored it
+		if !row.MultiValued && row.Sub("value") != nil && o.Quirks.Has(quirk.ValueForComplex) {
+			if list, isList := v.([]any); isList && len(list) == 1 {
+				v = list[0] // "manager": [{"value": "<id>"}]
+			}
+			if s, isString := v.(string); isString {
+				v = map[string]any{"value": s} // "manager": "<id>", as v1 stored it
+			}
 		}
 		obj, ok := v.(map[string]any)
 		if !ok {

@@ -17,6 +17,15 @@ const assetURN = "urn:acme:params:scim:schemas:extension:asset:2.0:Device"
 const storedAsset = `{"note":"n","tag":"T1","bookValue":"100","owner":{"value":"o1","displayName":"Bob"},"place":{"room":"1","site":"Athens","region":"EU"},
 	"keepers":[{"value":"k1","since":"2020"},{"value":"k2","since":"2021"}]}`
 
+// kept is what is left of storedAsset when a request sends nothing for it but
+// more: what only the server sets, at every level
+func kept(more string) string {
+	if more != "" {
+		more = "," + more
+	}
+	return `{"tag":"T1","bookValue":"100","place":{"site":"Athens","region":"EU"}` + more + `}`
+}
+
 // assetType is a device with an extension that has attributes of every
 // mutability, at every level
 func assetType() *scim.ResourceType {
@@ -53,17 +62,18 @@ func TestPutKeepsWhatAClientCannotSet(t *testing.T) {
 		want   string // the extension afterwards; "" for none
 		err    error
 	}{
-		"nothing sent":                 {storedAsset, ``, `{"tag":"T1","bookValue":"100"}`, nil},
-		"an empty extension":           {storedAsset, `"` + assetURN + `":{}`, `{"tag":"T1","bookValue":"100"}`, nil},
-		"read-only values are not set": {storedAsset, `"` + assetURN + `":{"bookValue":"1","tag":"T1"}`, `{"tag":"T1","bookValue":"100"}`, nil},
+		"nothing sent":                 {storedAsset, ``, kept(``), nil},
+		"an empty extension":           {storedAsset, `"` + assetURN + `":{}`, kept(``), nil},
+		"read-only values are not set": {storedAsset, `"` + assetURN + `":{"bookValue":"1","tag":"T1"}`, kept(``), nil},
 		"another immutable value":      {storedAsset, `"` + assetURN + `":{"tag":"T2"}`, ``, scimerr.ErrMutability},
 		"the first immutable value":    {`{"note":"n"}`, `"` + assetURN + `":{"tag":"T2"}`, `{"tag":"T2"}`, nil},
-		"the same owner":               {storedAsset, `"` + assetURN + `":{"owner":{"value":"o1"}}`, `{"tag":"T1","bookValue":"100","owner":{"value":"o1","displayName":"Bob"}}`, nil},
-		"another owner":                {storedAsset, `"` + assetURN + `":{"owner":{"value":"o2","displayName":"x"}}`, `{"tag":"T1","bookValue":"100","owner":{"value":"o2"}}`, nil},
+		"the same owner":               {storedAsset, `"` + assetURN + `":{"owner":{"value":"o1"}}`, kept(`"owner":{"value":"o1","displayName":"Bob"}`), nil},
+		"another owner":                {storedAsset, `"` + assetURN + `":{"owner":{"value":"o2","displayName":"x"}}`, kept(`"owner":{"value":"o2"}`), nil},
 		"parts of an object":           {storedAsset, `"` + assetURN + `":{"place":{"room":"2"}}`, `{"tag":"T1","bookValue":"100","place":{"room":"2","site":"Athens","region":"EU"}}`, nil},
 		"another immutable part":       {storedAsset, `"` + assetURN + `":{"place":{"room":"2","site":"Rome"}}`, ``, scimerr.ErrMutability},
-		"a list":                       {storedAsset, `"` + assetURN + `":{"keepers":[{"value":"k3"},{"value":"k2"}]}`, `{"tag":"T1","bookValue":"100","keepers":[{"value":"k3"},{"value":"k2","since":"2021"}]}`, nil},
+		"a list":                       {storedAsset, `"` + assetURN + `":{"keepers":[{"value":"k3"},{"value":"k2"}]}`, kept(`"keepers":[{"value":"k3"},{"value":"k2","since":"2021"}]`), nil},
 		"stored in another case":       {`{"TAG":"T1","BookValue":"100","Owner":{"VALUE":"o1","DISPLAYNAME":"Bob"}}`, `"` + assetURN + `":{"owner":{"value":"o1"}}`, `{"tag":"T1","bookValue":"100","owner":{"value":"o1","displayName":"Bob"}}`, nil},
+		"another part after none":      {`{"place":{"site":"Athens"}}`, `"` + assetURN + `":{"place":{"site":"Rome"}}`, ``, scimerr.ErrMutability},
 		"nothing stored":               {``, `"` + assetURN + `":{"note":"m"}`, `{"note":"m"}`, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -159,7 +169,8 @@ func TestPatchKeepsWhatAClientCannotSet(t *testing.T) {
 			switch c.want {
 			case "nothing":
 			case "the extension":
-				want = map[string]any{"tag": "T1", "bookValue": "100"}
+				left, _ := doc.Decode([]byte(kept(``)))
+				want = left.(map[string]any)
 			case "":
 				delete(want, "owner")
 			default:

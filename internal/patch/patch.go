@@ -254,15 +254,15 @@ func (o Options) memberLists(ops []Op) ([]Op, error) {
 		if doc.Empty(list) {
 			continue
 		}
-		members := []any{}
-		for _, m := range list {
-			if obj, _ := m.(map[string]any); !doc.Empty(obj["value"]) && obj["value"] != "" {
-				members = append(members, m)
-			} else if op.Kind != Remove {
-				return nil, op.failed(scim.Errorf(scim.ErrInvalidValue, "a member needs a value"))
-			}
+		if op.Kind == Remove {
+			list = slices.DeleteFunc(list, func(m any) bool {
+				obj, _ := m.(map[string]any)
+				return doc.Empty(obj["value"]) || obj["value"] == ""
+			})
+		} else if list, err = schema.References(row, list); err != nil {
+			return nil, op.failed(err)
 		}
-		op.Value = members
+		op.Value = list
 		out = append(out, op)
 	}
 	return out, nil
@@ -371,6 +371,12 @@ func mapFilter(filter scim.Filter, f func(sub string, v any) any) scim.Filter {
 func (o Options) locate(text string, value any, key bool) (path scim.Path, urn string, err error) {
 	path, err = scim.ParsePath(text, o.parse())
 	text = strings.TrimSpace(text)
+	if err == nil && path.Schema == "" && !path.Attr.Known && o.Quirks.Has(quirk.ExtensionWithoutURN) {
+		if urn := o.only(path.Name); urn != "" {
+			path, err = scim.ParsePath(urn+":"+text, o.parse())
+			return path, "", err
+		}
+	}
 	if !o.Quirks.Has(quirk.UnregisteredExtension) || len(text) <= 4 || !strings.EqualFold(text[:4], "urn:") ||
 		strings.ContainsAny(text, " \t\"[]") || o.claimed(text) {
 		return path, "", err
@@ -386,6 +392,20 @@ func (o Options) locate(text string, value any, key bool) (path scim.Path, urn s
 		return whole, text, nil
 	}
 	return path, text, nil
+}
+
+// only returns the URN of the one registered extension that has an attribute
+// of this name, and "" when none has, or several
+func (o Options) only(name string) (urn string) {
+	for _, e := range o.Type.Extensions {
+		if _, _, ok := o.Type.Lookup(e.Schema.ID, name, ""); ok {
+			if urn != "" {
+				return ""
+			}
+			urn = e.Schema.ID
+		}
+	}
+	return urn
 }
 
 // claimed reports whether a registered schema's URN is the start of a path
