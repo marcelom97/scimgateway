@@ -4,7 +4,7 @@ v2 is a new module, `github.com/marcelom97/scimgateway/v2`. It can be imported b
 
 An application changes a few lines. A plugin becomes a **backend**, mostly by deletion: the gateway now applies PATCH and PUT, validates, filters what a store cannot, and answers with the version the store keeps.
 
-How much work is that? The PostgreSQL example of v1.4 was 899 lines of code without its tests: the plugin, a query builder and `main`. Its port is 539, and does more: many tenants in one database, members as rows of their own, and hashed passwords, where v1's example kept the clear text in its JSON column. The query builder is gone; `contrib/sqlfilter` does its work. The SQL was the easy part. The rest was what v1 let pass: comparing without case as the gateway does, for all letters; giving a group a new version when one of its members is deleted; and answering an id or a value the database refuses with 404 or 400 instead of 500. The test kit checks the first two.
+How much work is that? The PostgreSQL example of v1.4 was 899 lines of code without its tests: the plugin, a query builder and `main`. Its port is about 540, and does more: many tenants in one database, members as rows of their own, and hashed passwords, where v1's example kept the clear text in its JSON column. The query builder is gone; `contrib/sqlfilter` does its work. The SQL was the easy part. The rest was what v1 let pass: comparing without case as the gateway does, for all letters; giving a group a new version when one of its members is deleted; and answering an id or a value the database refuses with 404 or 400 instead of 500. The test kit checks the first two.
 
 ## Contents
 
