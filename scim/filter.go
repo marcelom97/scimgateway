@@ -440,6 +440,9 @@ func (p *parser) attrExpr(parent *AttrPath) (Filter, error) {
 	if err != nil {
 		return nil, err
 	}
+	if path.Schema == "" && path.Name == "" {
+		return nil, p.fail("the core schema alone is no attribute")
+	}
 	if p.peek() != '[' {
 		return p.comparison(path)
 	}
@@ -658,7 +661,7 @@ func (p *parser) path(parent *AttrPath, allowBare bool) (AttrPath, error) {
 	if len(text) > 4 && strings.EqualFold(text[:4], "urn:") {
 		out.Schema, rest, known = p.o.Type.splitURN(text)
 	}
-	if rest == "" && out.Schema != "" && allowBare {
+	if rest == "" && out.Schema != "" && allowBare && !strings.HasSuffix(text, ":") { // a colon announces a name
 		return out, p.bind(&out)
 	}
 	name, sub, hasSub := strings.Cut(rest, ".")

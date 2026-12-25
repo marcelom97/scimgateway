@@ -63,3 +63,33 @@ func TestSetExtensionWithNothingRemovesIt(t *testing.T) {
 		t.Errorf("a text is stored as an extension, which is an object: %s", m)
 	}
 }
+
+// A colon at the end announces a name that is not there. Taken for the URN
+// alone, a client that puts an empty name together with a URN would remove
+// the whole extension.
+func TestAPathDoesNotEndInAColon(t *testing.T) {
+	for _, path := range []string{"urn:A000:", "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:", "urn:ietf:params:scim:schemas:core:2.0:User:", "urn:acme:hr:2.0:User:", "urn:acme:hr:1.0:"} {
+		for name, o := range map[string]scim.ParseOptions{"typed": {Type: scim.UserType()}, "untyped": {}} {
+			if f, err := scim.ParseFilter(path+" pr", o); err == nil {
+				t.Errorf("%s: the filter %q is read as %q", name, path+" pr", f)
+			}
+			if p, err := scim.ParsePath(path, o); err == nil {
+				t.Errorf("%s: the path %q is read as %+v", name, path, p)
+			}
+		}
+	}
+}
+
+// The URN of the core schema alone names no attribute. An extension's does:
+// "urn:...:enterprise:2.0:User pr" asks who has the extension.
+func TestTheCoreSchemaIsNoAttribute(t *testing.T) {
+	const core = "urn:ietf:params:scim:schemas:core:2.0:User"
+	for _, text := range []string{core + " pr", core + ` eq "a"`, "not (" + core + " pr)"} {
+		if f, err := scim.ParseFilter(text, scim.ParseOptions{Type: scim.UserType()}); err == nil {
+			t.Errorf("%q is read as %q", text, f)
+		}
+	}
+	if _, err := scim.ParsePath(core, scim.ParseOptions{Type: scim.UserType()}); err != nil {
+		t.Errorf("a PATCH may name the core schema: %v", err)
+	}
+}

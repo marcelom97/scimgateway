@@ -45,6 +45,8 @@ func FuzzFilter(f *testing.F) {
 	f.Add(`password eq "s3cret-pass"`)
 	f.Add(`not (urn:ietf:params:scim:schemas:core:2.0:User:PassWord sw "s")`)
 	f.Add(`urn:example:params:scim:schemas:2.0:Badge:colours eq "red"`)
+	f.Add(`urn:A000: pr`)
+	f.Add(`urn:ietf:params:scim:schemas:core:2.0:User pr`)
 
 	var user, other scim.User
 	if err := json.Unmarshal([]byte(fuzzUser), &user); err != nil {

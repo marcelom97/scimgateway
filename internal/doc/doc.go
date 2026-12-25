@@ -199,12 +199,13 @@ func equal(a, b any, blanks bool) bool {
 			return false
 		}
 		for k, v := range x {
-			if w, has := y[k]; has && !equal(v, w, blanks) || !has && !(blanks && blank(v)) {
+			w, has := y[k]
+			if has && !equal(v, w, blanks) || !has && (!blanks || !blank(v)) {
 				return false
 			}
 		}
 		for k, w := range y {
-			if _, has := x[k]; !has && !(blanks && blank(w)) {
+			if _, has := x[k]; !has && (!blanks || !blank(w)) {
 				return false
 			}
 		}
