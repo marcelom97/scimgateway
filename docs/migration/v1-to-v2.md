@@ -498,6 +498,7 @@ The words in *italics* are names in [`v1check`](../../v1check). It sends the sam
 | A stale `If-Match` | 412 with the scimType `invalidVers` | 412 without a scimType: the RFC has none for it |
 | `attributes` and `excludedAttributes` in one request | 400 `invalidFilter` | 400 `invalidValue` |
 | `/Me` | 404 | 501 |
+| A write that a page of another site makes a browser send, with a `Content-Type` that is not JSON | Done, with the credentials the browser has | 403 |
 | A name nothing is mounted under | 404 `invalidPath` | 404 without a scimType |
 | The text of an error, `detail` | | Other words nearly everywhere. Compare the status and the `scimType` |
 | Overlapping writes to one resource | The last one wins, or your own lock | One after the other, none lost; 429 with `Retry-After` when one waits longer than `Limits.WriteContentionTimeout` (10 s) |

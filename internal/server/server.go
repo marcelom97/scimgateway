@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -108,6 +109,10 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 	document := escapedID == "" || endpoint != "ServiceProviderConfig" && !strings.Contains(escapedID, "/")
 	if discovery[endpoint] && read && document {
 		s.discover(w, r, m, endpoint, escapedID)
+		return
+	}
+	if fromAnotherSite(r) {
+		s.fail(w, r, m, scim.Errorf(scim.ErrForbidden, "a page of another site cannot send this; if yours should, send it as application/scim+json"))
 		return
 	}
 	caller, err := m.Auth.Authenticate(r)
@@ -522,7 +527,7 @@ func (s *Server) listRequest(k *service.Kind, q url.Values, location string, wan
 	}
 	if by := q.Get("sortBy"); by != "" {
 		path, err := scim.ParsePath(by, opts) // a read: a never-returned attribute is refused here
-		if err != nil || path.Where != nil {
+		if err != nil || path.Where != nil || path.Name == "" {
 			return req, scim.Errorf(scim.ErrInvalidPath, "sortBy is not an attribute path")
 		}
 		req.Sort = &scim.Sort{By: path.AttrPath, Descending: strings.EqualFold(q.Get("sortOrder"), "descending")}
@@ -679,6 +684,22 @@ func (s *Server) NotFound(w http.ResponseWriter, r *http.Request) {
 	s.limitBody(w, r)
 	s.fail(w, r, nil, scim.Errorf(scim.ErrNotFound, "no such endpoint"))
 }
+
+// fromAnotherSite reports a write that a page of another site made a browser
+// send without asking first: the browser adds the credentials it has for this
+// one, such as those of Basic authentication or a client certificate. It asks
+// first (CORS) when the body is said to be JSON. Clients that are no browser
+// send neither of the headers this goes by, and may say what they like about
+// the body, as with v1.
+func fromAnotherSite(r *http.Request) bool {
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err == nil && (media == "application/json" || strings.HasSuffix(media, "+json")) {
+		return false
+	}
+	return crossOrigin.Check(r) != nil
+}
+
+var crossOrigin = http.NewCrossOriginProtection()
 
 // refused is the error to answer when an authenticator returned err. Nobody
 // is authenticated yet: a *scim.Error of any other kind, such as "not found"

@@ -708,7 +708,12 @@ func (p *parser) check(path AttrPath, unknown bool) error {
 	if p.target {
 		return nil
 	}
-	if path.Attr.Known && path.Attr.Returned == ReturnedNever || path.SubAttr.Known && path.SubAttr.Returned == ReturnedNever {
+	hidden := path.Attr.Known && path.Attr.Returned == ReturnedNever || path.SubAttr.Known && path.SubAttr.Returned == ReturnedNever
+	if path.Sub == "" && p.o.Type != nil { // a complex attribute alone compares and sorts by its value
+		_, value, _ := p.o.Type.Lookup(path.Schema, path.Name, "value")
+		hidden = hidden || value != nil && value.Returned == ReturnedNever
+	}
+	if hidden {
 		return p.fail("attribute %q cannot be used in a filter or a path", path.Name)
 	}
 	return nil

@@ -396,3 +396,116 @@ func TestReadOnlyAttributeOfAnExtension(t *testing.T) {
 		}
 	}
 }
+
+// A filter or a sort by a complex attribute compares its "value". One that is
+// never returned must not be read that way either: "sw" and the order of a
+// list tell a secret letter by letter.
+func TestAHiddenValueCannotBeFilteredOrSortedBy(t *testing.T) {
+	const urn = "urn:acme:params:scim:schemas:extension:x:2.0:User"
+	hidden := func() *scim.Attribute {
+		return &scim.Attribute{Name: "value", CaseExact: true, Mutability: scim.WriteOnly, Returned: scim.ReturnedNever}
+	}
+	typ := scim.UserType()
+	typ.Extensions = append(typ.Extensions, scim.SchemaExtension{Schema: &scim.Schema{ID: urn, Attributes: []*scim.Attribute{
+		{Name: "apiKey", Type: scim.Complex, SubAttributes: []*scim.Attribute{{Name: "label"}, hidden()}},
+		hidden(),
+	}}})
+	gw := openGateway(t, scimtest.NewMemoryBackend(typ).Backend(), scimgateway.Limits{})
+	for i, secret := range []string{"zebra", "alpha", "mango"} {
+		body := fmt.Sprintf(`{"userName":"u%d","%s":{"apiKey":{"label":"l","value":%q},"value":%[3]q}}`, i, urn, secret)
+		if got := call(gw, "POST", "/hr/Users", body); got.Code != 201 || strings.Contains(got.Body.String(), secret) {
+			t.Fatalf("create: %d %s", got.Code, got.Body)
+		}
+	}
+	for _, path := range []string{urn + ":apiKey", urn + ":apiKey.value", urn + ":value", urn} {
+		for _, op := range []string{` sw "a"`, ` eq "mango"`, ` gt "m"`} {
+			quoted, _ := json.Marshal(path + op)
+			for name, got := range map[string]reply{
+				"filter":  call(gw, "GET", "/hr/Users?filter="+url.QueryEscape(path+op), ""),
+				".search": call(gw, "POST", "/hr/Users/.search", searchHead+`"filter":`+string(quoted)+`}`),
+			} {
+				if got.Code != 400 {
+					t.Errorf("%s %s%s: %d %s", name, path, op, got.Code, got.Body)
+				}
+			}
+		}
+		if got := call(gw, "GET", "/hr/Users?sortBy="+url.QueryEscape(path), ""); got.Code != 400 {
+			t.Errorf("sortBy %s: %d %s", path, got.Code, got.Body)
+		}
+	}
+	// What can be read stays usable, and so does a write that selects by it
+	if got := call(gw, "GET", "/hr/Users?sortBy="+url.QueryEscape(urn+":apiKey.label")+"&filter="+url.QueryEscape(urn+`:apiKey.label eq "l"`), ""); got.Code != 200 || got.body["totalResults"] != 3.0 {
+		t.Errorf("by label: %d %s", got.Code, got.Body)
+	}
+	if got := call(gw, "GET", "/hr/Users?sortBy=emails&filter="+url.QueryEscape(`not (emails eq "x")`), ""); got.Code != 200 || got.body["totalResults"] != 3.0 {
+		t.Errorf("by emails: %d %s", got.Code, got.Body)
+	}
+}
+
+// A page of another site can make a browser send a POST, with the Basic
+// credentials or the client certificate it has for this one, and without
+// asking first when the body is said to be text or a form. Bulk makes any
+// change of that one POST.
+func TestAPageOfAnotherSiteCannotWrite(t *testing.T) {
+	gw, err := scimgateway.New(scimgateway.Options{BaseURL: "https://id.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.Mount("hr", scimtest.NewMemoryBackend().Backend(), auth.Basic("admin", "s3cret-pass")); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	send := func(contentType string, headers ...string) int {
+		n++
+		return call(gw, "POST", "/hr/Users", fmt.Sprintf(`{"userName":"u%d"}`, n), func(r *http.Request) {
+			r.SetBasicAuth("admin", "s3cret-pass")
+			r.Header.Del("Content-Type")
+			if contentType != "" {
+				r.Header.Set("Content-Type", contentType)
+			}
+			for i := 0; i < len(headers); i += 2 {
+				r.Header.Set(headers[i], headers[i+1])
+			}
+		}).Code
+	}
+	simple := []string{"text/plain;charset=UTF-8", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", "Text/Plain", "not a type", ""}
+	for _, contentType := range simple {
+		for _, from := range [][]string{
+			{"Sec-Fetch-Site", "cross-site", "Origin", "https://evil.example"},
+			{"Sec-Fetch-Site", "same-site", "Origin", "https://blog.example.com"},
+			{"Origin", "https://evil.example"}, // a browser without Sec-Fetch-Site
+			{"Origin", "null"},                 // a sandboxed frame
+		} {
+			if got := send(contentType, from...); got != 403 {
+				t.Errorf("Content-Type %q from %v: %d, want 403", contentType, from, got)
+			}
+		}
+		// Identity providers and scripts are no browsers, and v1 never asked for a type
+		if got := send(contentType); got != 201 {
+			t.Errorf("Content-Type %q and no browser: %d, want 201", contentType, got)
+		}
+		if got := send(contentType, "Sec-Fetch-Site", "same-origin", "Origin", "https://id.example.com"); got != 201 {
+			t.Errorf("Content-Type %q from the same origin: %d, want 201", contentType, got)
+		}
+	}
+	// For these a browser asks first (CORS), and the application has said yes
+	for _, contentType := range []string{"application/scim+json", "application/json; charset=utf-8"} {
+		if got := send(contentType, "Sec-Fetch-Site", "cross-site", "Origin", "https://admin.example.com"); got != 201 {
+			t.Errorf("Content-Type %q from an application that may: %d, want 201", contentType, got)
+		}
+	}
+	for _, path := range []string{"/hr/Bulk", "/hr/.search"} {
+		got := call(gw, "POST", path, `{}`, func(r *http.Request) {
+			r.SetBasicAuth("admin", "s3cret-pass")
+			r.Header.Set("Content-Type", "text/plain")
+			r.Header.Set("Sec-Fetch-Site", "cross-site")
+		})
+		if got.Code != 403 {
+			t.Errorf("%s: %d, want 403", path, got.Code)
+		}
+	}
+	// Links from elsewhere to what can be read work
+	if got := call(gw, "GET", "/hr/ServiceProviderConfig", "", func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }); got.Code != 200 {
+		t.Errorf("GET: %d", got.Code)
+	}
+}
