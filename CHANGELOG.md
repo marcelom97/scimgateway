@@ -19,6 +19,7 @@ v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to co
 * **Large groups:** a backend with a `scim.MemberStore` gets every change of a stored group as the attributes to set and the members to add and to remove, and the list is not loaded. Only an operation that names members by something else than their id, such as `members[display eq "Ann"]`, reads and writes all of it.
 * **`contrib/sqlfilter`,** a module of its own, turns filters into SQL for PostgreSQL and SQLite and says what SQL cannot answer exactly.
 * **`scimtest.TestBackend`** checks the whole contract, including about 2,200 filters. **`scimtest.RunClientFixtures`** replays the sequences of Entra ID, Okta and OneLogin against the endpoint you serve.
+* **One request has bounds.** `scimgateway.Limits` covers bodies, filters, pages, PATCH operations and what they do to long lists.
 * **Mistakes are found at startup.** A schema that contradicts itself and a token that is there twice are refused, before a request comes in.
 
 ### Upgrade notes

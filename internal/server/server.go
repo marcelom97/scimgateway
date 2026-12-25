@@ -66,6 +66,7 @@ type Server struct {
 	Logger            *slog.Logger
 	MaxBodyBytes      int64
 	MaxBulkBytes      int64
+	MaxBodyValues     int // of any body
 	MaxBulkOperations int
 	MaxPageSize       int
 	MaxFilter         scim.ParseOptions // the filter limits
@@ -327,6 +328,9 @@ func (s *Server) raw(w http.ResponseWriter, r *http.Request, limit int64) ([]byt
 			return nil, scimerr.ErrSlowBody
 		}
 		return nil, scim.Errorf(scimerr.ErrInvalidSyntax, "the body could not be read")
+	}
+	if doc.Values(data) > s.MaxBodyValues {
+		return nil, scim.Errorf(scimerr.ErrTooLarge, "the body may hold at most %d values", s.MaxBodyValues)
 	}
 	return data, nil
 }

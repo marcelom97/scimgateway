@@ -63,12 +63,14 @@ type Options struct {
 type Limits struct {
 	MaxBodyBytes         int64 // a request body other than bulk; default 10 MiB
 	MaxBulkBytes         int64 // a bulk request body; default 1 MiB
+	MaxBodyValues        int   // the JSON values of a body, bulk included; they cost more memory than bytes. Default 500000
 	MaxBulkOperations    int   // default 1000
 	MaxPatchOperations   int   // the operations of one PATCH, over HTTP and in bulk; default 1000
 	MaxPatchValues       int   // the values all operations of one PATCH carry; default 10000
+	MaxPatchComparisons  int   // how often the operations of one PATCH, or of one bulk request, may look at a stored value of a list; default 50 million
 	MaxPageSize          int   // resources in one page; default 1000
 	DefaultPageSize      int   // when the client names no count; default 100
-	MaxFilterBytes       int   // default 64 KiB
+	MaxFilterBytes       int   // of a filter, also one in the path of a PATCH; default 64 KiB
 	MaxFilterDepth       int   // levels of parentheses; default 64
 	MaxFilterComparisons int   // default 100
 	MaxAttributePaths    int   // entries of attributes and excludedAttributes; default 100
@@ -106,9 +108,11 @@ func (l Limits) withDefaults() Limits {
 	if l.BodyReadTimeout <= 0 {
 		l.BodyReadTimeout = 30 * time.Second
 	}
+	def(&l.MaxBodyValues, 500_000)
 	def(&l.MaxBulkOperations, 1000)
 	def(&l.MaxPatchOperations, 1000)
 	def(&l.MaxPatchValues, 10000)
+	def(&l.MaxPatchComparisons, 50_000_000)
 	def(&l.MaxPageSize, 1000)
 	def(&l.DefaultPageSize, 100)
 	def(&l.MaxFilterBytes, 64<<10)
@@ -166,18 +170,20 @@ func New(o Options) (*Gateway, error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
+	filter := scim.ParseOptions{MaxBytes: limits.MaxFilterBytes, MaxDepth: limits.MaxFilterDepth, MaxComparisons: limits.MaxFilterComparisons}
 	g := &Gateway{server: &server.Server{
 		Service: service.New(service.Options{
-			WriteContentionTimeout: limits.WriteContentionTimeout, MaxPatchOperations: limits.MaxPatchOperations, MaxPatchValues: limits.MaxPatchValues,
+			WriteContentionTimeout: limits.WriteContentionTimeout, MaxPatchOperations: limits.MaxPatchOperations, MaxPatchValues: limits.MaxPatchValues, MaxPatchComparisons: limits.MaxPatchComparisons, MaxFilter: filter,
 			MaxPageSize: limits.MaxPageSize, DefaultPageSize: limits.DefaultPageSize, Logger: logger,
 		}),
 		BaseURL:           strings.TrimRight(o.BaseURL, "/"),
 		Logger:            logger,
 		MaxBodyBytes:      limits.MaxBodyBytes,
 		MaxBulkBytes:      limits.MaxBulkBytes,
+		MaxBodyValues:     limits.MaxBodyValues,
 		MaxBulkOperations: limits.MaxBulkOperations,
 		MaxPageSize:       limits.MaxPageSize,
-		MaxFilter:         scim.ParseOptions{MaxBytes: limits.MaxFilterBytes, MaxDepth: limits.MaxFilterDepth, MaxComparisons: limits.MaxFilterComparisons},
+		MaxFilter:         filter,
 		MaxPaths:          limits.MaxAttributePaths,
 		BodyReadTimeout:   limits.BodyReadTimeout,
 	}}

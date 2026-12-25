@@ -498,7 +498,6 @@ The words in *italics* are names in [`v1check`](../../v1check). It sends the sam
 | A stale `If-Match` | 412 with the scimType `invalidVers` | 412 without a scimType: the RFC has none for it |
 | `attributes` and `excludedAttributes` in one request | 400 `invalidFilter` | 400 `invalidValue` |
 | `/Me` | 404 | 501 |
-| A write that a page of another site makes a browser send, with a `Content-Type` that is not JSON | Done, with the credentials the browser has | 403 |
 | A name nothing is mounted under | 404 `invalidPath` | 404 without a scimType |
 | The text of an error, `detail` | | Other words nearly everywhere. Compare the status and the `scimType` |
 | Overlapping writes to one resource | The last one wins, or your own lock | One after the other, none lost; 429 with `Retry-After` when one waits longer than `Limits.WriteContentionTimeout` (10 s) |
@@ -531,6 +530,12 @@ The words in *italics* are names in [`v1check`](../../v1check). It sends the sam
 | *attributes on a PATCH response*, and on that of a PUT or POST | Ignored | Applied |
 | A PUT that leaves out an extension nobody registered | Dropped | Kept, unless the PUT names it with `null` or `{}`. Register the extension to have a PUT clear it |
 | The operations of one PATCH | Counted against `MaxBulkOperations` | Against `Limits.MaxPatchOperations`, and their values against `Limits.MaxPatchValues` |
+
+New in v2, each with an answer of its own:
+
+- 413 when a body has more than `Limits.MaxBodyValues` values (500,000; a body of members reaches `MaxBodyBytes` first), or when the operations of one PATCH, or of one bulk request, look at stored values more than `Limits.MaxPatchComparisons` times (50 million). Members that are removed by value are read once, however many operations name them.
+- 400 `invalidFilter` when a filter in the path of a PATCH is beyond `Limits.MaxFilterBytes`, `MaxFilterDepth` or `MaxFilterComparisons`, as for any other filter.
+- 403 when a page of another site makes a browser send a write whose `Content-Type` is not JSON. Clients that are no browser are not asked for a `Content-Type`.
 
 ### What a request may hold
 

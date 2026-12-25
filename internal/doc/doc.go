@@ -99,6 +99,13 @@ func normalise(v any, empties bool) any {
 			}
 		}
 		return out
+	}
+	return number(v)
+}
+
+// number gives a number its one form in the data model
+func number(v any) any {
+	switch x := v.(type) {
 	case json.Number:
 		if i, err := x.Int64(); err == nil {
 			return i
@@ -241,7 +248,81 @@ func decode(data []byte, empties bool) (any, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, errors.New("unexpected content after the JSON value")
 	}
-	return normalise(v, empties), nil
+	return tidy(v, empties), nil
+}
+
+// DecodeObject reads the body of a POST or PUT: one JSON object. A member
+// that is named without a value, such as null or an empty list, is nil.
+// Further inside, such members are not there.
+func DecodeObject(data []byte) (map[string]any, error) {
+	v, err := DecodeChange(data)
+	if err != nil {
+		return nil, err
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("not a JSON object")
+	}
+	for key, v := range m {
+		if m[key] = tidy(v, false); Empty(m[key]) {
+			m[key] = nil
+		}
+	}
+	return m, nil
+}
+
+// tidy is normalise in place, for a value that was decoded just now and that
+// nobody else has: a copy would double what a large body takes.
+func tidy(v any, empties bool) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			if n := tidy(e, empties); empties || !Empty(n) {
+				x[k] = n
+			} else {
+				delete(x, k)
+			}
+		}
+		return x
+	case []any:
+		out := x[:0]
+		for _, e := range x {
+			if n := tidy(e, false); n != nil { // a value of a list is new: there is nothing in it to take away
+				out = append(out, n)
+			}
+		}
+		clear(x[len(out):])
+		return out
+	}
+	return number(v)
+}
+
+// Values counts the values of a JSON text without decoding it: objects,
+// lists and what they hold, but no names. Of a text that is no JSON it says
+// something, and the decoder refuses it.
+func Values(data []byte) int {
+	n, last := 1, byte(0) // the text itself, and the last character outside strings and space
+	for i := 0; i < len(data); i++ {
+		c := data[i]
+		switch c {
+		case ' ', '\t', '\r', '\n':
+			continue
+		case '"':
+			for i++; i < len(data) && data[i] != '"'; i++ {
+				if data[i] == '\\' {
+					i++
+				}
+			}
+		case ',', '{', '[': // each has a value behind it
+			n++
+		case '}', ']':
+			if last == '{' || last == '[' { // but for these
+				n--
+			}
+		}
+		last = c
+	}
+	return n
 }
 
 // ContentVersion returns a version token computed from the content of a

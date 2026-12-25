@@ -29,6 +29,8 @@ type Service struct {
 	writeContentionTimeout time.Duration
 	maxPatchOperations     int
 	maxPatchValues         int
+	maxPatchComparisons    int
+	maxFilter              scim.ParseOptions
 	maxPageSize            int
 	defaultPageSize        int
 	logger                 *slog.Logger
@@ -38,11 +40,13 @@ type Service struct {
 
 // Options configures a Service. Zero fields take the defaults.
 type Options struct {
-	WriteContentionTimeout time.Duration // default 10 s
-	MaxPatchOperations     int           // default 1000
-	MaxPatchValues         int           // default 10000
-	MaxPageSize            int           // default 1000
-	DefaultPageSize        int           // default 100
+	WriteContentionTimeout time.Duration     // default 10 s
+	MaxPatchOperations     int               // default 1000
+	MaxPatchValues         int               // default 10000
+	MaxPatchComparisons    int               // default 50 million
+	MaxFilter              scim.ParseOptions // the limits of a filter in the path of an operation
+	MaxPageSize            int               // default 1000
+	DefaultPageSize        int               // default 100
 	Logger                 *slog.Logger
 }
 
@@ -57,6 +61,7 @@ func New(o Options) *Service {
 	s := &Service{
 		quirks: quirk.Tolerant, writeContentionTimeout: o.WriteContentionTimeout, logger: o.Logger,
 		maxPatchOperations: def(o.MaxPatchOperations, 1000), maxPatchValues: def(o.MaxPatchValues, 10000),
+		maxPatchComparisons: def(o.MaxPatchComparisons, 50_000_000), maxFilter: o.MaxFilter,
 		maxPageSize: def(o.MaxPageSize, 1000), defaultPageSize: def(o.DefaultPageSize, 100),
 	}
 	if s.writeContentionTimeout <= 0 {
@@ -153,7 +158,7 @@ type Result struct {
 }
 
 func (s *Service) patchOptions(k *Kind) patch.Options {
-	return patch.Options{Type: k.Type, Quirks: s.quirks, MaxOperations: s.maxPatchOperations, MaxValues: s.maxPatchValues}
+	return patch.Options{Type: k.Type, Quirks: s.quirks, MaxOperations: s.maxPatchOperations, MaxValues: s.maxPatchValues, MaxFilter: s.maxFilter}
 }
 
 func (s *Service) schemaOptions(k *Kind) schema.Options {
@@ -186,15 +191,9 @@ func (s *Service) DecodeBulkPatch(k *Kind, data []byte) ([]patch.Op, error) {
 // DecodeBody reads the JSON object of a POST or PUT. What it holds is
 // checked against the schema by Create and Replace.
 func DecodeBody(data []byte) (map[string]any, error) {
-	v, err := doc.DecodeChange(data)
-	m, ok := v.(map[string]any)
-	if err != nil || !ok {
+	m, err := doc.DecodeObject(data)
+	if err != nil {
 		return nil, scim.Errorf(scimerr.ErrInvalidSyntax, "the body is not one JSON object")
-	}
-	for key, v := range m {
-		if m[key] = doc.Compact(v); doc.Empty(m[key]) {
-			m[key] = nil // named, without a value
-		}
 	}
 	return m, nil
 }
@@ -356,9 +355,20 @@ func (s *Service) Search(ctx context.Context, kinds []*Kind, reqs []ListRequest)
 	return out, nil
 }
 
+// Work is what one HTTP request may still make PATCH operations do.
+func (s *Service) Work() *patch.Work { return &patch.Work{Left: s.maxPatchComparisons} }
+
 // Patch applies the operations of a PATCH request.
 func (s *Service) Patch(ctx context.Context, k *Kind, id string, ops []patch.Op, pre Precondition) (Result, error) {
+	return s.PatchWithin(ctx, s.Work(), k, id, ops, pre)
+}
+
+// PatchWithin is Patch for one of several that share their work, as those of
+// a bulk request do.
+func (s *Service) PatchWithin(ctx context.Context, work *patch.Work, k *Kind, id string, ops []patch.Op, pre Precondition) (Result, error) {
 	o := s.patchOptions(k)
+	o.Work = work
+	defer work.Done()
 	apply := func(ops []patch.Op) func(doc.Doc) (doc.Doc, error) {
 		return func(cur doc.Doc) (doc.Doc, error) {
 			next, err := patch.Apply(cur, ops, o)

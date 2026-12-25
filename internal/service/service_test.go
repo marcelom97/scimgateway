@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/marcelom97/scimgateway/v2/internal/patch"
 	"github.com/marcelom97/scimgateway/v2/internal/scimerr"
 	"github.com/marcelom97/scimgateway/v2/internal/service"
 	"github.com/marcelom97/scimgateway/v2/scim"
@@ -676,5 +678,52 @@ func TestManyReplicasStayLive(t *testing.T) {
 			t.Errorf("%d replicas: %d of %d succeeded, %d members (first error: %v)", c.replicas, ok, c.writers, len(members), first)
 		}
 		t.Logf("%2d replicas, %d writers: %.1f rounds per write, most by one writer %d, %v in all", c.replicas, c.writers, float64(attempts)/float64(c.writers), worst, took.Round(time.Millisecond))
+	}
+}
+
+// What a PATCH does to a long list is limited. One that lost a race and is
+// applied again has not asked for more.
+func TestALostRaceDoesNotCountAsWork(t *testing.T) {
+	backend := scimtest.NewMemoryBackend()
+	p := newProbe(backend.Groups)
+	k := groupKind(p)
+	svc := service.New(service.Options{MaxPatchComparisons: 30})
+	ctx := context.Background()
+	members := make([]scim.MemberRef, 10)
+	for i := range members {
+		members[i].Value = fmt.Sprint("user-", i)
+	}
+	g, err := backend.Groups.Create(ctx, &scim.Group{DisplayName: "G", Members: members})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rounds := 0
+	p.afterGet = func(context.Context) {
+		if rounds++; rounds <= 3 {
+			if _, err := backend.Groups.Replace(ctx, g.ID, &scim.Group{DisplayName: fmt.Sprint("Busy ", rounds), Members: members}, scim.ReplaceOptions{}); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	ops := func(n int) []patch.Op {
+		op := `{"op":"replace","path":"members[value eq \"user-1\"].display","value":"One"}`
+		out, err := svc.DecodePatch(k, []byte(`{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[`+strings.Repeat(op+",", n-1)+op+`]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	work := svc.Work()
+	if _, err := svc.PatchWithin(ctx, work, k, g.ID, ops(2), service.Precondition{}); err != nil || rounds != 4 {
+		t.Errorf("2 operations, applied %d times: %v", rounds, err)
+	}
+	if work.Left != 10 {
+		t.Errorf("%d left of 30 after 2 operations on 10 members, want 10", work.Left)
+	}
+	if _, err := svc.PatchWithin(ctx, work, k, g.ID, ops(2), service.Precondition{}); !errors.Is(err, scimerr.ErrTooLarge) {
+		t.Errorf("2 more within the same request: %v", err)
+	}
+	if _, err := svc.Patch(ctx, k, g.ID, ops(3), service.Precondition{}); err != nil {
+		t.Errorf("3 in a request of their own: %v", err)
 	}
 }

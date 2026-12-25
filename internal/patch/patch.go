@@ -86,11 +86,56 @@ type Options struct {
 	// NoSchemas accepts a message without schemas, as the data of a bulk
 	// operation: RFC 7644's own example (section 3.7.3) has none there
 	NoSchemas bool
+	MaxFilter scim.ParseOptions // MaxBytes, MaxDepth and MaxComparisons of a filter in a path
+	Work      *Work             // what Apply may do; nil: no limit
+}
+
+// Work bounds what the operations of one HTTP request do to long lists.
+// Operations, comparisons and the length of the list multiply, and only the
+// first two are the request's: ten thousand comparisons with each of a
+// hundred thousand members take a minute.
+type Work struct {
+	Left int // how often a stored value may still be looked at
+
+	used int // by the last Apply; one that is tried again counts once
+}
+
+// Done takes what the last Apply used off what is left
+func (w *Work) Done() {
+	w.Left -= w.used
+	w.used = 0
+}
+
+// look counts a walk over a list of n values that compares each a number of
+// times
+func (a *applier) look(n, comparisons int) error {
+	w := a.o.Work
+	if w == nil {
+		return nil
+	}
+	if w.used += n * max(comparisons, 1); w.used > w.Left {
+		return scim.Errorf(scimerr.ErrTooLarge, "the operations go through a long list too often; name its values with value eq, or send fewer")
+	}
+	return nil
+}
+
+// comparisons is how many a filter makes for one value, at most
+func comparisons(f scim.Filter) int {
+	switch x := f.(type) {
+	case scim.And:
+		return comparisons(x.Left) + comparisons(x.Right)
+	case scim.Or:
+		return comparisons(x.Left) + comparisons(x.Right)
+	case scim.Not:
+		return comparisons(x.Term)
+	}
+	return 1
 }
 
 func (o Options) parse() scim.ParseOptions {
 	return scim.ParseOptions{
 		Type: o.Type, Target: true,
+		MaxBytes: o.MaxFilter.MaxBytes, MaxDepth: o.MaxFilter.MaxDepth, MaxComparisons: o.MaxFilter.MaxComparisons,
 		Strict:         !o.Quirks.Has(quirk.UnknownAttribute | quirk.UnregisteredExtension),
 		StringBooleans: o.Quirks.Has(quirk.StringBoolean),
 	}
@@ -440,6 +485,9 @@ func writable(p scim.AttrPath) bool {
 // Apply returns the document that results from the operations. cur is not
 // changed. An error means nothing was applied.
 func Apply(cur doc.Doc, ops []Op, o Options) (doc.Doc, error) {
+	if o.Work != nil {
+		o.Work.used = 0
+	}
 	a := &applier{o: o, next: make(doc.Doc, len(cur)), owned: map[string]bool{}, indexes: map[string]map[string]int{}, names: map[string]map[string]string{}}
 	for k, v := range cur {
 		a.next[k] = v
@@ -741,6 +789,18 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 	}
 	object, isObject := value.(map[string]any)
 
+	switch { // the walks over the list; to add values reads it once for a run of operations
+	case !multi || whole && (kind == Replace || kind == Remove && value == nil):
+	case whole && kind == Add && present != nil:
+	case a.named != nil:
+		err = a.look(len(list), 1)
+	default:
+		err = a.look(len(list), comparisons(p.Where))
+	}
+	if err != nil {
+		return err
+	}
+
 	switch {
 	case !multi && p.Where != nil:
 		return scim.Errorf(scim.ErrInvalidPath, "%s is not multi-valued", p.Name)
@@ -831,6 +891,11 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 			}
 			if isPrimary(e) {
 				winner = i
+			}
+		}
+		if winner >= 0 {
+			if err := a.look(len(list), 1); err != nil {
+				return err
 			}
 		}
 		a.indexes[id] = present

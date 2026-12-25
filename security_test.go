@@ -130,6 +130,107 @@ func TestRequestLimits(t *testing.T) {
 	}
 }
 
+// A body costs memory by the values it has, not by its bytes: "{}" is three
+// of them with its comma, and some sixty in memory.
+func TestTheValuesOfABodyAreCounted(t *testing.T) {
+	gw := openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{MaxBodyValues: 20})
+	id := call(gw, "POST", "/hr/Users", `{"userName":"a"}`).body["id"].(string)
+	for _, r := range []struct{ method, path, head, tail string }{ // each with 3 values, the list one of them
+		{"POST", "/hr/Users", `{"userName":"b","x":[`, `]}`},
+		{"PUT", "/hr/Users/" + id, `{"userName":"a","x":[`, `]}`},
+		{"PATCH", "/hr/Users/" + id, `{"Operations":[],"x":[`, `]}`},
+		{"POST", "/hr/Users/.search", `{"count":1,"x":[`, `]}`},
+		{"POST", "/hr/Bulk", `{"Operations":[],"x":[`, `]}`},
+	} {
+		for _, item := range []string{`{}`, `[]`, `1`, `null`, `"a,b{[\",\"\\"`, ` { } `} {
+			body := func(n int) string { return r.head + strings.Repeat(item+",", n-1) + item + r.tail }
+			if got := call(gw, r.method, r.path, body(17)); got.Code == 413 {
+				t.Errorf("%s %s with 20 values, 17 of them %s: %s", r.method, r.path, item, got.Body)
+			}
+			if got := call(gw, r.method, r.path, body(18)); got.Code != 413 {
+				t.Errorf("%s %s with 21 values, 18 of them %s: %d, want 413", r.method, r.path, item, got.Code)
+			}
+		}
+	}
+	// A list of members that fills the largest body is within the default
+	gw = openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{})
+	member := `{"value":"2819c223-7f76-453a-919d-413861904646","display":"A"}`
+	big := `{"displayName":"All","members":[` + strings.Repeat(member+",", 10<<20/(len(member)+1)-2) + member + `]}`
+	if got := call(gw, "POST", "/hr/Groups?attributes=id", big); got.Code != 201 {
+		t.Errorf("a group of %d bytes: %d", len(big), got.Code)
+	}
+}
+
+// The filters in the paths of a PATCH are filters: they have the same limits
+// as others, and what they do to a long list together has one too.
+func TestFiltersInPatchPathsAreLimited(t *testing.T) {
+	bulk := func(gw http.Handler, id string, operations ...string) (statuses []any) {
+		for i, o := range operations {
+			operations[i] = `{"method":"PATCH","path":"` + id + `","data":{"Operations":[` + o + `]}}`
+		}
+		got := call(gw, "POST", "/hr/Bulk", `{"schemas":["urn:ietf:params:scim:api:messages:2.0:BulkRequest"],"Operations":[`+strings.Join(operations, ",")+`]}`)
+		for _, r := range got.body["Operations"].([]any) {
+			statuses = append(statuses, r.(map[string]any)["status"])
+		}
+		return statuses
+	}
+	gw := openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{MaxFilterComparisons: 2, MaxFilterDepth: 2, MaxFilterBytes: 200})
+	user := "/Users/" + call(gw, "POST", "/hr/Users", `{"userName":"a","emails":[{"value":"a@example.com","type":"work"}]}`).body["id"].(string)
+	for name, filter := range map[string]string{
+		"3 comparisons": `type eq \"a\" or type eq \"b\" or type eq \"c\"`,
+		"3 levels":      `(((type eq \"a\")))`,
+		"300 bytes":     `type eq \"` + strings.Repeat("x", 300) + `\"`,
+	} {
+		op := `{"op":"remove","path":"emails[` + filter + `]"}`
+		if got := call(gw, "PATCH", "/hr"+user, patchHead+op+`]}`); got.Code != 400 {
+			t.Errorf("%s in a PATCH: %d, want 400", name, got.Code)
+		}
+		if got := bulk(gw, user, op); got[0] != "400" {
+			t.Errorf("%s in a bulk PATCH: %v, want 400", name, got)
+		}
+	}
+
+	// 100 members: each operation compares 100 times what its filter says
+	gw = openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{MaxPatchComparisons: 1000})
+	members := make([]string, 100)
+	for i := range members {
+		members[i] = fmt.Sprintf(`{"value":"m%d","display":"M"}`, i)
+	}
+	group := "/Groups/" + call(gw, "POST", "/hr/Groups", `{"displayName":"G","members":[`+strings.Join(members, ",")+`]}`).body["id"].(string)
+	repeat := func(n int, op string) string { return strings.Repeat(op+",", n-1) + op }
+	one, two := `{"op":"remove","path":"members[display eq \"x\"]"}`, `{"op":"remove","path":"members[display eq \"x\" or not (display pr)]"}`
+	named := `{"op":"remove","path":"members[value eq \"nobody\"]"}`
+	for _, c := range []struct {
+		name, ops string
+		status    int
+	}{
+		{"10 operations with 1 comparison", repeat(10, one), 200},
+		{"11 operations with 1 comparison", repeat(11, one), 413},
+		{"5 operations with 2 comparisons", repeat(5, two), 200},
+		{"6 operations with 2 comparisons", repeat(6, two), 413},
+		{"11 that write to every member", repeat(11, `{"op":"replace","path":"members.display","value":"M"}`), 413},
+		{"500 members removed by value, read as one", repeat(500, named), 200},
+	} {
+		if got := call(gw, "PATCH", "/hr"+group, patchHead+c.ops+`]}`); got.Code != c.status {
+			t.Errorf("%s: %d, want %d: %s", c.name, got.Code, c.status, got.Body)
+		}
+	}
+	emails := make([]string, 100)
+	for i := range emails {
+		emails[i] = fmt.Sprintf(`{"value":"e%d"}`, i)
+	}
+	user = "/Users/" + call(gw, "POST", "/hr/Users", `{"userName":"many","emails":[`+strings.Join(emails, ",")+`]}`).body["id"].(string)
+	first := `{"op":"add","path":"emails","value":[{"value":"e1","primary":true}]}` // takes primary off all others
+	for n, status := range map[int]int{9: 200, 10: 413} {
+		if got := call(gw, "PATCH", "/hr"+user, patchHead+repeat(n, first)+`]}`); got.Code != status {
+			t.Errorf("%d operations that make a value primary: %d, want %d", n, got.Code, status)
+		}
+	}
+	if got := bulk(gw, group, repeat(6, one), repeat(4, one), repeat(1, one), `{"op":"replace","path":"displayName","value":"H"}`); fmt.Sprint(got) != "[200 200 413 200]" {
+		t.Errorf("a bulk request has the limit once: %v, want [200 200 413 200]", got)
+	}
+}
+
 func must[T any](v T, err error) T {
 	if err != nil {
 		panic(err)

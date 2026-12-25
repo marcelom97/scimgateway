@@ -97,7 +97,7 @@ func Decode(body []byte, max int) (Request, error) {
 // that ran. It ends early at failOnErrors, and with an error when the client
 // has gone.
 func Run(ctx context.Context, svc *service.Service, kinds []*service.Kind, r Request) ([]Result, error) {
-	x := &run{svc: svc, kinds: kinds, created: map[string]string{}}
+	x := &run{svc: svc, kinds: kinds, work: svc.Work(), created: map[string]string{}}
 	var results []Result
 	failed := 0
 	for _, op := range r.Operations {
@@ -120,6 +120,7 @@ func Run(ctx context.Context, svc *service.Service, kinds []*service.Kind, r Req
 type run struct {
 	svc     *service.Service
 	kinds   []*service.Kind
+	work    *patch.Work
 	created map[string]string // the id of the resource each bulkId stands for
 }
 
@@ -189,7 +190,7 @@ func (x *run) one(ctx context.Context, op Operation) Result {
 			return fail(refs.err())
 		}
 		r.Status = http.StatusOK
-		if r.Outcome, r.Err = x.svc.Patch(ctx, k, id, ops, pre); r.Outcome.Doc == nil {
+		if r.Outcome, r.Err = x.svc.PatchWithin(ctx, x.work, k, id, ops, pre); r.Outcome.Doc == nil {
 			r.Status = http.StatusNoContent // a group behind a member store
 		}
 	case http.MethodDelete:
