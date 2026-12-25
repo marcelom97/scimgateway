@@ -535,6 +535,7 @@ New in v2, each with an answer of its own:
 
 - 413 when a body has more than `Limits.MaxBodyValues` values (500,000; a body of members reaches `MaxBodyBytes` first), or when the operations of one PATCH, or of one bulk request, look at stored values more than `Limits.MaxPatchComparisons` times (50 million). Members that are removed by value are read once, however many operations name them.
 - 400 `invalidFilter` when a filter in the path of a PATCH is beyond `Limits.MaxFilterBytes`, `MaxFilterDepth` or `MaxFilterComparisons`, as for any other filter.
+- 400 `invalidValue` when the query of the URL cannot be read, such as one with a `%` that is not escaped. A `;` in it is a character like others.
 - 403 when a page of another site makes a browser send a write whose `Content-Type` is not JSON. Clients that are no browser are not asked for a `Content-Type`.
 
 ### What a request may hold

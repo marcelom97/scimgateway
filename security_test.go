@@ -610,3 +610,41 @@ func TestAPageOfAnotherSiteCannotWrite(t *testing.T) {
 		t.Errorf("GET: %d", got.Code)
 	}
 }
+
+// A query that net/url cannot read loses the pair it stumbles over. Without
+// its filter, the answer to "is there a user with this name" is everybody,
+// and a client that takes the first of them links the wrong person.
+func TestAFilterIsNeverDropped(t *testing.T) {
+	gw := openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{})
+	for _, name := range []string{"ann", "bob", "a;b", "100% sure"} {
+		if got := call(gw, "POST", "/hr/Users", `{"userName":"`+name+`"}`); got.Code != 201 {
+			t.Fatal(got.Code, got.Body)
+		}
+	}
+	for query, want := range map[string]any{
+		"filter=userName+eq+%22no;body%22":               0.0, // ";" need not be escaped
+		"filter=userName+eq+%22a;b%22":                   1.0,
+		"filter=userName+eq+%22a%3Bb%22&count=1":         1.0,
+		"x=1;y&filter=userName+eq+%22ann%22":             1.0,
+		"filter=userName+eq+%22100%25+sure%22":           1.0,
+		"filter=userName+eq+%22100%+sure%22":             nil, // "%" must be
+		"count=1&filter=userName+eq+%22ann%22&%zz=1":     nil,
+		"filter=userName+eq+%22ann%22&sortBy=userName%2": nil,
+	} {
+		got := call(gw, "GET", "/hr/Users?"+query, "")
+		if want == nil {
+			if got.Code != 400 || got.body["scimType"] != "invalidValue" {
+				t.Errorf("%s: %d %s, want 400 invalidValue", query, got.Code, got.Body)
+			}
+		} else if got.Code != 200 || got.body["totalResults"] != want {
+			t.Errorf("%s: %d with %v results, want %v", query, got.Code, got.body["totalResults"], want)
+		}
+	}
+	// The same for what a write asks to have left out of the response
+	if got := call(gw, "POST", "/hr/Users?attributes=userName%", `{"userName":"new"}`); got.Code != 400 {
+		t.Errorf("a POST with a query that cannot be read: %d, want 400", got.Code)
+	}
+	if got := call(gw, "GET", "/hr/Users?filter=userName+eq+%22new%22", ""); got.body["totalResults"] != 0.0 {
+		t.Error("the refused POST has created the user")
+	}
+}

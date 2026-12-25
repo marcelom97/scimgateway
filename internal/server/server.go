@@ -166,7 +166,14 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 	}
 	location := s.BaseURL + m.Path + k.Type.Endpoint + "/"
 	pre := tags(r, "If-Match")
-	want, err := s.selection(k, r.URL.Query())
+	// A pair that cannot be read must not be dropped, as r.URL.Query does: a
+	// list without its filter is everybody. A ";" is a character like others.
+	query, err := url.ParseQuery(strings.ReplaceAll(r.URL.RawQuery, ";", "%3B"))
+	if err != nil {
+		s.fail(w, r, m, scim.Errorf(scim.ErrInvalidValue, "the query of the URL cannot be read: a %% in a value is written %%25"))
+		return
+	}
+	want, err := s.selection(k, query)
 	if err != nil {
 		s.fail(w, r, m, err)
 		return
@@ -174,7 +181,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 
 	switch {
 	case id == "" && read:
-		s.list(ctx, w, r, m, k, r.URL.Query(), location, want)
+		s.list(ctx, w, r, m, k, query, location, want)
 	case id == ".search" && r.Method == http.MethodPost:
 		body, err := s.body(w, r)
 		if err != nil {
