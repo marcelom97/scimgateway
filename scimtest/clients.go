@@ -34,7 +34,7 @@ var clientFixtures embed.FS
 // ClientOptions configures RunClientFixtures
 type ClientOptions struct {
 	// Prefix is the path before /Users and /Groups, such as "/myplugin"
-	// for the gateway's /{plugin}/Users
+	// for the gateway's /{mount}/Users
 	Prefix string
 	// Skip names fixtures not to run, such as "okta/group-get.json", with
 	// the reason

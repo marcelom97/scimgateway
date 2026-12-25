@@ -256,7 +256,8 @@ type Query struct {
 }
 
 // Needs reports whether the query needs a top-level attribute: because the
-// response wants it, or because the filter or the sort names it. A store
+// response wants it, or because the filter or the sort names it. An
+// extension is asked for by its URN. A store
 // that skips costly attributes and then filters or sorts in memory asks
 // Needs, not Attributes.Wants: a group read for
 // excludedAttributes=members with the filter members.value eq "x" needs its
@@ -265,16 +266,16 @@ func (q Query) Needs(attr string) bool {
 	if q.Attributes.Wants(attr) {
 		return true
 	}
-	if q.Sort != nil && q.Sort.By.Schema == "" && strings.EqualFold(q.Sort.By.Name, attr) {
-		return true
-	}
-	return names(q.Filter, attr)
+	return q.Sort != nil && under(q.Sort.By, attr) || names(q.Filter, attr)
+}
+
+// under reports whether a path names a top-level attribute, a part of it, or
+// something in the extension with this URN
+func under(p AttrPath, attr string) bool {
+	return p.Schema == "" && strings.EqualFold(p.Name, attr) || p.Schema != "" && strings.EqualFold(p.Schema, attr)
 }
 
 func names(f Filter, attr string) bool {
-	hit := func(p AttrPath) bool {
-		return p.Schema == "" && strings.EqualFold(p.Name, attr) || p.Schema != "" && strings.EqualFold(p.Schema, attr)
-	}
 	switch x := f.(type) {
 	case And:
 		return names(x.Left, attr) || names(x.Right, attr)
@@ -283,11 +284,11 @@ func names(f Filter, attr string) bool {
 	case Not:
 		return names(x.Term, attr)
 	case Compare:
-		return hit(x.Path)
+		return under(x.Path, attr)
 	case Present:
-		return hit(x.Path)
+		return under(x.Path, attr)
 	case ValuePath:
-		return hit(x.Path)
+		return under(x.Path, attr)
 	}
 	return false
 }
@@ -317,8 +318,8 @@ type Projection struct {
 	only, except []string // top-level attribute names, lower case
 }
 
-// Only returns a projection that needs just these top-level attributes
-// (and the ones that are always returned).
+// Only returns a projection that needs just these top-level attributes. A
+// store returns id and meta whatever a projection says.
 func Only(attrs ...string) Projection { return Projection{only: lower(attrs)} }
 
 // Except returns a projection that needs everything but these attributes.
@@ -408,6 +409,11 @@ type MemberChange struct {
 // Backend is what a gateway mounts under a name. Every optional ability is
 // a field that is nil when absent: nothing is found by a type assertion, and
 // a struct copy keeps what the copier does not know about.
+//
+// That is right for a wrapper that adds something, such as a log. One that
+// takes something away, such as every write, makes a new Backend from what it
+// has wrapped: a copy would hand on the fields it does not wrap, Members among
+// them, and writes would go there.
 type Backend struct {
 	_ grows
 

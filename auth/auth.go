@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -114,13 +115,19 @@ func (i invalid) Authenticate(*http.Request) (Principal, error) {
 }
 func (invalid) Schemes() []Scheme { return nil }
 
-// Check reports why an authenticator of this package cannot work: it is
-// nil, or a constructor was given a secret that is empty or cannot match. Gateway.Mount calls it.
-// An authenticator of another package is not looked into; it is its own
-// author's to validate.
+// Check reports why an authenticator cannot work: it is nil or holds a nil
+// pointer, or a constructor of this package was given a secret that is empty
+// or cannot match. Gateway.Mount calls it. An authenticator of another
+// package is not looked into further; it is its own author's to validate.
 func Check(a Authenticator) error {
 	if a == nil {
 		return errors.New("auth: no authenticator")
+	}
+	switch v := reflect.ValueOf(a); v.Kind() {
+	case reflect.Pointer, reflect.Func, reflect.Map, reflect.Slice, reflect.Chan:
+		if v.IsNil() {
+			return fmt.Errorf("auth: no authenticator: a nil %T", a)
+		}
 	}
 	if bad, ok := a.(invalid); ok {
 		return bad.reason
@@ -334,12 +341,23 @@ func ForTenant(tenant string, a Authenticator) Authenticator {
 }
 
 // canName reports whether an authenticator may accept a caller of a tenant.
-// It knows those of this package; any other may.
 func canName(a Authenticator, tenant string) bool {
+	return mayName(a, func(t string) bool { return t == tenant })
+}
+
+// NamesTenants reports whether an authenticator may accept a caller who
+// belongs to a tenant. [Basic], [Bearer] and [None] never do.
+// Gateway.MountPerCaller calls it, since it refuses every other caller.
+func NamesTenants(a Authenticator) bool {
+	return mayName(a, func(t string) bool { return t != "" })
+}
+
+// mayName knows the authenticators of this package; any other may
+func mayName(a Authenticator, wanted func(tenant string) bool) bool {
 	switch x := a.(type) {
 	case bearer:
 		for _, p := range x.tokens {
-			if p.Tenant == tenant {
+			if wanted(p.Tenant) {
 				return true
 			}
 		}
@@ -347,9 +365,9 @@ func canName(a Authenticator, tenant string) bool {
 	case basic, none:
 		return false
 	case forTenant:
-		return x.tenant == tenant
+		return wanted(x.tenant)
 	case anyOf:
-		return slices.ContainsFunc(x, func(one Authenticator) bool { return canName(one, tenant) })
+		return slices.ContainsFunc(x, func(one Authenticator) bool { return mayName(one, wanted) })
 	}
 	return true
 }

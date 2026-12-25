@@ -31,6 +31,9 @@ import (
 // that are rows: the table takes what is not in the document as absent.
 func JSON(d Dialect, t *scim.ResourceType, column string) Table {
 	table := Table{Dialect: d, Type: t, Columns: map[string]Column{}, Lists: map[string]List{}}
+	if t == nil {
+		return table // New says that it has no Type
+	}
 	attributes := func(prefix string, at []string, rows []*scim.Attribute) {
 		for _, a := range rows {
 			path := append(at[:len(at):len(at)], a.Name)

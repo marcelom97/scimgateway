@@ -316,24 +316,28 @@ func Extension[E any](extensions map[string]json.RawMessage, urn string) (ext E,
 }
 
 // SetExtension stores v as the extension with this schema URN, replacing
-// one stored under another spelling of the URN. A nil v removes it. The key
+// one stored under another spelling of the URN. A v that is nil, or a nil
+// pointer or map, removes it; any other must be a JSON object. The key
 // must be a schema URN: anything else would collide with a member of the
 // resource itself.
 func SetExtension(extensions *map[string]json.RawMessage, urn string, v any) error {
 	if len(urn) < 5 || !strings.EqualFold(urn[:4], "urn:") {
 		return fmt.Errorf("scim: %q is not a schema URN", urn)
 	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Errorf("scim: extension %s: %w", urn, err)
+	}
+	if raw = bytes.TrimSpace(raw); string(raw) != "null" && raw[0] != '{' {
+		return fmt.Errorf("scim: extension %s: %T is not a JSON object", urn, v)
+	}
 	for key := range *extensions {
 		if strings.EqualFold(key, urn) {
 			delete(*extensions, key)
 		}
 	}
-	if v == nil {
+	if string(raw) == "null" {
 		return nil
-	}
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return fmt.Errorf("scim: extension %s: %w", urn, err)
 	}
 	if *extensions == nil {
 		*extensions = map[string]json.RawMessage{}

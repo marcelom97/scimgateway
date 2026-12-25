@@ -99,9 +99,12 @@ func Match[T Resource](f scim.Filter, v *T) (bool, error) {
 }
 
 // ContentVersion returns a version token computed from the content of a
-// user or a group, for a store that has no version of its own. It ignores
-// meta.version and meta.location, so it is the same before and after the
-// gateway stamps a response, and it cannot see a password.
+// user or a group, for a store that has no version of its own. It leaves out
+// meta.version and meta.location, and it cannot see a password. Everything
+// else counts, also the order of names and the spaces inside an extension,
+// which a jsonb column writes anew: compute it from what the store reads
+// back, not from what it was given. A release may compute it differently; the
+// ETags of all resources then change once.
 //
 // The store calls it on the whole resource, when it writes or when it reads
 // one in full, and compares it inside its own lock or transaction:

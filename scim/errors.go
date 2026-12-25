@@ -75,7 +75,10 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	s := e.Kind.Error()
+	s := "scim: an error without a kind"
+	if e.Kind != nil {
+		s = e.Kind.Error()
+	}
 	if e.Detail != "" {
 		s += ": " + e.Detail
 	}

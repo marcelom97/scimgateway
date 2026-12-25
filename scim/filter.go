@@ -35,10 +35,11 @@ func Conjuncts(f Filter) []Filter {
 //
 // The filter a store receives in a [Query] is already validated and bound
 // to the schema of the resource type: every [AttrPath] carries the
-// [Attribute] it names, so a translator can read its type and whether it
-// compares with case.
+// [AttrInfo] of what it names, so a translator can read its type and whether
+// it compares with case.
 type Filter interface {
-	// String returns the filter as canonical text that parses to the same tree
+	// String returns the filter as canonical text that parses to the same
+	// tree. A decimal with more digits than a float64 holds is rounded first.
 	String() string
 	isFilter()
 }
@@ -61,7 +62,7 @@ const (
 
 var opNames = [...]string{"eq", "ne", "co", "sw", "ew", "gt", "ge", "lt", "le"}
 
-func (o Op) String() string { return opNames[o] }
+func (o Op) String() string { return named(o, opNames[:]...) }
 
 // AttrPath names an attribute: name, name.sub, or either after a schema URN.
 type AttrPath struct {
@@ -222,9 +223,10 @@ type ParseOptions struct {
 	// Type binds every path to the schema of this resource type
 	Type *ResourceType
 	// Strict makes an attribute that the schema does not describe an error.
-	// Without it such a path is kept unbound and matches nothing. This is
-	// for callers of ParseFilter and ParsePath: a mounted gateway always
-	// runs without it, and Options has no switch for it.
+	// Without it such a path is kept unbound: it matches nothing, or, under
+	// the URN of an extension that is not registered, what a resource holds
+	// there. This is for callers of ParseFilter and ParsePath: a mounted
+	// gateway always runs without it, and Options has no switch for it.
 	Strict bool
 	// Target says that a path is the target of a write, as the path of a
 	// PATCH operation is. Only then may it name a write-only attribute such

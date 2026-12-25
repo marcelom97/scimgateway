@@ -157,8 +157,11 @@ type PerCaller struct {
 // New returns a gateway with no backends.
 func New(o Options) (*Gateway, error) {
 	base, err := url.Parse(o.BaseURL)
-	if err != nil || !base.IsAbs() || base.Host == "" {
-		return nil, fmt.Errorf("scimgateway: BaseURL must be an absolute URL, got %q", o.BaseURL)
+	if err != nil || base.Scheme != "https" && base.Scheme != "http" || base.Host == "" {
+		return nil, fmt.Errorf("scimgateway: BaseURL must be an absolute http or https URL, got %q", o.BaseURL)
+	}
+	if base.User != nil || strings.ContainsAny(o.BaseURL, "?#") {
+		return nil, errors.New("scimgateway: BaseURL is what every location starts with: it cannot have credentials, a query or a fragment")
 	}
 	// A build whose encoding/json does not know the embed option would
 	// write extension data in the wrong place and lose it on decode.
@@ -197,7 +200,8 @@ func New(o Options) (*Gateway, error) {
 //   - a is nil, or was built from an empty user name, password, token or
 //     tenant: serving without authentication must be asked for with
 //     auth.None();
-//   - the name is empty, is not a single URL path segment, or is taken;
+//   - the name is empty, is taken, has a dot, or has a character that a URL
+//     needs escaped;
 //   - the backend has no store, a store field holds a nil pointer, or
 //     Members is set without Groups;
 //   - UserType or GroupType is not a narrowing of the built-in description:
@@ -224,10 +228,14 @@ func (g *Gateway) mountFixed(name, path string, b scim.Backend, a auth.Authentic
 // returns for each request's caller. It is how tenants share one URL: the
 // backend a tenant's requests reach was built for that tenant and holds no
 // other tenant's key, so a store method that forgets to check cannot cross
-// tenants.
+// tenants. It fails as Mount does, and when no credential of a belongs to a
+// tenant, unless m.AllowNoTenant is set.
 func (g *Gateway) MountPerCaller(name string, m PerCaller, a auth.Authenticator) error {
 	if m.Resolve == nil {
 		return errors.New("scimgateway: MountPerCaller needs a resolver")
+	}
+	if auth.Check(a) == nil && !m.AllowNoTenant && !auth.NamesTenants(a) {
+		return fmt.Errorf("scimgateway: mount %q: none of its credentials belongs to a tenant, so every request would be refused; auth.Tokens gives a token its tenant, and PerCaller.AllowNoTenant lets the resolver go by something else", name)
 	}
 	return g.mount(name, "/"+name, m.Shape, nil, m, a)
 }
@@ -240,7 +248,7 @@ func (g *Gateway) mount(name, path string, shape scim.Shape, fixed *scim.Backend
 		return fmt.Errorf("scimgateway: mount %q: %w", name, err)
 	}
 	if name == "" || name != url.PathEscape(name) || strings.ContainsAny(name, "/.") {
-		return fmt.Errorf("scimgateway: mount name %q must be one URL path segment", name)
+		return fmt.Errorf("scimgateway: mount name %q must be one URL path segment without a dot and without characters that need escaping", name)
 	}
 	if err := validateShape(shape); err != nil {
 		return fmt.Errorf("scimgateway: mount %q: %w", name, err)
@@ -434,6 +442,8 @@ func wellFormed(rows []*scim.Attribute, path string) error {
 			return fmt.Errorf("attribute %s%s: a type, mutability, returned or uniqueness that does not exist", path, a.Name)
 		case a.Type != scim.Complex && len(a.SubAttributes) > 0:
 			return fmt.Errorf("attribute %s%s: only a complex attribute has sub-attributes", path, a.Name)
+		case a.Type == scim.Complex && strings.HasSuffix(path, "."):
+			return fmt.Errorf("attribute %s%s: a sub-attribute cannot be complex (RFC 7643, section 2.3.8)", path, a.Name)
 		case a.Mutability == scim.WriteOnly && a.Type == scim.Complex:
 			return fmt.Errorf("attribute %s%s: an object cannot be write-only; say so of its sub-attributes", path, a.Name)
 		case a.Mutability == scim.WriteOnly && a.Returned != scim.ReturnedNever:

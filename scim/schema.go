@@ -1,6 +1,9 @@
 package scim
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // AttrType is the data type of an attribute (RFC 7643 section 2.3).
 type AttrType uint8
@@ -17,8 +20,17 @@ const (
 	Complex
 )
 
+// named is the name of a value of an enumeration. One that does not exist is
+// refused at mount, and must not panic where it is printed.
+func named[T ~uint8](v T, names ...string) string {
+	if int(v) < len(names) {
+		return names[v]
+	}
+	return "unknown(" + strconv.Itoa(int(v)) + ")"
+}
+
 func (t AttrType) String() string {
-	return [...]string{"string", "boolean", "decimal", "integer", "dateTime", "binary", "reference", "complex"}[t]
+	return named(t, "string", "boolean", "decimal", "integer", "dateTime", "binary", "reference", "complex")
 }
 
 // Mutability says who may write an attribute (RFC 7643 section 7).
@@ -33,7 +45,7 @@ const (
 )
 
 func (m Mutability) String() string {
-	return [...]string{"readWrite", "readOnly", "immutable", "writeOnly"}[m]
+	return named(m, "readWrite", "readOnly", "immutable", "writeOnly")
 }
 
 // Returned says when an attribute is part of a response.
@@ -48,7 +60,7 @@ const (
 )
 
 func (r Returned) String() string {
-	return [...]string{"default", "always", "never", "request"}[r]
+	return named(r, "default", "always", "never", "request")
 }
 
 // Uniqueness says how far a value must be unique. The gateway publishes it;
@@ -63,7 +75,7 @@ const (
 )
 
 func (u Uniqueness) String() string {
-	return [...]string{"none", "server", "global"}[u]
+	return named(u, "none", "server", "global")
 }
 
 // Attribute is one row of a schema table. The engine reads its policy from
@@ -163,7 +175,7 @@ func (s *Schema) Attr(name string) *Attribute {
 
 // Remove takes an attribute out of the schema: the backend does not store
 // it. /Schemas no longer lists it, and a client that sends it gets it
-// dropped (or refused in strict mode), so the store never sees it.
+// dropped, so the store never sees it.
 func (s *Schema) Remove(name string) {
 	for i, a := range s.Attributes {
 		if strings.EqualFold(a.Name, name) {
