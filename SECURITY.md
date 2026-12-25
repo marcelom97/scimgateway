@@ -67,6 +67,9 @@ Built-in limits prevent resource exhaustion. The server enforces them, and `Serv
 | Limit | Value | When exceeded |
 |-------|-------|---------------|
 | Request body | 10 MiB | 413 Payload Too Large |
+| JSON values in a request body | 500,000; with a `MaxRequestBodyBytes` above 10 MB, one for every 20 bytes of it | 413 Payload Too Large |
+| Work of a PATCH, or of all PATCH operations of a bulk request | 50 million looks at a stored value; long values and slow comparisons count more | 413 Payload Too Large |
+| Copies that a PATCH writes of the values it carries | 10 MiB | 413 Payload Too Large |
 | Bulk MaxPayloadSize | 1 MiB | 413 Payload Too Large |
 | Bulk MaxOperations | 1,000 | 413 Payload Too Large |
 | Results per page (`count`) | 1,000 | `count` is lowered to 1,000 |
@@ -75,6 +78,10 @@ Built-in limits prevent resource exhaustion. The server enforces them, and `Serv
 | Filter comparisons | 100, including those inside value paths | 400 invalidFilter |
 
 `Gateway.Start()` serves with a 10 second `ReadHeaderTimeout`, a 20 second `ReadTimeout`, a 5 minute `WriteTimeout` and a 120 second `IdleTimeout`. When you embed the gateway with `Handler()`, configure timeouts on your own `http.Server`.
+
+### Requests from Other Sites
+
+A browser adds Basic credentials and client certificates to a request that a page of another site makes. A `POST`, `PUT`, `PATCH` or `DELETE` whose `Sec-Fetch-Site` or `Origin` header names another site is answered 403, unless its `Content-Type` is JSON: for that a browser asks first, and your own CORS rules decide. Identity providers send neither header.
 
 ### Read-Only and Write-Only Attributes
 
@@ -128,7 +135,7 @@ Bulk operations can process up to 1,000 operations in a single request:
 - Circular `bulkId` references are detected and rejected
 - Failed operations don't roll back successful ones (per SCIM spec)
 
-**Mitigation**: The operation and payload limits, 1,000 operations and 1 MiB by default, are enforced with 413 responses. The same operation limit, `MaxBulkOperations`, bounds the operations of one PATCH request, because each can walk a whole multi-valued attribute such as a group's members. Set other limits with `config.GatewayConfig.Limits`; raising `MaxBulkOperations` also raises the `bulk.maxOperations` that ServiceProviderConfig advertises.
+**Mitigation**: The operation and payload limits, 1,000 operations and 1 MiB by default, are enforced with 413 responses. The same operation limit, `MaxBulkOperations`, bounds the operations of one PATCH request, because each can walk a whole multi-valued attribute such as a group's members. What the operations cost together is bounded as well, also when a plugin applies them with `scim.PatchProcessor`: `ApplyPatch` then returns a `*scim.SCIMError` with status 413, which the plugin should return as it is. Set other limits with `config.GatewayConfig.Limits`; raising `MaxBulkOperations` also raises the `bulk.maxOperations` that ServiceProviderConfig advertises.
 
 ### Resource Size
 

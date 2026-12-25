@@ -124,6 +124,10 @@ func (s *Server) setupRoutes() {
 
 // ServeHTTP implements http.Handler
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if fromAnotherSite(r) {
+		s.handler.WriteError(w, http.StatusForbidden, "a page of another site may not send this request", "")
+		return
+	}
 	if !s.limitRequestBody(w, r) {
 		return
 	}

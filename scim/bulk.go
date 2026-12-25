@@ -117,6 +117,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request, pluginName s
 
 // bulkContext is the state shared by the operations of one bulk request
 type bulkContext struct {
+	patchWork  patchWork // of all PATCH operations together
 	r          *http.Request
 	plugin     PluginGetter
 	pluginName string
@@ -318,6 +319,7 @@ func runBulkOperation[T any](s *Server, bc *bulkContext, kind bulkKind[T], resp 
 		if _, err := current(); err != nil {
 			return s.bulkFailure(bc, resp, err, http.StatusNotFound, "")
 		}
+		patch.work = &bc.patchWork
 		if err := kind.modify(ctx, id, &patch); err != nil {
 			return s.bulkFailure(bc, resp, err, http.StatusNotFound, "")
 		}

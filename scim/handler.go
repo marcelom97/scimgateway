@@ -73,13 +73,18 @@ func (h *Handler) ParseQueryParams(r *http.Request) (QueryParams, error) {
 		SortOrder:  "ascending",
 	}
 
-	if filter := r.URL.Query().Get("filter"); filter != "" {
+	query, err := readQuery(r)
+	if err != nil {
+		return params, err
+	}
+
+	if filter := query.Get("filter"); filter != "" {
 		params.Filter = filter
 	}
 
 	// Parse attributes parameter
 	hasAttributes := false
-	if attrs := r.URL.Query().Get("attributes"); attrs != "" {
+	if attrs := query.Get("attributes"); attrs != "" {
 		params.Attributes = strings.Split(attrs, ",")
 		for i := range params.Attributes {
 			params.Attributes[i] = strings.TrimSpace(params.Attributes[i])
@@ -89,7 +94,7 @@ func (h *Handler) ParseQueryParams(r *http.Request) (QueryParams, error) {
 
 	// Parse excludedAttributes parameter
 	hasExcluded := false
-	if excludedAttr := r.URL.Query().Get("excludedAttributes"); excludedAttr != "" {
+	if excludedAttr := query.Get("excludedAttributes"); excludedAttr != "" {
 		params.ExcludedAttr = strings.Split(excludedAttr, ",")
 		for i := range params.ExcludedAttr {
 			params.ExcludedAttr[i] = strings.TrimSpace(params.ExcludedAttr[i])
@@ -102,23 +107,23 @@ func (h *Handler) ParseQueryParams(r *http.Request) (QueryParams, error) {
 		return params, fmt.Errorf("attributes and excludedAttributes are mutually exclusive")
 	}
 
-	if startIndex := r.URL.Query().Get("startIndex"); startIndex != "" {
+	if startIndex := query.Get("startIndex"); startIndex != "" {
 		if idx, err := strconv.Atoi(startIndex); err == nil && idx > 0 {
 			params.StartIndex = idx
 		}
 	}
 
-	if count := r.URL.Query().Get("count"); count != "" {
+	if count := query.Get("count"); count != "" {
 		if c, err := strconv.Atoi(count); err == nil && c > 0 {
 			params.Count = c
 		}
 	}
 
-	if sortBy := r.URL.Query().Get("sortBy"); sortBy != "" {
+	if sortBy := query.Get("sortBy"); sortBy != "" {
 		params.SortBy = sortBy
 	}
 
-	if sortOrder := r.URL.Query().Get("sortOrder"); sortOrder != "" {
+	if sortOrder := query.Get("sortOrder"); sortOrder != "" {
 		params.SortOrder = strings.ToLower(sortOrder)
 	}
 

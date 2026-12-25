@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -117,8 +119,75 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool)
 		}
 		return nil, false
 	}
+	if limit := max(maxBodyValues, s.limits.MaxRequestBodyBytes/bytesPerValue); int64(countJSONValues(body)) > limit {
+		s.handler.WriteError(w, http.StatusRequestEntityTooLarge,
+			fmt.Sprintf("Request body has more than the maximum of %d JSON values", limit), "")
+		return nil, false
+	}
 	return body, true
 }
+
+// maxBodyValues bounds the JSON values of a request body: in memory, a value
+// of three bytes takes a hundred. A server that accepts larger bodies than
+// the default also accepts more values, one for every bytesPerValue.
+const (
+	maxBodyValues = 500_000
+	bytesPerValue = 20
+)
+
+// countJSONValues counts the values of a JSON text without decoding it:
+// objects, lists and what they hold, but no names. Of a text that is no JSON
+// it says something, and the decoder refuses it.
+func countJSONValues(data []byte) int {
+	n, last := 1, byte(0) // the text itself, and the last character outside strings and space
+	for i := 0; i < len(data); i++ {
+		c := data[i]
+		switch c {
+		case ' ', '\t', '\r', '\n':
+			continue
+		case '"':
+			for i++; i < len(data) && data[i] != '"'; i++ {
+				if data[i] == '\\' {
+					i++
+				}
+			}
+		case ',', '{', '[': // each has a value behind it
+			n++
+		case '}', ']':
+			if last == '{' || last == '[' { // but for these
+				n--
+			}
+		}
+		last = c
+	}
+	return n
+}
+
+// readQuery reads the query of a URL and drops nothing: net/url leaves out a
+// pair that it cannot read, and a list without its filter is everybody. A ";"
+// is a character like others.
+func readQuery(r *http.Request) (url.Values, error) {
+	q, err := url.ParseQuery(strings.ReplaceAll(r.URL.RawQuery, ";", "%3B"))
+	if err != nil {
+		return nil, ErrInvalidValue("the query of the URL cannot be read: a % in a value is written %25")
+	}
+	return q, nil
+}
+
+// fromAnotherSite reports a write that a page of another site made a browser
+// send without asking first: the browser adds the credentials it has for this
+// one, such as those of Basic authentication or a client certificate. It asks
+// first (CORS) when the body is said to be JSON. Clients that are no browser
+// send neither of the headers this goes by.
+func fromAnotherSite(r *http.Request) bool {
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err == nil && (media == "application/json" || strings.HasSuffix(media, "+json")) {
+		return false
+	}
+	return crossOrigin.Check(r) != nil
+}
+
+var crossOrigin = http.NewCrossOriginProtection()
 
 func (s *Server) writeTooLarge(w http.ResponseWriter, limit int64) {
 	s.handler.WriteError(w, http.StatusRequestEntityTooLarge,
@@ -199,7 +268,11 @@ func filterReferencesAttribute(filter Filter, name string) bool {
 // section 3.4.2.4). QueryParams cannot carry a count of 0, because 0 there
 // means the default page.
 func requestsCountOnly(r *http.Request) bool {
-	raw := r.URL.Query().Get("count")
+	query, err := readQuery(r)
+	if err != nil {
+		return false
+	}
+	raw := query.Get("count")
 	if raw == "" {
 		return false
 	}

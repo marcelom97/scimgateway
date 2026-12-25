@@ -1,0 +1,217 @@
+package scim
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// patchOf reads the operations as a request would carry them
+func patchOf(t *testing.T, operations any) *PatchOp {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"schemas": []string{SchemaPatchOp}, "Operations": operations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var patch PatchOp
+	if err := json.Unmarshal(body, &patch); err != nil {
+		t.Fatal(err)
+	}
+	return &patch
+}
+
+func repeated(n int, op map[string]any) []map[string]any {
+	ops := make([]map[string]any, n)
+	for i := range ops {
+		ops[i] = op
+	}
+	return ops
+}
+
+// anyOf is a value filter of n comparisons
+func anyOf(attr string, n int, comparison string) string {
+	return attr + "[" + strings.TrimSuffix(strings.Repeat(comparison+" or ", n), " or ") + "]"
+}
+
+func wantTooLarge(t *testing.T, what string, err error) {
+	t.Helper()
+	var scimErr *SCIMError
+	if !errors.As(err, &scimErr) || scimErr.Status != http.StatusRequestEntityTooLarge {
+		t.Errorf("%s: %v, want a 413", what, err)
+	}
+}
+
+// Each name of an extension is looked for among all others, so the work grows
+// with the square of their number
+func TestNamesOfAnExtensionAreBounded(t *testing.T) {
+	names := func(prefix string, n int) map[string]any {
+		m := make(map[string]any, n)
+		for i := range n {
+			m[fmt.Sprintf("%sn%07d", prefix, i)] = i
+		}
+		return m
+	}
+	for name, operation := range map[string]func(n int) map[string]any{
+		"as an object": func(n int) map[string]any {
+			return map[string]any{"op": "add", "value": map[string]any{schemaEnterpriseUser: names("", n)}}
+		},
+		"with a path": func(n int) map[string]any {
+			return map[string]any{"op": "add", "path": schemaEnterpriseUser, "value": names("", n)}
+		},
+		"with qualified names": func(n int) map[string]any {
+			return map[string]any{"op": "add", "value": names(schemaEnterpriseUser+":", n)}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantTooLarge(t, "24000 names", NewPatchProcessor().ApplyPatch(&User{ID: "1", UserName: "a"}, patchOf(t, []map[string]any{operation(24000)})))
+			user := &User{ID: "1", UserName: "a"}
+			if err := NewPatchProcessor().ApplyPatch(user, patchOf(t, []map[string]any{operation(5000)})); err != nil || !strings.Contains(mustJSON(t, user), `"n0004999":4999`) {
+				t.Errorf("5000 names: %v", err)
+			}
+		})
+	}
+}
+
+// Operations, comparisons and values multiply, and only the first was bounded
+func TestComparisonsOfAPatchAreBounded(t *testing.T) {
+	group := largeGroup(10000)
+	err := NewPatchProcessor().ApplyPatch(group, patchOf(t, repeated(60, map[string]any{"op": "remove", "path": anyOf("members", 100, `value eq "nobody"`)})))
+	wantTooLarge(t, "60 operations of 100 comparisons on 10000 members", err)
+	if len(group.Members) != 10000 {
+		t.Errorf("%d members are left of 10000", len(group.Members))
+	}
+
+	// What clients send: Okta removes members with one operation for each
+	ops := make([]map[string]any, 1000)
+	for i := range ops {
+		ops[i] = map[string]any{"op": "remove", "path": fmt.Sprintf(`members[value eq "%s"]`, largeGroup(20000).Members[i].Value)}
+		if i > 0 {
+			ops[i]["path"] = fmt.Sprintf(`members[value eq "missing-%d"]`, i)
+		}
+	}
+	group = largeGroup(20000)
+	if err := NewPatchProcessor().ApplyPatch(group, patchOf(t, ops)); err != nil || len(group.Members) != 19999 {
+		t.Errorf("1000 removals from 20000 members leave %d: %v", len(group.Members), err)
+	}
+}
+
+// A long value costs as much as many short ones
+func TestLongValuesCountInAPatch(t *testing.T) {
+	user := &User{ID: "1", UserName: "a", Emails: []Email{{Value: strings.Repeat("Ä", 128<<10)}}}
+	err := NewPatchProcessor().ApplyPatch(user, patchOf(t, repeated(20, map[string]any{"op": "remove", "path": anyOf("emails", 100, `value co "zz"`)})))
+	wantTooLarge(t, "2000 comparisons with a text of 256 KiB", err)
+}
+
+// The operations of a bulk request share one bound
+func TestComparisonsOfABulkRequestAreBounded(t *testing.T) {
+	mock := newMockPlugin()
+	mock.groups["g"] = largeGroup(10000)
+	mock.groups["g"].ID = "g"
+	srv := NewServer("http://localhost", &mockPluginManager{plugin: mock})
+	op := map[string]any{"method": "PATCH", "path": "/Groups/g", "data": map[string]any{
+		"schemas": []string{SchemaPatchOp}, "Operations": repeated(1, map[string]any{"op": "remove", "path": anyOf("members", 100, `value eq "nobody"`)}),
+	}}
+	body, _ := json.Marshal(map[string]any{"schemas": []string{SchemaBulkRequest}, "Operations": repeated(60, op)})
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequest("POST", "/test/Bulk", strings.NewReader(string(body))))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"413"`) {
+		t.Errorf("60 PATCH operations of 100 comparisons on 10000 members: %d %.300s", w.Code, w.Body.String())
+	}
+}
+
+// Ten megabytes of empty objects take hundreds in memory
+func TestValuesOfABodyAreBounded(t *testing.T) {
+	srv := NewServer("http://localhost", &mockPluginManager{plugin: newMockPlugin()})
+	post := func(values int) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest("POST", "/test/Users", strings.NewReader(
+			`{"schemas":["`+SchemaUser+`"],"userName":"a","unknown":[`+strings.TrimSuffix(strings.Repeat("{},", values), ",")+`]}`)))
+		return w
+	}
+	if w := post(600_000); w.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("600000 values: %d %.200s", w.Code, w.Body.String())
+	}
+	if w := post(400_000); w.Code != http.StatusCreated {
+		t.Errorf("400000 values: %d %.200s", w.Code, w.Body.String())
+	}
+}
+
+// One text in every member makes a long response of a short request
+func TestCopiesOfALongValueAreBounded(t *testing.T) {
+	long := strings.Repeat("x", 200<<10)
+	for _, path := range []string{"members.display", `members[value ne "nobody"].display`} {
+		wantTooLarge(t, "200 KiB in 200 members, "+path, NewPatchProcessor().ApplyPatch(largeGroup(200), patchOf(t, repeated(1, map[string]any{"op": "replace", "path": path, "value": long}))))
+		if err := NewPatchProcessor().ApplyPatch(largeGroup(20000), patchOf(t, repeated(1, map[string]any{"op": "replace", "path": path, "value": "x"}))); err != nil {
+			t.Errorf("one letter in 20000 members, %s: %v", path, err)
+		}
+	}
+}
+
+// referenceMatcher reads the usual comparisons itself, and must decide as
+// matchesReference does, which every other filter goes to
+func TestReferenceMatcherAgrees(t *testing.T) {
+	texts := []string{"", "a", "A", "ab", "Äb", "äB", "ſ", "s", "K", "2024-01-02T03:04:05Z", "2024-01-02T04:04:05+01:00", "true"}
+	var elems []map[string]any
+	for _, s := range texts {
+		elems = append(elems, map[string]any{"value": s, "display": s, "type": s, "$ref": s}, map[string]any{"VALUE": s, "Display": s})
+	}
+	elems = append(elems, map[string]any{}, map[string]any{"value": nil, "display": 1.0}, map[string]any{"value": true, "type": map[string]any{}})
+	checked := 0
+	for _, attr := range []string{"value", "Value", "$ref", "type", "display", "DISPLAY", "other"} {
+		for _, op := range []string{"eq", "ne", "co", "sw", "ew", "gt", "ge", "lt", "le", "pr"} {
+			for _, s := range append(texts, "null", "1") {
+				value := " " + mustJSON(t, s)
+				switch {
+				case op == "pr":
+					value = ""
+				case s == "null" || s == "1":
+					value = " " + s
+				}
+				for _, text := range []string{attr + " " + op + value, "not (" + attr + " " + op + value + ")", attr + " " + op + value + ` and value ne "a"`, `(type eq "a" or ` + attr + " " + op + value + ")"} {
+					filter, err := NewFilterParser(text).Parse()
+					if err != nil {
+						continue
+					}
+					match := referenceMatcher(filter, asMemberRef)
+					for _, elem := range elems {
+						checked++
+						if got, want := match(elem), matchesReference(filter, asMemberRef(elem)); got != want {
+							t.Fatalf("%s on %v: %v, want %v", text, elem, got, want)
+						}
+					}
+				}
+			}
+		}
+	}
+	if checked < 50000 {
+		t.Errorf("only %d were compared", checked)
+	}
+}
+
+// A long text in the filter costs as much as one that is stored
+func TestLongTextsOfAFilterCount(t *testing.T) {
+	user := &User{ID: "1", UserName: "a"}
+	for i := range 400 {
+		user.Emails = append(user.Emails, Email{Value: fmt.Sprintf("%d@example.com", i)})
+	}
+	op := map[string]any{"op": "remove", "path": `emails[value co "` + strings.Repeat("Ab", 30<<10) + `"]`}
+	wantTooLarge(t, "20 filters with a text of 60 KiB on 400 values", NewPatchProcessor().ApplyPatch(user, patchOf(t, repeated(20, op))))
+}
+
+// Values that have more than a "value" are the same only when all of it is
+func TestValuesAreAddedAndRemovedOnce(t *testing.T) {
+	work, home := map[string]any{"value": "a@example.com", "type": "work"}, map[string]any{"value": "a@example.com", "type": "home"}
+	user := &User{ID: "1", UserName: "a"}
+	mustApply(t, user, patchOf(t, []map[string]any{{"op": "add", "path": "emails", "value": []any{work, work, home}}, {"op": "add", "path": "emails", "value": []any{home}}}).Operations...)
+	if len(user.Emails) != 2 {
+		t.Errorf("%d emails, want 2: %s", len(user.Emails), mustJSON(t, user.Emails))
+	}
+	mustApply(t, user, patchOf(t, []map[string]any{{"op": "remove", "path": "emails", "value": []any{work}}}).Operations...)
+	if len(user.Emails) != 1 || user.Emails[0].Type != "home" {
+		t.Errorf("after the removal of one: %s", mustJSON(t, user.Emails))
+	}
+}

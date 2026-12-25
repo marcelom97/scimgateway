@@ -30,7 +30,24 @@ func NewPatchProcessor() *PatchProcessor {
 // RFC 7644 section 3.5.2, and the result is decoded back into the resource. If
 // any operation fails, the resource is left unchanged. Exported fields that are
 // not serialised to JSON (tag "-") are kept; unexported fields are reset.
-func (pp *PatchProcessor) ApplyPatch(resource any, patch *PatchOp) error {
+//
+// What the operations may cost is bounded. Beyond that the error is a
+// *SCIMError with status 413.
+func (pp *PatchProcessor) ApplyPatch(resource any, patch *PatchOp) (err error) {
+	work := patch.work
+	if work == nil {
+		work = new(patchWork)
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			tooLarge, ok := r.(patchTooLarge)
+			if !ok {
+				panic(r)
+			}
+			err = tooLarge.err
+		}
+	}()
+
 	target := reflect.ValueOf(resource)
 	if target.Kind() != reflect.Pointer || target.IsNil() || target.Elem().Kind() != reflect.Struct {
 		return fmt.Errorf("resource must be a non-nil pointer to a struct, got %T", resource)
@@ -47,7 +64,7 @@ func (pp *PatchProcessor) ApplyPatch(resource any, patch *PatchOp) error {
 	}
 
 	for _, op := range patch.Operations {
-		if err := applyOperation(doc, resourceType, op); err != nil {
+		if err := applyOperation(work, doc, resourceType, op); err != nil {
 			return err
 		}
 	}
@@ -69,7 +86,7 @@ func (pp *PatchProcessor) ApplyPatch(resource any, patch *PatchOp) error {
 }
 
 // applyOperation applies one operation to the JSON document of a resource
-func applyOperation(doc map[string]any, resourceType reflect.Type, op PatchOperation) error {
+func applyOperation(w *patchWork, doc map[string]any, resourceType reflect.Type, op PatchOperation) error {
 	name := strings.ToLower(op.Op)
 	switch name {
 	case "add", "replace", "remove":
@@ -86,7 +103,7 @@ func applyOperation(doc map[string]any, resourceType reflect.Type, op PatchOpera
 		if name == "remove" {
 			return ErrNoTarget("path is required for remove operation")
 		}
-		return applyWithoutPath(doc, resourceType, name, value)
+		return applyWithoutPath(w, doc, resourceType, name, value)
 	}
 
 	path, err := parseWritablePath(op.Path)
@@ -94,13 +111,13 @@ func applyOperation(doc map[string]any, resourceType reflect.Type, op PatchOpera
 		return err
 	}
 	if name == "remove" {
-		return removeAtPath(doc, resourceType, path, op.Value != nil, value)
+		return removeAtPath(w, doc, resourceType, path, op.Value != nil, value)
 	}
-	return setAtPath(doc, resourceType, name, path, value)
+	return setAtPath(w, doc, resourceType, name, path, value)
 }
 
 // applyWithoutPath applies an add or replace whose value is a set of attributes
-func applyWithoutPath(doc map[string]any, resourceType reflect.Type, op string, value any) error {
+func applyWithoutPath(w *patchWork, doc map[string]any, resourceType reflect.Type, op string, value any) error {
 	attrs, ok := value.(map[string]any)
 	if !ok {
 		return ErrInvalidValue("value must be an object of attributes when path is omitted")
@@ -121,7 +138,7 @@ func applyWithoutPath(doc map[string]any, resourceType reflect.Type, op string, 
 			continue
 
 		case isCoreSchemaURN(key):
-			if err := applyWithoutPath(doc, resourceType, op, v); err != nil {
+			if err := applyWithoutPath(w, doc, resourceType, op, v); err != nil {
 				return err
 			}
 
@@ -134,7 +151,7 @@ func applyWithoutPath(doc map[string]any, resourceType reflect.Type, op string, 
 			if err != nil || path.readOnly() || !pathExists(resourceType, path) {
 				continue
 			}
-			if err := setAtPath(doc, resourceType, op, path, v); err != nil {
+			if err := setAtPath(w, doc, resourceType, op, path, v); err != nil {
 				return err
 			}
 
@@ -142,7 +159,7 @@ func applyWithoutPath(doc map[string]any, resourceType reflect.Type, op string, 
 			if _, _, ok := jsonField(resourceType, key); !ok {
 				continue // unknown attributes are ignored, as before
 			}
-			if err := setAtPath(doc, resourceType, op, &patchPath{attr: key}, v); err != nil {
+			if err := setAtPath(w, doc, resourceType, op, &patchPath{attr: key}, v); err != nil {
 				return err
 			}
 		}
@@ -153,7 +170,7 @@ func applyWithoutPath(doc map[string]any, resourceType reflect.Type, op string, 
 // container returns the JSON object a path's attribute lives in, with the Go
 // type that describes it. For an extension schema it is the extension's object,
 // created if create is set.
-func container(doc map[string]any, resourceType reflect.Type, path *patchPath, create bool) (map[string]any, reflect.Type, error) {
+func container(w *patchWork, doc map[string]any, resourceType reflect.Type, path *patchPath, create bool) (map[string]any, reflect.Type, error) {
 	if path.schema == "" || isCoreSchemaURN(path.schema) {
 		return doc, resourceType, nil
 	}
@@ -162,7 +179,7 @@ func container(doc map[string]any, resourceType reflect.Type, path *patchPath, c
 	if !ok {
 		return nil, nil, ErrNoTarget(fmt.Sprintf("schema %s is not supported", path.schema))
 	}
-	key := findKey(doc, path.schema, name)
+	key := w.findKey(doc, path.schema, name)
 	ext, ok := doc[key].(map[string]any)
 	if !ok {
 		if !create {
@@ -175,15 +192,15 @@ func container(doc map[string]any, resourceType reflect.Type, path *patchPath, c
 }
 
 // setAtPath applies an add or replace at a path (RFC 7644 sections 3.5.2.1 and 3.5.2.3)
-func setAtPath(doc map[string]any, resourceType reflect.Type, op string, path *patchPath, value any) error {
+func setAtPath(w *patchWork, doc map[string]any, resourceType reflect.Type, op string, path *patchPath, value any) error {
 	// RFC 7643 section 2.5: assigning null unassigns, whatever the path
 	// targets, so a replace with null is a remove of the same path
 	targetsExtension := path.schema != "" && !isCoreSchemaURN(path.schema)
 	if op == "replace" && value == nil && (path.attr != "" || targetsExtension) {
-		return removeAtPath(doc, resourceType, path, false, nil)
+		return removeAtPath(w, doc, resourceType, path, false, nil)
 	}
 
-	obj, objType, err := container(doc, resourceType, path, true)
+	obj, objType, err := container(w, doc, resourceType, path, true)
 	if err != nil {
 		return err
 	}
@@ -191,14 +208,14 @@ func setAtPath(doc map[string]any, resourceType reflect.Type, op string, path *p
 	// A schema URN alone targets the extension object, or the resource itself
 	if path.attr == "" {
 		if path.schema == "" || isCoreSchemaURN(path.schema) {
-			return applyWithoutPath(doc, resourceType, op, value)
+			return applyWithoutPath(w, doc, resourceType, op, value)
 		}
 		attrs, ok := value.(map[string]any)
 		if !ok {
 			return ErrInvalidValue(fmt.Sprintf("value for %s must be an object", path.schema))
 		}
 		for key, v := range attrs {
-			if err := setAtPath(doc, resourceType, op, &patchPath{schema: path.schema, attr: key}, v); err != nil {
+			if err := setAtPath(w, doc, resourceType, op, &patchPath{schema: path.schema, attr: key}, v); err != nil {
 				return err
 			}
 		}
@@ -209,7 +226,7 @@ func setAtPath(doc map[string]any, resourceType reflect.Type, op string, path *p
 	if !ok {
 		return ErrNoTarget(fmt.Sprintf("attribute %s not found", path.attr))
 	}
-	key := findKey(obj, path.attr, name)
+	key := w.findKey(obj, path.attr, name)
 	multi := isMultiValuedType(attrType)
 	if attrType == nil {
 		// Inside an extension object any attribute is allowed; its shape
@@ -225,12 +242,12 @@ func setAtPath(doc map[string]any, resourceType reflect.Type, op string, path *p
 			return errFilterOnSingleValued(path.attr)
 		}
 		list, _ := obj[key].([]any)
-		obj[key] = setInFilteredList(list, op, path, value, elementMatcher(path.filter, attrType))
+		obj[key] = setInFilteredList(w, list, op, path, value, elementMatcher(w, path.filter, attrType))
 		return nil
 	}
 
 	if path.sub != "" {
-		return setSubAttribute(obj, key, attrType, multi, path, value)
+		return setSubAttribute(w, obj, key, attrType, multi, path, value)
 	}
 
 	switch existing := obj[key]; {
@@ -238,7 +255,7 @@ func setAtPath(doc map[string]any, resourceType reflect.Type, op string, path *p
 		values := asList(value)
 		if op == "add" {
 			list, _ := existing.([]any)
-			obj[key] = appendMissing(list, values, identifiedByValue(path.attr))
+			obj[key] = appendMissing(w, list, values, identifiedByValue(path.attr))
 		} else {
 			obj[key] = values
 		}
@@ -249,7 +266,7 @@ func setAtPath(doc map[string]any, resourceType reflect.Type, op string, path *p
 		update, isUpdate := value.(map[string]any)
 		if isObj && isUpdate {
 			for k, v := range update {
-				current[findKey(current, k, k)] = v
+				current[w.findKey(current, k, k)] = v
 			}
 		} else {
 			obj[key] = value
@@ -261,11 +278,14 @@ func setAtPath(doc map[string]any, resourceType reflect.Type, op string, path *p
 // setInFilteredList applies an add or replace to the values a filter selects.
 // When no value matches, a new one is added, built from the filter's equality
 // comparisons, so that emails[type eq "work"].value can create the work e-mail.
-func setInFilteredList(list []any, op string, path *patchPath, value any, matches func(any) bool) []any {
+func setInFilteredList(w *patchWork, list []any, op string, path *patchPath, value any, matches func(any) bool) []any {
 	matched := false
 	for i, elem := range list {
 		if !matches(elem) {
 			continue
+		}
+		if matched {
+			w.duplicate(value)
 		}
 		matched = true
 		elemObj, _ := elem.(map[string]any)
@@ -274,12 +294,12 @@ func setInFilteredList(list []any, op string, path *patchPath, value any, matche
 			if elemObj == nil {
 				elemObj = map[string]any{}
 			}
-			elemObj[findKey(elemObj, path.sub, path.sub)] = value
+			elemObj[w.findKey(elemObj, path.sub, path.sub)] = value
 			list[i] = elemObj
 		case op == "add" && elemObj != nil:
 			if update, ok := value.(map[string]any); ok {
 				for k, v := range update {
-					elemObj[findKey(elemObj, k, k)] = v
+					elemObj[w.findKey(elemObj, k, k)] = v
 				}
 				continue
 			}
@@ -307,7 +327,7 @@ func setInFilteredList(list []any, op string, path *patchPath, value any, matche
 
 // setSubAttribute sets attr.sub. On a multi-valued attribute without a filter
 // it sets the sub-attribute of every value.
-func setSubAttribute(obj map[string]any, key string, attrType reflect.Type, multi bool, path *patchPath, value any) error {
+func setSubAttribute(w *patchWork, obj map[string]any, key string, attrType reflect.Type, multi bool, path *patchPath, value any) error {
 	if multi {
 		list, _ := obj[key].([]any)
 		if len(list) == 0 {
@@ -318,7 +338,11 @@ func setSubAttribute(obj map[string]any, key string, attrType reflect.Type, mult
 			if !ok {
 				return ErrInvalidPath(fmt.Sprintf("attribute %s has no sub-attributes", path.attr))
 			}
-			elemObj[findKey(elemObj, path.sub, path.sub)] = value
+			w.look(1)
+			if i > 0 {
+				w.duplicate(value)
+			}
+			elemObj[w.findKey(elemObj, path.sub, path.sub)] = value
 			list[i] = elemObj
 		}
 		return nil
@@ -337,22 +361,22 @@ func setSubAttribute(obj map[string]any, key string, attrType reflect.Type, mult
 		current = map[string]any{}
 		obj[key] = current
 	}
-	current[findKey(current, path.sub, path.sub)] = value
+	current[w.findKey(current, path.sub, path.sub)] = value
 	return nil
 }
 
 // removeAtPath applies a remove (RFC 7644 section 3.5.2.2). withValue reports
 // whether the operation carried a value: Microsoft Entra ID removes members by
 // sending them as the value of a path without a filter.
-func removeAtPath(doc map[string]any, resourceType reflect.Type, path *patchPath, withValue bool, value any) error {
-	obj, objType, err := container(doc, resourceType, path, false)
+func removeAtPath(w *patchWork, doc map[string]any, resourceType reflect.Type, path *patchPath, withValue bool, value any) error {
+	obj, objType, err := container(w, doc, resourceType, path, false)
 	if err != nil || obj == nil {
 		return err
 	}
 
 	if path.attr == "" {
 		if path.schema != "" && !isCoreSchemaURN(path.schema) {
-			delete(doc, findKey(doc, path.schema, path.schema))
+			delete(doc, w.findKey(doc, path.schema, path.schema))
 			return nil
 		}
 		return ErrNoTarget("path is required for remove operation")
@@ -362,7 +386,7 @@ func removeAtPath(doc map[string]any, resourceType reflect.Type, path *patchPath
 	if !ok {
 		return nil // unknown attribute: nothing to remove
 	}
-	key := findKey(obj, path.attr, name)
+	key := w.findKey(obj, path.attr, name)
 	multi := isMultiValuedType(attrType)
 	if attrType == nil {
 		_, multi = obj[key].([]any)
@@ -380,7 +404,7 @@ func removeAtPath(doc map[string]any, resourceType reflect.Type, path *patchPath
 	switch {
 	case path.filter != nil:
 		list, _ := existing.([]any)
-		matches := elementMatcher(path.filter, attrType)
+		matches := elementMatcher(w, path.filter, attrType)
 		kept := make([]any, 0, len(list))
 		for _, elem := range list {
 			if !matches(elem) {
@@ -389,7 +413,7 @@ func removeAtPath(doc map[string]any, resourceType reflect.Type, path *patchPath
 			}
 			if path.sub != "" {
 				if elemObj, ok := elem.(map[string]any); ok {
-					delete(elemObj, findKey(elemObj, path.sub, path.sub))
+					delete(elemObj, w.findKey(elemObj, path.sub, path.sub))
 				}
 				kept = append(kept, elem)
 			}
@@ -399,17 +423,18 @@ func removeAtPath(doc map[string]any, resourceType reflect.Type, path *patchPath
 	case path.sub != "":
 		if list, ok := existing.([]any); ok {
 			for _, elem := range list {
+				w.look(1)
 				if elemObj, ok := elem.(map[string]any); ok {
-					delete(elemObj, findKey(elemObj, path.sub, path.sub))
+					delete(elemObj, w.findKey(elemObj, path.sub, path.sub))
 				}
 			}
 		} else if current, ok := existing.(map[string]any); ok {
-			delete(current, findKey(current, path.sub, path.sub))
+			delete(current, w.findKey(current, path.sub, path.sub))
 		}
 
 	case withValue && multi:
 		list, _ := existing.([]any)
-		obj[key] = removeValues(list, asList(value), identifiedByValue(path.attr))
+		obj[key] = removeValues(w, list, asList(value), identifiedByValue(path.attr))
 
 	default:
 		delete(obj, key)
@@ -421,12 +446,16 @@ func removeAtPath(doc map[string]any, resourceType reflect.Type, path *patchPath
 // value of a multi-valued attribute. Values are decoded into the attribute's Go
 // type first, so that a filter also sees sub-attributes the JSON leaves out,
 // such as primary eq false.
-func elementMatcher(filter Filter, attrType reflect.Type) func(any) bool {
+func elementMatcher(w *patchWork, filter Filter, attrType reflect.Type) func(any) bool {
+	each, fixed := filterCost(filter, false)
 	for attrType != nil && attrType.Kind() == reflect.Pointer {
 		attrType = attrType.Elem()
 	}
 	if attrType == nil || (attrType.Kind() != reflect.Slice && attrType.Kind() != reflect.Array) {
-		return filter.Matches
+		return func(elem any) bool {
+			w.look(each*looks(elem) + fixed)
+			return filter.Matches(elem)
+		}
 	}
 	elemType := attrType.Elem()
 	// The value and $ref of member and group references are identifiers,
@@ -435,12 +464,13 @@ func elementMatcher(filter Filter, attrType reflect.Type) func(any) bool {
 	// of members; as through JSON, a missing sub-attribute is then empty.
 	switch elemType {
 	case reflect.TypeFor[MemberRef]():
-		return func(elem any) bool { return matchesReference(filter, asMemberRef(elem)) }
+		return countedReferences(w, filter, asMemberRef)
 	case reflect.TypeFor[GroupRef]():
-		return func(elem any) bool { return matchesReference(filter, asGroupRef(elem)) }
+		return countedReferences(w, filter, asGroupRef)
 	}
 	match := filter.Matches
 	return func(elem any) bool {
+		w.look(typedValue + (each+slowComparison)*looks(elem) + fixed)
 		data, err := json.Marshal(elem)
 		if err != nil {
 			return false
@@ -450,6 +480,19 @@ func elementMatcher(filter Filter, attrType reflect.Type) func(any) bool {
 			return match(elem)
 		}
 		return match(typed.Interface())
+	}
+}
+
+// countedReferences is elementMatcher for member and group references
+func countedReferences(w *patchWork, filter Filter, typed func(any) any) func(any) bool {
+	each, fixed := filterCost(filter, true)
+	match := referenceMatcher(filter, typed)
+	return func(elem any) bool {
+		w.look(each*looks(elem) + fixed)
+		if m, ok := elem.(map[string]any); ok {
+			return match(m)
+		}
+		return matchesReference(filter, elem)
 	}
 }
 
@@ -686,14 +729,24 @@ func identifiedByValue(attr string) bool {
 
 // valueKey returns a key that identifies a value of a multi-valued attribute,
 // so that membership can be checked with a map instead of a scan
-func valueKey(value any, byValue bool) string {
+func valueKey(w *patchWork, value any, byValue bool) string {
+	cost := looks(value)
 	if obj, ok := value.(map[string]any); ok && byValue {
-		if v, ok := obj[findKey(obj, "value", "value")]; ok {
+		if v, ok := obj[w.findKey(obj, "value", "value")]; ok {
+			if s, isString := v.(string); isString {
+				w.look(cost)
+				return "s:" + s
+			}
+			w.look(slowComparison * cost)
 			return "v:" + canonicalJSON(v)
 		}
 	}
-	return "j:" + canonicalJSON(value)
+	w.look(slowComparison * cost)
+	return wholeValue + canonicalJSON(value)
 }
+
+// wholeValue begins the key of a value that is identified by all it holds
+const wholeValue = "j:"
 
 // canonicalJSON encodes a JSON value with sorted object keys
 func canonicalJSON(value any) string {
@@ -703,14 +756,22 @@ func canonicalJSON(value any) string {
 
 // appendMissing appends the values that list does not already contain
 // (RFC 7644 section 3.5.2.1: adding a value that exists makes no change)
-func appendMissing(list, values []any, byValue bool) []any {
-	present := make(map[string]bool, len(list)+len(values))
-	for _, existing := range list {
-		present[valueKey(existing, byValue)] = true
+func appendMissing(w *patchWork, list, values []any, byValue bool) []any {
+	keys := make([]string, len(values))
+	missing := make(map[string]bool, len(values))
+	for i, v := range values {
+		keys[i] = valueKey(w, v, byValue)
+		missing[keys[i]] = true
 	}
-	for _, v := range values {
-		if key := valueKey(v, byValue); !present[key] {
-			present[key] = true
+	for _, existing := range list {
+		if len(missing) == 0 {
+			break
+		}
+		delete(missing, valueKey(w, existing, byValue))
+	}
+	for i, v := range values {
+		if missing[keys[i]] {
+			delete(missing, keys[i])
 			list = append(list, v)
 		}
 	}
@@ -720,19 +781,22 @@ func appendMissing(list, values []any, byValue bool) []any {
 // removeValues removes the given values from list. A value that has only a
 // "value" sub-attribute, as Microsoft Entra ID sends members to remove, matches
 // by that sub-attribute.
-func removeValues(list, remove []any, byValue bool) []any {
+func removeValues(w *patchWork, list, remove []any, byValue bool) []any {
 	keys := make(map[string]bool, len(remove))
+	whole := false // whether a value is to be removed by all it holds
 	for _, r := range remove {
 		matchByValue := byValue
 		if obj, ok := r.(map[string]any); ok && len(obj) == 1 {
 			matchByValue = true
 		}
-		keys[valueKey(r, matchByValue)] = true
+		key := valueKey(w, r, matchByValue)
+		keys[key] = true
+		whole = whole || strings.HasPrefix(key, wholeValue)
 	}
 
 	kept := make([]any, 0, len(list))
 	for _, elem := range list {
-		if keys[valueKey(elem, true)] || keys[valueKey(elem, false)] {
+		if keys[valueKey(w, elem, true)] || whole && keys[valueKey(w, elem, false)] {
 			continue
 		}
 		kept = append(kept, elem)
@@ -1073,6 +1137,10 @@ func asGroupRef(elem any) any {
 // jsonString returns a string member of a JSON object, by a key without
 // case, or "" when it is missing or not a string
 func jsonString(m map[string]any, key string) string {
+	if v, ok := m[key]; ok {
+		s, _ := v.(string)
+		return s
+	}
 	for k, v := range m {
 		if asciiEqualFold(k, key) {
 			s, _ := v.(string)

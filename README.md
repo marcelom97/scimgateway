@@ -850,7 +850,7 @@ err := gw.Initialize()
 
 - **Filter Limits**: Filters are limited to 64 KiB, 64 levels of parentheses and 100 comparisons.
 
-- **Request Limits**: By default, request bodies are limited to 10 MiB, bulk requests to 1 MiB and 1,000 operations, PATCH requests to 1,000 operations (the same limit), and pages to 1,000 results. Change them with `config.GatewayConfig.Limits`, or `scim.Server.SetLimits` when you use the `scim` package directly. See [SECURITY.md](SECURITY.md#operation-limits) for all limits.
+- **Request Limits**: By default, request bodies are limited to 10 MiB, bulk requests to 1 MiB and 1,000 operations, PATCH requests to 1,000 operations (the same limit), and pages to 1,000 results. The JSON values in a body and the work of a PATCH are limited too. Change the first five with `config.GatewayConfig.Limits`, or `scim.Server.SetLimits` when you use the `scim` package directly. See [SECURITY.md](SECURITY.md#operation-limits) for all limits.
 
 - **ETag and Versioning**: The ETag is a hash of the resource as the gateway returns it, without `meta.version` and the password, and `meta.version` in single-resource responses holds the same value. It changes whenever a returned attribute changes, including `meta.lastModified`. The `If-Match` check and the write are separate plugin calls, so two concurrent writes with the same ETag can both succeed. `meta.version` holds the ETag, `W/"<hash>"`, in every response, including lists and search.
 

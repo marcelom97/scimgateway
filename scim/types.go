@@ -184,6 +184,10 @@ type Error struct {
 type PatchOp struct {
 	Schemas    []string         `json:"schemas"`
 	Operations []PatchOperation `json:"Operations"`
+
+	// work is what the PATCH operations of a bulk request have cost together.
+	// Without it, ApplyPatch counts each PATCH by itself.
+	work *patchWork
 }
 
 // PatchOperation represents a single SCIM PATCH operation
