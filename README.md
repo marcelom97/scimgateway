@@ -75,7 +75,7 @@ Start from the example that is closest to what you have:
 
 [All examples](examples/README.md).
 
-**Also there when you need it:** `scim.MemberStore` for groups with many thousands of members, extension schemas and read-only attributes through `scim.UserType()`, one backend per tenant with `MountPerCaller`, and [`contrib/sqlfilter`](contrib/sqlfilter/sqlfilter.go), a module that turns filters into SQL for PostgreSQL and SQLite.
+**Also there when you need it:** `scim.MemberStore` for groups with many thousands of members, [extension schemas](scim/example_test.go) and read-only attributes through `scim.UserType()`, one backend per tenant with `MountPerCaller`, and [`contrib/sqlfilter`](contrib/sqlfilter/sqlfilter.go), a module that turns filters into SQL for PostgreSQL and SQLite.
 
 ## What the gateway takes care of
 
