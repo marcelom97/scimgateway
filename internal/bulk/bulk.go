@@ -163,7 +163,7 @@ func (x *run) one(ctx context.Context, op Operation) Result {
 	pre := service.ParseIfMatch(op.Version)
 	switch method {
 	case http.MethodPost, http.MethodPut:
-		body, err := service.DecodeBody(op.Data)
+		body, err := service.DecodeBody(k, op.Data)
 		if err != nil {
 			return fail(err)
 		}

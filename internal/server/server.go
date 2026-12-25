@@ -181,7 +181,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 	case id == "" && read:
 		s.list(ctx, w, r, m, k, query, location, want)
 	case id == ".search" && r.Method == http.MethodPost:
-		body, err := s.body(w, r)
+		body, err := s.body(w, r, nil)
 		if err != nil {
 			s.fail(w, r, m, err)
 			return
@@ -196,7 +196,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 		}
 		s.list(ctx, w, r, m, k, q, location, want)
 	case id == "" && r.Method == http.MethodPost:
-		body, err := s.body(w, r)
+		body, err := s.body(w, r, k)
 		if err != nil {
 			s.fail(w, r, m, err)
 			return
@@ -215,7 +215,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 		}
 		s.respond(w, r, m, k, res, err, http.StatusOK, want, location)
 	case r.Method == http.MethodPut:
-		body, err := s.body(w, r)
+		body, err := s.body(w, r, k)
 		if err != nil {
 			s.fail(w, r, m, err)
 			return
@@ -340,12 +340,12 @@ func (s *Server) raw(w http.ResponseWriter, r *http.Request, limit int64) ([]byt
 	return data, nil
 }
 
-func (s *Server) body(w http.ResponseWriter, r *http.Request) (map[string]any, error) {
+func (s *Server) body(w http.ResponseWriter, r *http.Request, k *service.Kind) (map[string]any, error) {
 	data, err := s.raw(w, r, s.MaxBodyBytes)
 	if err != nil {
 		return nil, err
 	}
-	return service.DecodeBody(data)
+	return service.DecodeBody(k, data)
 }
 
 // bulk answers POST /Bulk (RFC 7644 section 3.7). A result has the status,
@@ -488,7 +488,7 @@ func (s *Server) search(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	_, err := readQuery(r, true)
 	var body map[string]any
 	if err == nil {
-		body, err = s.body(w, r)
+		body, err = s.body(w, r, nil)
 	}
 	if err != nil {
 		s.fail(w, r, m, err)

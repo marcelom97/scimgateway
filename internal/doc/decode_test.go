@@ -85,12 +85,18 @@ func TestDecodingInPlace(t *testing.T) {
 			t.Fatalf("%s: as a change %#v (%v)", b.String(), change, err)
 		}
 	}
-	got, err := doc.DecodeObject([]byte(`{"a":null,"b":[null,{}],"c":{"d":null,"e":[]},"f":{"g":null,"h":1},"i":""}`))
+	got, err := doc.DecodeObject([]byte(`{"a":null,"b":[null,{}],"c":{"d":null,"e":[]},"f":{"g":null,"h":1},"i":""}`), "")
 	if data, _ := json.Marshal(got); err != nil || string(data) != `{"a":null,"b":[{}],"c":null,"f":{"h":1},"i":""}` {
 		t.Errorf("%s (%v)", data, err)
 	}
+	// The members of the core schema's object are those of the resource. The
+	// core schema of another type is an extension like any other
+	got, err = doc.DecodeObject([]byte(`{"urn:core:User":{"a":null,"b":{"c":null}},"URN:CORE:USER":{"a":[]},"urn:core:Group":{"a":null,"d":1}}`), "urn:core:User")
+	if data, _ := json.Marshal(got); err != nil || string(data) != `{"URN:CORE:USER":{"a":null},"urn:core:Group":{"d":1},"urn:core:User":{"a":null,"b":null}}` {
+		t.Errorf("%s (%v)", data, err)
+	}
 	for _, text := range []string{`[]`, `null`, `1`, `{} {}`, `{`, ``} {
-		if got, err := doc.DecodeObject([]byte(text)); err == nil {
+		if got, err := doc.DecodeObject([]byte(text), ""); err == nil {
 			t.Errorf("%q is read as %v", text, got)
 		}
 	}
@@ -113,7 +119,7 @@ func TestDecodingMakesNoCopy(t *testing.T) {
 		dec.UseNumber()
 		_ = dec.Decode(&v)
 	})
-	if ours := cost(func() { _, _ = doc.DecodeObject(body) }); ours > plain+plain/5 {
+	if ours := cost(func() { _, _ = doc.DecodeObject(body, "") }); ours > plain+plain/5 {
 		t.Errorf("DecodeObject allocates %d KiB, encoding/json %d KiB", ours>>10, plain>>10)
 	}
 }

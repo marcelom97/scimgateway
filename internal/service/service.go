@@ -191,10 +191,15 @@ func (s *Service) DecodeBulkPatch(k *Kind, data []byte) ([]patch.Op, error) {
 	return patch.Decode(data, o)
 }
 
-// DecodeBody reads the JSON object of a POST or PUT. What it holds is
-// checked against the schema by Create and Replace.
-func DecodeBody(data []byte) (map[string]any, error) {
-	m, err := doc.DecodeObject(data)
+// DecodeBody reads the JSON object of a POST or PUT of this type, or of a
+// message when there is none. What it holds is checked against the schema by
+// Create and Replace.
+func DecodeBody(k *Kind, data []byte) (map[string]any, error) {
+	core := ""
+	if k != nil {
+		core = k.Type.Schema.ID
+	}
+	m, err := doc.DecodeObject(data, core)
 	if err != nil {
 		return nil, scim.Errorf(scimerr.ErrInvalidSyntax, "the body is not one JSON object")
 	}
