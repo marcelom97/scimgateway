@@ -372,7 +372,7 @@ func (s *Service) Search(ctx context.Context, kinds []*Kind, reqs []ListRequest)
 
 // Work is what one HTTP request may still make PATCH operations do.
 func (s *Service) Work() *patch.Work {
-	return &patch.Work{Left: s.maxPatchComparisons, Bytes: s.maxPatchBytes}
+	return &patch.Work{Left: s.maxPatchComparisons, Bytes: s.maxPatchBytes, Reads: 5 * max(s.maxPatchBytes, 10<<20)}
 }
 
 // Patch applies the operations of a PATCH request.
@@ -399,7 +399,7 @@ func (s *Service) PatchWithin(ctx context.Context, work *patch.Work, k *Kind, id
 		}
 	}
 	if k.Members == nil {
-		return s.update(ctx, k, id, pre, scim.Projection{}, false, apply(ops), func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error) {
+		return s.update(ctx, work, k, id, pre, scim.Projection{}, false, apply(ops), func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error) {
 			return k.Store.Replace(ctx, id, next, expected)
 		})
 	}
@@ -421,7 +421,7 @@ func (s *Service) PatchWithin(ctx context.Context, work *patch.Work, k *Kind, id
 		// Other attributes only: read without members, and change none.
 		// The group store's Replace would take the group without its members
 		// for a group that has none.
-		return noBody(s.update(ctx, k, id, pre, withoutMembers, false, apply(m.Rest), s.changeMembers(k, id, scim.MemberChange{}, true)))
+		return noBody(s.update(ctx, work, k, id, pre, withoutMembers, false, apply(m.Rest), s.changeMembers(k, id, scim.MemberChange{}, true)))
 
 	case m.Simple && len(m.Rest) == 0 && (one || !pre.pinned()):
 		// Members only, named by value: one call, no read, no queue. The
@@ -445,7 +445,7 @@ func (s *Service) PatchWithin(ctx context.Context, work *patch.Work, k *Kind, id
 		// the store knows; attributes that stay the same are left out, so
 		// that a change of nothing is one to the store too.
 		attributes, rest := false, apply(m.Rest)
-		return noBody(s.update(ctx, k, id, pre, withoutMembers, true, func(cur doc.Doc) (doc.Doc, error) {
+		return noBody(s.update(ctx, work, k, id, pre, withoutMembers, true, func(cur doc.Doc) (doc.Doc, error) {
 			next, err := rest(cur)
 			attributes = err == nil && !doc.Unchanged(cur, next)
 			return next, err
@@ -456,7 +456,7 @@ func (s *Service) PatchWithin(ctx context.Context, work *patch.Work, k *Kind, id
 	// Members addressed in a way that needs the list, such as
 	// members[display eq "x"]: read everything, apply in memory, and set
 	// the whole list in one atomic write.
-	return noBody(s.update(ctx, k, id, pre, scim.Projection{}, false, apply(ops), func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error) {
+	return noBody(s.update(ctx, work, k, id, pre, scim.Projection{}, false, apply(ops), func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error) {
 		members := doc.ListToMembers(next["members"])
 		return s.changeMembers(k, id, scim.MemberChange{ReplaceAll: true, Add: members}, true)(ctx, next, expected)
 	}))
@@ -512,6 +512,12 @@ func (s *Service) changeMembers(k *Kind, id string, change scim.MemberChange, wi
 // Replace handles PUT: the stored resource and the request are merged by
 // the mutability column, then written like a PATCH result.
 func (s *Service) Replace(ctx context.Context, k *Kind, id string, body map[string]any, pre Precondition) (Result, error) {
+	return s.ReplaceWithin(ctx, nil, k, id, body, pre)
+}
+
+// ReplaceWithin is Replace for one of several that share their work, as those
+// of a bulk request do.
+func (s *Service) ReplaceWithin(ctx context.Context, work *patch.Work, k *Kind, id string, body map[string]any, pre Precondition) (Result, error) {
 	sent, err := schema.Normalize(body, s.schemaOptions(k))
 	if err != nil {
 		return Result{}, err
@@ -524,7 +530,7 @@ func (s *Service) Replace(ctx context.Context, k *Kind, id string, body map[stri
 		return next, schema.ValidateChange(next, cur, k.Type)
 	}
 	if k.Members == nil {
-		return s.update(ctx, k, id, pre, scim.Projection{}, false, merge, func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error) {
+		return s.update(ctx, work, k, id, pre, scim.Projection{}, false, merge, func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error) {
 			return k.Store.Replace(ctx, id, next, expected)
 		})
 	}
@@ -532,7 +538,7 @@ func (s *Service) Replace(ctx context.Context, k *Kind, id string, body map[stri
 	// response is what the store returned plus the members the request set:
 	// a PUT answers with the resource, and nothing is read back for it.
 	members := doc.ListToMembers(sent["members"])
-	res, err := s.update(ctx, k, id, pre, scim.Except("members"), true, merge, s.changeMembers(k, id, scim.MemberChange{ReplaceAll: true, Add: members}, true))
+	res, err := s.update(ctx, work, k, id, pre, scim.Except("members"), true, merge, s.changeMembers(k, id, scim.MemberChange{ReplaceAll: true, Add: members}, true))
 	if err == nil && len(members) > 0 {
 		res.Doc["members"] = doc.MembersToList(members)
 	}
@@ -570,7 +576,7 @@ func (s *Service) Replace(ctx context.Context, k *Kind, id string, body map[stri
 // Without step 0, they would be safe and slow: every request of a burst
 // would lose to one winner per round.
 func (s *Service) update(
-	ctx context.Context, k *Kind, id string, pre Precondition, want scim.Projection, always bool,
+	ctx context.Context, work *patch.Work, k *Kind, id string, pre Precondition, want scim.Projection, always bool,
 	change func(cur doc.Doc) (doc.Doc, error),
 	write func(ctx context.Context, next doc.Doc, expected string) (doc.Doc, error),
 ) (Result, error) {
@@ -594,12 +600,20 @@ func (s *Service) update(
 		}
 		defer release()
 
+		if attempt == 1 { // a round that is tried again counts once
+			if err := work.Spent(); err != nil {
+				return Result{}, err
+			}
+		}
 		cur, err := k.Store.Get(ctx, id, want)
 		if pre.Any && scimerr.Is(err, scim.ErrNotFound) {
 			return Result{}, scim.ErrVersionMismatch // If-Match: * is false for a resource that is not there
 		}
 		if err != nil {
 			return Result{}, err
+		}
+		if attempt == 1 {
+			work.Read(cur)
 		}
 		version := cur.Version()
 		if version == "" {

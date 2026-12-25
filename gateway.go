@@ -64,7 +64,7 @@ type Limits struct {
 	MaxBodyBytes         int64 // a request body other than bulk, and what the operations of a PATCH, or of a bulk request, write again into every further value that a path selects; default 10 MiB
 	MaxBulkBytes         int64 // a bulk request body; default 1 MiB
 	MaxBodyValues        int   // the JSON values of a body, bulk included; they cost more memory than bytes: up to 400 MiB for a body at both limits, which groups of 100,000 members need. Lower both if several clients can send at once and yours have no such groups. Default 500000
-	MaxBulkOperations    int   // default 1000
+	MaxBulkOperations    int   // those that change a large resource are fewer: after the first, they read resources of at most 5 times MaxBodyBytes together, or 50 MiB if that is more. Default 1000
 	MaxPatchOperations   int   // the operations of one PATCH, over HTTP and in bulk; default 1000
 	MaxPatchValues       int   // the values all operations of one PATCH carry; default 10000
 	MaxPatchComparisons  int   // how often the operations of one PATCH, or of one bulk request, may look at a stored value of a list; one of more than 96 bytes, such as one with a long text, counts again for every 8 more. Default 50 million

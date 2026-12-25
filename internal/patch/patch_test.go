@@ -534,3 +534,15 @@ func TestStrictRemoveIgnoresItsValue(t *testing.T) {
 		}
 	}
 }
+
+// A request may change one resource of any size, but not many large ones
+func TestTheFirstReadIsFree(t *testing.T) {
+	large := doc.Doc{"displayName": strings.Repeat("x", 1000)}
+	w := &patch.Work{Reads: 1500}
+	for n, want := range []error{nil, nil, scimerr.ErrTooLarge} {
+		w.Read(large)
+		if err := w.Spent(); !errors.Is(err, want) {
+			t.Errorf("after read %d: %v, want %v", n+1, err, want)
+		}
+	}
+}

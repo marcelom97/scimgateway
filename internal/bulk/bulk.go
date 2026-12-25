@@ -173,7 +173,7 @@ func (x *run) one(ctx context.Context, op Operation) Result {
 		}
 		if method == http.MethodPut {
 			r.Status = http.StatusOK
-			r.Outcome, r.Err = x.svc.Replace(ctx, k, id, body, pre)
+			r.Outcome, r.Err = x.svc.ReplaceWithin(ctx, x.work, k, id, body, pre)
 			return r
 		}
 		r.Status = http.StatusCreated

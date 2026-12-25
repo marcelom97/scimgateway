@@ -718,6 +718,9 @@ func TestALostRaceDoesNotCountAsWork(t *testing.T) {
 	if _, err := svc.PatchWithin(ctx, work, k, g.ID, ops(2), service.Precondition{}); err != nil || rounds != 4 {
 		t.Errorf("2 operations, applied %d times: %v", rounds, err)
 	}
+	if work.Reads != svc.Work().Reads {
+		t.Errorf("rounds that are tried again count as reads: %d are left of %d", work.Reads, svc.Work().Reads)
+	}
 	if work.Left != 10 {
 		t.Errorf("%d left of 30 after 2 operations on 10 members, want 10", work.Left)
 	}

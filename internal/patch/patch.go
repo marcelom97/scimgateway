@@ -99,9 +99,33 @@ type Options struct {
 type Work struct {
 	Left  int   // how often a stored value may still be looked at; see looks
 	Bytes int64 // that may still be written into further values a path selects; see size
+	Reads int64 // the bytes of the resources that operations may still read; see Read
 
 	used  int // by the last Apply; one that is tried again counts once
 	wrote int64
+	read  bool // whether a resource was read for this request before
+}
+
+// Spent returns an error when nothing is left, so that the operations that
+// follow in a bulk request do not even read their resource
+func (w *Work) Spent() error {
+	if w == nil || w.Reads >= 0 {
+		return nil
+	}
+	return scim.Errorf(scimerr.ErrTooLarge, "the operations read too many or too large resources; send fewer in one request")
+}
+
+// Read counts a resource that an operation read, by its size: whatever the
+// operation changes, all of it is read and written. The first is free, as a
+// request must be able to change a resource of any size.
+func (w *Work) Read(d doc.Doc) {
+	if w == nil {
+		return
+	}
+	if w.read {
+		w.Reads -= size(map[string]any(d))
+	}
+	w.read = true
 }
 
 // Done takes what the last Apply used off what is left
@@ -175,6 +199,10 @@ func comparisons(f scim.Filter) int {
 		return comparisons(x.Left) + comparisons(x.Right)
 	case scim.Not:
 		return comparisons(x.Term)
+	case scim.Compare:
+		if text, _ := x.Value.(string); x.Op == scim.OpCo {
+			return 1 + len(text)>>12 // the search can cost the product of both lengths
+		}
 	}
 	return 1
 }
@@ -962,7 +990,7 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 
 	default: // something of the selected values: attr[filter], attr[filter].sub, attr.sub
 		matched, winner := false, -1
-		where, bytes := eval.Compile(p.Where), size(value)
+		where, bytes := eval.Compile(p.Where), int64(len(p.Sub))+size(value)
 		for i, e := range list {
 			if !where.MatchElement(e) {
 				continue
