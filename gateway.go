@@ -67,7 +67,7 @@ type Limits struct {
 	MaxBulkOperations    int   // default 1000
 	MaxPatchOperations   int   // the operations of one PATCH, over HTTP and in bulk; default 1000
 	MaxPatchValues       int   // the values all operations of one PATCH carry; default 10000
-	MaxPatchComparisons  int   // how often the operations of one PATCH, or of one bulk request, may look at a stored value of a list; one with more than 64 bytes of text counts again for every 8 more. Default 50 million
+	MaxPatchComparisons  int   // how often the operations of one PATCH, or of one bulk request, may look at a stored value of a list; one of more than 96 bytes, such as one with a long text, counts again for every 8 more. Default 50 million
 	MaxPageSize          int   // resources in one page; default 1000
 	DefaultPageSize      int   // when the client names no count; default 100
 	MaxFilterBytes       int   // of a filter, also one in the path of a PATCH; default 64 KiB

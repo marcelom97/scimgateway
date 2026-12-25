@@ -405,8 +405,6 @@ func TestValuesTheDatabaseRefuses(t *testing.T) {
 		{"PATCH", "/Users/" + id, fmt.Sprintf(patch, `{"op":"replace","path":"externalId","value":"`+long+`"}`)},
 		{"POST", "/Groups", fmt.Sprintf(group, long, "")},
 		{"PATCH", "/Groups/" + in, fmt.Sprintf(patch, `{"op":"add","path":"members","value":[{"value":"`+long+`"}]}`)},
-		{"PATCH", "/Groups/" + in, fmt.Sprintf(patch, `{"op":"remove","path":"members[value eq \"\\u0000\"]"}`)},
-		{"PATCH", "/Groups/" + in, fmt.Sprintf(patch, `{"op":"remove","path":"members","value":[{"value":"\u0000"}]}`)},
 		{"POST", "/Users", `{"schemas":["` + scim.SchemaUser + `"],"userName":"a","title":"\u0000"}`},
 		{"PATCH", "/Users/" + id, fmt.Sprintf(patch, `{"op":"replace","path":"title","value":"\u0000"}`)},
 		{"PATCH", "/Users/" + id, fmt.Sprintf(patch, `{"op":"add","path":"urn:example:x:n","value":1e999999}`)},
@@ -414,6 +412,11 @@ func TestValuesTheDatabaseRefuses(t *testing.T) {
 	} {
 		if status, body := c.do(r.method, r.path, r.body); status != http.StatusBadRequest {
 			t.Errorf("%s %s: %d %v", r.method, r.body, status, body)
+		}
+	}
+	for _, op := range []string{`{"op":"remove","path":"members[value eq \"\\u0000\"]"}`, `{"op":"remove","path":"members","value":[{"value":"\u0000"}]}`} {
+		if status, body := c.do("PATCH", "/Groups/"+in, fmt.Sprintf(patch, op)); status != http.StatusNoContent { // nobody has this id
+			t.Errorf("%s: %d %v", op, status, body)
 		}
 	}
 	for _, filter := range []string{`title eq "\u0000"`, `userName co "\u0000"`, `id eq "\u0000"`} {

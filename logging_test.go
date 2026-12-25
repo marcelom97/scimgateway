@@ -142,6 +142,10 @@ func TestQueriesForSecretsAreNotLogged(t *testing.T) {
 			t.Errorf("%s: %s", query, data)
 		}
 	}
+	call(gw, "GET", "/hr/Users?filter=title+eq+%22"+strings.Repeat("x", 20_000)+"%22", "")
+	if data, _ := json.Marshal(records()); strings.Contains(string(data), "xxx") || !strings.Contains(string(data), "not logged: it has 20") {
+		t.Errorf("a query of 20,000 bytes: %.300s", data)
+	}
 	call(gw, "GET", "/nothing/Users?filter=password+eq+%22s3cret%22", "")
 	if data, _ := json.Marshal(records()); strings.Contains(string(data), "s3cret") {
 		t.Errorf("without a mount: %s", data)

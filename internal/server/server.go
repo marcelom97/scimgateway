@@ -836,6 +836,8 @@ func (rec *recorder) WriteHeader(status int) {
 // Unwrap is for http.ResponseController
 func (rec *recorder) Unwrap() http.ResponseWriter { return rec.ResponseWriter }
 
+const maxLoggedQuery = 16 << 10
+
 // logRequest writes the one record every request gets. The query can hold
 // personal data in filter values, such as userName eq "ann@example.com":
 // only at debug level, and not when it asks for a password.
@@ -851,7 +853,9 @@ func (s *Server) logRequest(rec *recorder, r *http.Request, m *Mount, start time
 	attrs := []any{"method", r.Method, "path", r.URL.Path, "status", rec.status, "duration_ms", time.Since(start).Milliseconds(), "remote_addr", r.RemoteAddr, "user_agent", r.UserAgent()}
 	if r.URL.RawQuery != "" && s.Logger.Enabled(r.Context(), slog.LevelDebug) {
 		query := r.URL.RawQuery
-		if m.asksForSecret(query) {
+		if len(query) > maxLoggedQuery { // before anybody has looked at the credentials
+			query = fmt.Sprintf("not logged: it has %d bytes", len(query))
+		} else if m.asksForSecret(query) {
 			query = "not logged: it names a value that is never returned"
 		}
 		attrs = append(attrs, "query", query)

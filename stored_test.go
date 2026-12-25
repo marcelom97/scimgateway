@@ -2,6 +2,7 @@ package scimgateway_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -307,6 +308,12 @@ func TestAPutWithoutActiveKeepsIt(t *testing.T) {
 		{"PATCH", patchHead + `{"op":"replace","path":"active","value":false}]}`, false},
 		{"PUT", `{"userName":"ann"}`, false},
 		{"PUT", `{"userName":"ann","Active":true}`, true},
+		// The attributes may stand under the URN of the core schema
+		{"PUT", `{"` + scim.SchemaUser + `":{"userName":"ann","active":false}}`, false},
+		{"PUT", `{"` + scim.SchemaUser + `":{"userName":"ann"}}`, false},
+		{"PUT", `{"userName":"ann","` + strings.ToUpper(scim.SchemaUser) + `":{"ACTIVE":true}}`, true},
+		{"PUT", `{"userName":"ann","` + scim.SchemaUser + `":{"active":null}}`, nil},
+		{"PUT", `{"userName":"ann","active":true}`, true},
 		{"PUT", `{"userName":"ann","active":null}`, nil},
 		{"PUT", `{"userName":"ann"}`, nil},
 	} {
@@ -368,6 +375,49 @@ func TestWhatRefersToAResourceCanBeAnID(t *testing.T) {
 			if r.Code != 400 || r.body["scimType"] != "invalidValue" {
 				t.Errorf("%s with the manager %s: %d %v", what, value, r.Code, r.body)
 			}
+		}
+	}
+}
+
+// An operation through a filter that finds nothing creates a value only when
+// there is something to say about it
+func TestNoEmptyValueIsCreated(t *testing.T) {
+	gw := openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{})
+	at := "/hr/Users/" + call(gw, "POST", "/hr/Users", `{"userName":"ann"}`).body["id"].(string)
+	for _, c := range []struct{ op, path, value, want string }{
+		{"replace", `addresses[type co \"zz\"].primary`, `false`, "null"},
+		{"replace", `emails[type co \"zz\"].primary`, `false`, "null"},
+		{"replace", `emails[type eq \"home\"].primary`, `false`, `[{"type":"home","value":""}]`},
+	} {
+		for range 2 {
+			if got := call(gw, "PATCH", at, patchHead+`{"op":"`+c.op+`","path":"`+c.path+`","value":`+c.value+`}]}`); got.Code != 200 {
+				t.Errorf("%s %s: %d %s", c.op, c.path, got.Code, got.Body)
+			}
+		}
+		name, _, _ := strings.Cut(c.path, "[")
+		if got, _ := json.Marshal(call(gw, "GET", at, "").body[name]); string(got) != c.want {
+			t.Errorf("%s %s to %s: %s, want %s", c.op, c.path, c.value, got, c.want)
+		}
+	}
+}
+
+// A name that only one extension has means that attribute, in a comparison
+// and in a value filter alike
+func TestANameWithoutItsURNInAFilter(t *testing.T) {
+	b := scimtest.NewMemoryBackend().Backend()
+	b.UserType = scim.UserType()
+	b.UserType.Extensions = append(b.UserType.Extensions, scim.SchemaExtension{Schema: &scim.Schema{ID: "urn:acme:hr", Attributes: []*scim.Attribute{
+		{Name: "badges", Type: scim.Complex, MultiValued: true, SubAttributes: []*scim.Attribute{{Name: "value"}, {Name: "level", Type: scim.Integer}}},
+	}}})
+	gw := openGateway(t, b, scimgateway.Limits{})
+	if got := call(gw, "POST", "/hr/Users", `{"userName":"ann","urn:acme:hr":{"badges":[{"value":"door","level":12}]}}`); got.Code != 201 {
+		t.Fatal(got.Code, got.Body)
+	}
+	for filter, want := range map[string]float64{
+		`badges[level gt 10]`: 1, `badges[level gt 12]`: 0, `not (badges[level gt 12])`: 1, `badges.level gt 10`: 1, `badges[value eq "DOOR" and level le 12]`: 1, `urn:acme:hr:badges[level gt 10]`: 1,
+	} {
+		if got := call(gw, "GET", "/hr/Users?filter="+url.QueryEscape(filter), ""); got.body["totalResults"] != want {
+			t.Errorf("%s: %d with %v results, want %v", filter, got.Code, got.body["totalResults"], want)
 		}
 	}
 }

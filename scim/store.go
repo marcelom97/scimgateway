@@ -29,7 +29,8 @@ import (
 // groups. The gateway sets schemas, meta.resourceType, meta.location and
 // the $ref of members and groups; that of a manager is the client's text. It
 // has already removed what the client may not write and what the store's
-// schema does not hold.
+// schema does not hold. A user whose Active is nil is neither active nor
+// inactive; what a store does with that is at [User.Active].
 //
 // # Passwords
 //
@@ -164,7 +165,9 @@ type Store[T any] interface {
 	// Replace stores r as the whole new state of the resource with this id
 	// and returns it as stored. The gateway calls it for PUT and for PATCH,
 	// after it applied the request to the resource it read; a store never
-	// sees a PATCH operation.
+	// sees a PATCH operation. When there is no resource with this id, Replace
+	// returns ErrNotFound and creates none: another request may have deleted
+	// it since the gateway read it.
 	//
 	// When o.ExpectedVersion is not empty, Replace fails with
 	// ErrVersionMismatch unless the stored version equals it, atomically

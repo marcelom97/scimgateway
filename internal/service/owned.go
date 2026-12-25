@@ -71,6 +71,10 @@ func qualify(f scim.Filter, o scim.ParseOptions) (scim.Filter, error) {
 		if x.Path.Schema = extension(x.Path); x.Path.Schema != "" {
 			return again(x)
 		}
+	case scim.ValuePath:
+		if x.Path.Schema = extension(x.Path); x.Path.Schema != "" {
+			return again(x)
+		}
 	}
 	return f, nil
 }

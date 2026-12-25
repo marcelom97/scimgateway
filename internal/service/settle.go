@@ -24,10 +24,8 @@ func mergeForPut(cur, sent doc.Doc, body map[string]any, t *scim.ResourceType) (
 	// is the backend's or another client's: a PUT from a client that does
 	// not know an extension does not clear it. One that names it and sends
 	// nothing for it does.
-	named := make(map[string]bool, len(body)) // also when the value is null
-	for key := range body {
-		named[scim.Fold(key)] = true
-	}
+	named := make(map[string]bool, len(body))
+	addNames(named, body, t)
 	for key, v := range cur {
 		if isURN(key) && !named[scim.Fold(key)] && t.SchemaFor(key) == nil {
 			next[key] = v
@@ -41,6 +39,17 @@ func mergeForPut(cur, sent doc.Doc, body map[string]any, t *scim.ResourceType) (
 		}
 	}
 	return next, settle(cur, next, t)
+}
+
+// addNames adds the names that a body has a value for, also when that is
+// null, folded. The attributes of the core schema can stand under its URN.
+func addNames(named map[string]bool, body map[string]any, t *scim.ResourceType) {
+	for key, v := range body {
+		named[scim.Fold(key)] = true
+		if core, _ := v.(map[string]any); isURN(key) && t.SchemaFor(key) == t.Schema {
+			addNames(named, core, t)
+		}
+	}
 }
 
 // settle puts back into next, the state a request asks for, what a client

@@ -306,7 +306,8 @@ func decode(data []byte, empties bool) (any, error) {
 
 // DecodeObject reads the body of a POST or PUT: one JSON object. A member
 // that is named without a value, such as null or an empty list, is nil.
-// Further inside, such members are not there.
+// Further inside, such members are not there, except in the object of a core
+// schema: its members are those of the resource.
 func DecodeObject(data []byte) (map[string]any, error) {
 	v, err := DecodeChange(data)
 	if err != nil {
@@ -316,12 +317,22 @@ func DecodeObject(data []byte) (map[string]any, error) {
 	if !ok {
 		return nil, errors.New("not a JSON object")
 	}
+	return tidyResource(m), nil
+}
+
+func tidyResource(m map[string]any) map[string]any {
+	const core = "urn:ietf:params:scim:schemas:core:2.0:"
 	for key, v := range m {
-		if m[key] = tidy(v, false); Empty(m[key]) {
+		if inside, isObject := v.(map[string]any); isObject && len(key) > len(core) && strings.EqualFold(key[:len(core)], core) {
+			m[key] = tidyResource(inside)
+		} else {
+			m[key] = tidy(v, false)
+		}
+		if Empty(m[key]) {
 			m[key] = nil
 		}
 	}
-	return m, nil
+	return m
 }
 
 // tidy is normalise in place, for a value that was decoded just now and that

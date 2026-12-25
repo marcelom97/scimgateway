@@ -93,12 +93,12 @@ type Options struct {
 // Work bounds what the operations of one HTTP request do to long lists.
 // Operations, comparisons and the length of the list multiply, and only the
 // first two are the request's: ten thousand comparisons with each of a
-// hundred thousand members take a minute. So do the length of a text and the
-// number of values it is written into: a megabyte for each of ten thousand
+// hundred thousand members take a minute. So do the size of a value and the
+// number of places it is written into: a megabyte for each of ten thousand
 // addresses is ten gigabytes in the response.
 type Work struct {
 	Left  int   // how often a stored value may still be looked at; see looks
-	Bytes int64 // of text that may still be written into values a path selects
+	Bytes int64 // that may still be written into further values a path selects; see size
 
 	used  int // by the last Apply; one that is tried again counts once
 	wrote int64
@@ -127,26 +127,30 @@ func (a *applier) look(list []any, comparisons int) error {
 }
 
 // looks is what one comparison with a value of a list counts: one, and one
-// more for every 8 bytes that its texts are longer than those of a member
-// are. That is about what it costs to compare them without case.
-func looks(e any) int { return 1 + int(max(textBytes(e)-64, 0)/8) }
+// more for every 8 bytes that it is larger than a member is. That is about
+// what it costs to compare its texts without case, to read its numbers and
+// to look for its names.
+func looks(e any) int { return 1 + int(max(size(e)-96, 0)/8) }
 
-func textBytes(v any) (n int64) {
+// size is about how many bytes a value has as JSON, and at least 8
+func size(v any) (n int64) {
 	switch x := v.(type) {
 	case string:
-		return int64(len(x))
+		n = int64(len(x))
+	case json.Number:
+		n = int64(len(x))
 	case json.RawMessage:
-		return int64(len(x))
+		n = int64(len(x))
 	case map[string]any:
-		for _, inside := range x {
-			n += textBytes(inside)
+		for name, inside := range x {
+			n += int64(len(name)) + size(inside)
 		}
 	case []any:
 		for _, inside := range x {
-			n += textBytes(inside)
+			n += size(inside)
 		}
 	}
-	return n
+	return max(n, 8)
 }
 
 // write counts a value that is written into one more place than the request
@@ -958,7 +962,7 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 
 	default: // something of the selected values: attr[filter], attr[filter].sub, attr.sub
 		matched, winner := false, -1
-		where, bytes := eval.Compile(p.Where), textBytes(value)+8*int64(count(value))
+		where, bytes := eval.Compile(p.Where), size(value)
 		for i, e := range list {
 			if !where.MatchElement(e) {
 				continue
@@ -1005,7 +1009,9 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 			if isPrimary(created) {
 				winner = len(list)
 			}
-			list = append(list, created)
+			if len(created) > 0 { // primary: false is not in it, and says nothing
+				list = append(list, created)
+			}
 		}
 		set(onePrimary(list, winner))
 	}
