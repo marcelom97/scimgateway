@@ -26,13 +26,13 @@ type slowStore struct {
 	delay time.Duration
 }
 
-func (s slowStore) Create(ctx context.Context, u *scim.User) (*scim.User, error) {
+func (s slowStore) Create(ctx context.Context, u *scim.User, o scim.CreateOptions) (*scim.User, error) {
 	select {
 	case <-time.After(s.delay):
 	case <-ctx.Done():
 		return nil, fmt.Errorf("cancelled: %w", ctx.Err())
 	}
-	return s.Store.Create(ctx, u)
+	return s.Store.Create(ctx, u, o)
 }
 
 func timedGateway(t *testing.T, limit, delay time.Duration, logs io.Writer) http.Handler {

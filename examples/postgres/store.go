@@ -188,7 +188,7 @@ func loadGroups(ctx context.Context, db querier, tenant string, need func(string
 type groups struct{ *table[scim.Group] }
 
 // Create stores a group with the members it arrives with
-func (g groups) Create(ctx context.Context, group *scim.Group) (created *scim.Group, err error) {
+func (g groups) Create(ctx context.Context, group *scim.Group, _ scim.CreateOptions) (created *scim.Group, err error) {
 	members := group.Members
 	err = g.transaction(ctx, func(tx *sql.Tx) error {
 		if created, err = g.insert(ctx, tx, group); err != nil {

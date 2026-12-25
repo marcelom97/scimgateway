@@ -273,7 +273,7 @@ func (u users) taken(name, id string) bool {
 }
 
 // Create is INSERT INTO users ...; the unique index answers a duplicate
-func (u users) Create(_ context.Context, user *scim.User) (*scim.User, error) {
+func (u users) Create(_ context.Context, user *scim.User, _ scim.CreateOptions) (*scim.User, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.stats.Transactions++
@@ -455,7 +455,7 @@ func (g groups) insertMembers(groupID string, list []scim.MemberRef) (inserted i
 	return inserted
 }
 
-func (g groups) Create(_ context.Context, group *scim.Group) (*scim.Group, error) {
+func (g groups) Create(_ context.Context, group *scim.Group, _ scim.CreateOptions) (*scim.Group, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.stats.Transactions++

@@ -84,7 +84,7 @@ func TestRequestLimits(t *testing.T) {
 	ctx := context.Background()
 	backend := scimtest.NewMemoryBackend().Backend()
 	for i := range 30 {
-		if _, err := backend.Users.Create(ctx, &scim.User{UserName: fmt.Sprint("user", i)}); err != nil {
+		if _, err := backend.Users.Create(ctx, &scim.User{UserName: fmt.Sprint("user", i)}, scim.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -283,7 +283,7 @@ func TestAClientCannotSetWhatTheServerOwns(t *testing.T) {
 func TestConcurrentReadsShareNothing(t *testing.T) {
 	backend := scimtest.NewMemoryBackend().Backend()
 	shared := must(backend.Users.Create(context.Background(), &scim.User{UserName: "alice", Emails: []scim.Email{{Value: "a@x"}},
-		Extensions: map[string]json.RawMessage{scim.SchemaEnterpriseUser: json.RawMessage(`{"manager":{"value":"m"}}`)}}))
+		Extensions: map[string]json.RawMessage{scim.SchemaEnterpriseUser: json.RawMessage(`{"manager":{"value":"m"}}`)}}, scim.CreateOptions{}))
 	backend.Users = same{backend.Users, shared}
 	gw := openGateway(t, backend, scimgateway.Limits{})
 	var wg sync.WaitGroup
@@ -424,9 +424,9 @@ func (c counting) List(ctx context.Context, q scim.Query) (scim.Page[scim.User],
 	*c.calls++
 	return c.Store.List(ctx, q)
 }
-func (c counting) Create(ctx context.Context, u *scim.User) (*scim.User, error) {
+func (c counting) Create(ctx context.Context, u *scim.User, o scim.CreateOptions) (*scim.User, error) {
 	*c.calls++
-	return c.Store.Create(ctx, u)
+	return c.Store.Create(ctx, u, o)
 }
 
 // An attribute of a registered extension that is read-only is the backend's,
@@ -445,7 +445,7 @@ func TestReadOnlyAttributeOfAnExtension(t *testing.T) {
 	if err := scim.SetExtension(&stored.Extensions, urn, map[string]any{"grade": "A"}); err != nil {
 		t.Fatal(err)
 	}
-	stored, err = backend.Users.Create(t.Context(), stored)
+	stored, err = backend.Users.Create(t.Context(), stored, scim.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

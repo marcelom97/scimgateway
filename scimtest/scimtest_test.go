@@ -223,8 +223,8 @@ func (m rewritesVersion) Get(ctx context.Context, id string, o scim.GetOptions) 
 	u, err := m.users.Get(ctx, id, o)
 	return m.out(u, err, o)
 }
-func (m rewritesVersion) Create(ctx context.Context, u *scim.User) (*scim.User, error) {
-	created, err := m.users.Create(ctx, u)
+func (m rewritesVersion) Create(ctx context.Context, u *scim.User, o scim.CreateOptions) (*scim.User, error) {
+	created, err := m.users.Create(ctx, u, o)
 	return m.out(created, err, scim.GetOptions{})
 }
 
@@ -266,9 +266,9 @@ func newUserTable(keep, hide bool, unique bool) *memstore.Table[scim.User] {
 // what the kit handed over cannot tell what was asked for.
 type changesItsArgument struct{ users }
 
-func (m changesItsArgument) Create(ctx context.Context, u *scim.User) (*scim.User, error) {
+func (m changesItsArgument) Create(ctx context.Context, u *scim.User, o scim.CreateOptions) (*scim.User, error) {
 	u.Extensions = nil
-	return m.users.Create(ctx, u)
+	return m.users.Create(ctx, u, o)
 }
 func (m changesItsArgument) Replace(ctx context.Context, id string, u *scim.User, o scim.ReplaceOptions) (*scim.User, error) {
 	u.Extensions = nil
@@ -358,10 +358,10 @@ func (m dropsGroupExtensions) Get(ctx context.Context, id string, o scim.GetOpti
 // forgetsMembersOnCreate stores a new group without the members it came with
 type forgetsMembersOnCreate struct{ groups }
 
-func (m forgetsMembersOnCreate) Create(ctx context.Context, g *scim.Group) (*scim.Group, error) {
+func (m forgetsMembersOnCreate) Create(ctx context.Context, g *scim.Group, o scim.CreateOptions) (*scim.Group, error) {
 	without := *g
 	without.Members = nil
-	return m.groups.Create(ctx, &without)
+	return m.groups.Create(ctx, &without, o)
 }
 
 // filtersWithoutMembers skips the members the response does not want and
@@ -839,13 +839,13 @@ func (h hooked) give(u *scim.User, err error) (*scim.User, error) {
 func (h hooked) Get(ctx context.Context, id string, o scim.GetOptions) (*scim.User, error) {
 	return h.give(h.users.Get(ctx, id, o))
 }
-func (h hooked) Create(ctx context.Context, u *scim.User) (*scim.User, error) {
+func (h hooked) Create(ctx context.Context, u *scim.User, o scim.CreateOptions) (*scim.User, error) {
 	if h.write != nil {
 		if err := h.write("", u); err != nil {
 			return nil, err
 		}
 	}
-	return h.give(h.users.Create(ctx, u))
+	return h.give(h.users.Create(ctx, u, o))
 }
 func (h hooked) Replace(ctx context.Context, id string, u *scim.User, o scim.ReplaceOptions) (*scim.User, error) {
 	if _, err := h.users.Get(ctx, id, scim.GetOptions{}); err == nil && h.write != nil {
@@ -916,8 +916,8 @@ func (s hashed[T]) Get(ctx context.Context, id string, _ scim.GetOptions) (*T, e
 	return s.read(ctx, id)
 }
 
-func (s hashed[T]) Create(ctx context.Context, r *T) (*T, error) {
-	created, err := s.Store.Create(ctx, r)
+func (s hashed[T]) Create(ctx context.Context, r *T, o scim.CreateOptions) (*T, error) {
+	created, err := s.Store.Create(ctx, r, o)
 	if err != nil {
 		return nil, err
 	}
@@ -975,8 +975,8 @@ func (n *numbered[T]) outer(r *T, err error) (*T, error) {
 	return r, err
 }
 
-func (n *numbered[T]) Create(ctx context.Context, r *T) (*T, error) {
-	created, err := n.Store.Create(ctx, r)
+func (n *numbered[T]) Create(ctx context.Context, r *T, o scim.CreateOptions) (*T, error) {
+	created, err := n.Store.Create(ctx, r, o)
 	if err == nil {
 		n.mu.Lock()
 		n.ids = append(n.ids, *n.id(created))
@@ -1024,11 +1024,11 @@ type knownMembers struct {
 	users users
 }
 
-func (g knownMembers) Create(ctx context.Context, r *scim.Group) (*scim.Group, error) {
+func (g knownMembers) Create(ctx context.Context, r *scim.Group, o scim.CreateOptions) (*scim.Group, error) {
 	if err := allKnown(ctx, r.Members, g.users); err != nil {
 		return nil, err
 	}
-	return g.groups.Create(ctx, r)
+	return g.groups.Create(ctx, r, o)
 }
 
 func (g knownMembers) Replace(ctx context.Context, id string, r *scim.Group, o scim.ReplaceOptions) (*scim.Group, error) {
@@ -1311,8 +1311,8 @@ func (m versionsWithout) stamp(u *scim.User, err error) (*scim.User, error) {
 func (m versionsWithout) Get(ctx context.Context, id string, o scim.GetOptions) (*scim.User, error) {
 	return m.stamp(m.users.Get(ctx, id, o))
 }
-func (m versionsWithout) Create(ctx context.Context, u *scim.User) (*scim.User, error) {
-	return m.stamp(m.users.Create(ctx, u))
+func (m versionsWithout) Create(ctx context.Context, u *scim.User, o scim.CreateOptions) (*scim.User, error) {
+	return m.stamp(m.users.Create(ctx, u, o))
 }
 func (m versionsWithout) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
 	page, err := m.users.List(ctx, q)

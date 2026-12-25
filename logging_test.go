@@ -144,7 +144,7 @@ func TestQueriesForSecretsAreNotLogged(t *testing.T) {
 
 type broken struct{ scim.Store[scim.User] }
 
-func (broken) Create(ctx context.Context, u *scim.User) (*scim.User, error) {
+func (broken) Create(ctx context.Context, u *scim.User, _ scim.CreateOptions) (*scim.User, error) {
 	switch u.UserName {
 	case "panics":
 		panic("in the store")

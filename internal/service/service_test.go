@@ -693,7 +693,7 @@ func TestALostRaceDoesNotCountAsWork(t *testing.T) {
 	for i := range members {
 		members[i].Value = fmt.Sprint("user-", i)
 	}
-	g, err := backend.Groups.Create(ctx, &scim.Group{DisplayName: "G", Members: members})
+	g, err := backend.Groups.Create(ctx, &scim.Group{DisplayName: "G", Members: members}, scim.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

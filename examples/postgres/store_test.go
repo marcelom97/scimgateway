@@ -93,7 +93,7 @@ func compareFilters(t *testing.T, usersFile, filtersFile string) (asked, inSQL i
 		t.Fatal(err)
 	}
 	for _, u := range list {
-		if _, err := users.Create(ctx, u); err != nil {
+		if _, err := users.Create(ctx, u, scim.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -278,11 +278,11 @@ func TestTwoProcesses(t *testing.T) {
 func TestDeleteWaitsForTheGroup(t *testing.T) {
 	store, name, ctx := open(t), tenant(), context.Background()
 	b := store.For(name)
-	u, err := b.Users.Create(ctx, &scim.User{UserName: "bjensen"})
+	u, err := b.Users.Create(ctx, &scim.User{UserName: "bjensen"}, scim.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := b.Groups.Create(ctx, &scim.Group{DisplayName: "Everyone", Members: []scim.MemberRef{{Value: "z"}, {Value: u.ID}, {Value: "a"}}})
+	g, err := b.Groups.Create(ctx, &scim.Group{DisplayName: "Everyone", Members: []scim.MemberRef{{Value: "z"}, {Value: u.ID}, {Value: "a"}}}, scim.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +319,7 @@ func TestDeleteWaitsForTheGroup(t *testing.T) {
 // response wants less than the filter needs
 func TestWhatSQLLeavesOver(t *testing.T) {
 	b, ctx := open(t).For(tenant()), context.Background()
-	g, err := b.Groups.Create(ctx, &scim.Group{DisplayName: "Everyone", Members: []scim.MemberRef{{Value: "1", Display: "Zoë"}}})
+	g, err := b.Groups.Create(ctx, &scim.Group{DisplayName: "Everyone", Members: []scim.MemberRef{{Value: "1", Display: "Zoë"}}}, scim.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

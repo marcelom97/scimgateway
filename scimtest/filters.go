@@ -48,7 +48,7 @@ func checkFilters[T inmem.Resource](c *config, s subject[T]) []Finding {
 		for _, d := range choices {
 			var r *T
 			if r, err = s.codec.To(d); err == nil {
-				_, err = s.store.Create(ctx, r)
+				_, err = s.store.Create(ctx, r, scim.CreateOptions{})
 			}
 			if !errors.Is(err, scim.ErrInvalidValue) {
 				break

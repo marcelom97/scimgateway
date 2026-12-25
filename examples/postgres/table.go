@@ -129,7 +129,9 @@ func (t *table[T]) read(ctx context.Context, need func(string) bool, query strin
 	return list, t.load(ctx, t.db, t.tenant, need, byID, ids)
 }
 
-func (t *table[T]) Create(ctx context.Context, r *T) (*T, error) { return t.insert(ctx, t.db, r) }
+func (t *table[T]) Create(ctx context.Context, r *T, _ scim.CreateOptions) (*T, error) {
+	return t.insert(ctx, t.db, r)
+}
 
 func (t *table[T]) insert(ctx context.Context, db querier, r *T) (*T, error) {
 	names, values, err := t.row(r)

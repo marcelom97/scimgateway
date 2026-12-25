@@ -38,9 +38,9 @@ func (s audited[T]) List(ctx context.Context, q scim.Query) (scim.Page[T], error
 	return s.Store.List(ctx, q)
 }
 
-func (s audited[T]) Create(ctx context.Context, r *T) (*T, error) {
+func (s audited[T]) Create(ctx context.Context, r *T, o scim.CreateOptions) (*T, error) {
 	s.note(ctx, "Create")
-	return s.Store.Create(ctx, r)
+	return s.Store.Create(ctx, r, o)
 }
 
 func (s audited[T]) Replace(ctx context.Context, id string, r *T, o scim.ReplaceOptions) (*T, error) {

@@ -44,8 +44,8 @@ func (v versioned) out(u *scim.User, err error) (*scim.User, error) {
 func (v versioned) Get(ctx context.Context, id string, o scim.GetOptions) (*scim.User, error) {
 	return v.out(v.Store.Get(ctx, id, o))
 }
-func (v versioned) Create(ctx context.Context, u *scim.User) (*scim.User, error) {
-	return v.out(v.Store.Create(ctx, u))
+func (v versioned) Create(ctx context.Context, u *scim.User, o scim.CreateOptions) (*scim.User, error) {
+	return v.out(v.Store.Create(ctx, u, o))
 }
 func (v versioned) Replace(ctx context.Context, id string, u *scim.User, o scim.ReplaceOptions) (*scim.User, error) {
 	return v.out(v.Store.Replace(ctx, id, u, o))
@@ -285,7 +285,7 @@ func TestV1StoredUsersCanBeUpdated(t *testing.T) {
 		if err := gw.Mount("hr", backend.Backend(), auth.None()); err != nil {
 			t.Fatal(err)
 		}
-		created, err := backend.Users.Create(context.Background(), &u)
+		created, err := backend.Users.Create(context.Background(), &u, scim.CreateOptions{})
 		if err != nil {
 			t.Fatalf("%s: %v", u.UserName, err)
 		}
@@ -328,7 +328,7 @@ func TestV1StoredUsersCanBeUpdated(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := scim.User{UserName: "n", Extensions: map[string]json.RawMessage{ent: json.RawMessage(`{"employeeNumber":701984}`)}}
-	if _, err := fresh.Users.Create(context.Background(), &u); err != nil {
+	if _, err := fresh.Users.Create(context.Background(), &u, scim.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := call(gw2, "GET", "/hr/Users?filter="+url.QueryEscape(ent+`:employeeNumber eq "701984"`), ""); got.body["totalResults"] != float64(1) {
@@ -357,7 +357,7 @@ func TestManagerNameThroughWrites(t *testing.T) {
 	} {
 		backend := scimtest.NewMemoryBackend().Backend()
 		stored, err := backend.Users.Create(ctx, &scim.User{UserName: "alice", Extensions: map[string]json.RawMessage{
-			scim.SchemaEnterpriseUser: json.RawMessage(`{"manager":{"value":"m1","displayName":"Bob"}}`)}})
+			scim.SchemaEnterpriseUser: json.RawMessage(`{"manager":{"value":"m1","displayName":"Bob"}}`)}}, scim.CreateOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}

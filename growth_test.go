@@ -28,7 +28,7 @@ func TestStructsThatGrowCannotBeCompared(t *testing.T) {
 		return n
 	}
 	for _, grows := range []any{
-		scimgateway.Options{}, scimgateway.PerCaller{}, scim.Backend{}, scim.Shape{}, scim.TypeShape{}, scim.Capabilities{}, scim.GetOptions{}, scim.ReplaceOptions{},
+		scimgateway.Options{}, scimgateway.PerCaller{}, scim.Backend{}, scim.Shape{}, scim.TypeShape{}, scim.Capabilities{}, scim.GetOptions{}, scim.CreateOptions{}, scim.ReplaceOptions{},
 		scim.DeleteOptions{}, scim.Query{}, scim.Page[scim.User]{}, scim.MemberChange{}, scim.Attribute{}, scim.Schema{}, scim.ResourceType{},
 		scim.ParseOptions{}, scim.Projection{}, scim.User{}, scim.Group{}, scim.EnterpriseUser{}, scim.Manager{},
 		auth.Principal{}, auth.Refusal{}, auth.Scheme{}, auth.Token{}, scimtest.ClientOptions{},

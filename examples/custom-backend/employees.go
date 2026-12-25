@@ -123,7 +123,7 @@ func (p provisioning) List(_ context.Context, q scim.Query) (scim.Page[scim.User
 	return inmem.List(all, q)
 }
 
-func (p provisioning) Create(_ context.Context, u *scim.User) (*scim.User, error) {
+func (p provisioning) Create(_ context.Context, u *scim.User, _ scim.CreateOptions) (*scim.User, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := time.Now().UTC()

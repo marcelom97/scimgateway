@@ -114,7 +114,7 @@ func (t *Table[T]) List(_ context.Context, q scim.Query) (scim.Page[T], error) {
 }
 
 // Create stores a copy of r under a new id.
-func (t *Table[T]) Create(_ context.Context, r *T) (*T, error) {
+func (t *Table[T]) Create(_ context.Context, r *T, _ scim.CreateOptions) (*T, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.taken(r, "") {

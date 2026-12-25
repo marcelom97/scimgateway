@@ -438,7 +438,7 @@ func TestThePasswordStopsAtTheBoundary(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		// the store holds a hash, as if v1 had put it there
-		stored, _ := store.Create(context.Background(), &scim.User{UserName: "alice", Password: "$2a$10$storedBcryptHash"})
+		stored, _ := store.Create(context.Background(), &scim.User{UserName: "alice", Password: "$2a$10$storedBcryptHash"}, scim.CreateOptions{})
 		path := "/hr/Users/" + stored.ID
 
 		for _, request := range [][3]string{
@@ -685,8 +685,8 @@ func (f fixedID) rename(u *scim.User, err error) (*scim.User, error) {
 	return u, err
 }
 
-func (f fixedID) Create(ctx context.Context, u *scim.User) (*scim.User, error) {
-	return f.rename(f.Store.Create(ctx, u))
+func (f fixedID) Create(ctx context.Context, u *scim.User, o scim.CreateOptions) (*scim.User, error) {
+	return f.rename(f.Store.Create(ctx, u, o))
 }
 
 func (f fixedID) Get(ctx context.Context, id string, o scim.GetOptions) (*scim.User, error) {

@@ -218,7 +218,7 @@ func (t *table[T]) read(ctx context.Context, query string, args []any) (list []*
 	return list, rows.Err()
 }
 
-func (t *table[T]) Create(ctx context.Context, r *T) (*T, error) {
+func (t *table[T]) Create(ctx context.Context, r *T, _ scim.CreateOptions) (*T, error) {
 	if err := t.prepare(r); err != nil {
 		return nil, err
 	}

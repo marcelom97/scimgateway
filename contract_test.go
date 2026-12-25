@@ -301,8 +301,8 @@ func (s smuggles) Get(ctx context.Context, id string, o scim.GetOptions) (*scim.
 	u, err := s.Store.Get(ctx, id, o)
 	return s.add(u), err
 }
-func (s smuggles) Create(ctx context.Context, u *scim.User) (*scim.User, error) {
-	u, err := s.Store.Create(ctx, u)
+func (s smuggles) Create(ctx context.Context, u *scim.User, o scim.CreateOptions) (*scim.User, error) {
+	u, err := s.Store.Create(ctx, u, o)
 	return s.add(u), err
 }
 func (s smuggles) Replace(ctx context.Context, id string, u *scim.User, o scim.ReplaceOptions) (*scim.User, error) {

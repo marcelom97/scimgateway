@@ -155,7 +155,7 @@ type Store[T any] interface {
 	// one, or a member or a manager that it does not know. A store never
 	// leaves such a value out and reports success. What it never keeps is
 	// not in its type: see [Backend].
-	Create(ctx context.Context, r *T) (*T, error)
+	Create(ctx context.Context, r *T, o CreateOptions) (*T, error)
 
 	// Replace stores r as the whole new state of the resource with this id
 	// and returns it as stored. The gateway calls it for PUT and for PATCH,
@@ -196,6 +196,12 @@ type grows [0]func()
 // GetOptions are the options of [Store.Get].
 type GetOptions struct {
 	Attributes Projection
+}
+
+// CreateOptions are the options of [Store.Create]. There are none yet: they
+// are here because a method of an interface can never get another argument.
+type CreateOptions struct {
+	_ grows
 }
 
 // ReplaceOptions are the options of [Store.Replace].

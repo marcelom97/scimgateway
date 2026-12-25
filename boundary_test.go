@@ -35,8 +35,8 @@ func (s vaultStore) with(u *scim.User) *scim.User {
 	return u
 }
 
-func (s vaultStore) Create(ctx context.Context, u *scim.User) (*scim.User, error) {
-	u, err := s.Store.Create(ctx, u)
+func (s vaultStore) Create(ctx context.Context, u *scim.User, o scim.CreateOptions) (*scim.User, error) {
+	u, err := s.Store.Create(ctx, u, o)
 	return s.with(u), err
 }
 
@@ -190,7 +190,7 @@ func TestCredentialsOfOneTenantShareTheQueue(t *testing.T) {
 	}, tokens); err != nil {
 		t.Fatal(err)
 	}
-	created, err := users.Create(context.Background(), &scim.User{UserName: "alice"})
+	created, err := users.Create(context.Background(), &scim.User{UserName: "alice"}, scim.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

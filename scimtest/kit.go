@@ -179,7 +179,7 @@ func checkIDs(b scim.Backend) []Finding {
 	users, groups := userSubject(b), groupSubject(b)
 	taken := people(ctx, b, 3)
 	for n := range 3 {
-		g, err := b.Groups.Create(ctx, groups.make(n+1))
+		g, err := b.Groups.Create(ctx, groups.make(n+1), scim.CreateOptions{})
 		if err != nil || g == nil {
 			return nil // checkStore has reported it
 		}
@@ -200,13 +200,13 @@ func checkDeletedMember(c *config, b scim.Backend) []Finding {
 	if !writable(groups.typ, "members") {
 		return nil
 	}
-	u, err := b.Users.Create(ctx, users.make(1))
+	u, err := b.Users.Create(ctx, users.make(1), scim.CreateOptions{})
 	if err != nil || u == nil {
 		return nil // checkStore has reported it
 	}
 	g := groups.make(1)
 	g.Members = []scim.MemberRef{{Value: u.ID, Type: "User"}}
-	created, err := b.Groups.Create(ctx, g)
+	created, err := b.Groups.Create(ctx, g, scim.CreateOptions{})
 	if err != nil || created == nil {
 		return nil
 	}
@@ -265,7 +265,7 @@ func (s subject[T]) linked(ctx context.Context, d doc.Doc, n int) doc.Doc {
 // invented one when it has no users. Different n, different people.
 func person(ctx context.Context, b scim.Backend, n int) string {
 	if b.Users != nil {
-		if u, err := b.Users.Create(ctx, userSubject(b).make(n)); err == nil && u != nil && u.ID != "" {
+		if u, err := b.Users.Create(ctx, userSubject(b).make(n), scim.CreateOptions{}); err == nil && u != nil && u.ID != "" {
 			return u.ID
 		}
 	}
@@ -577,7 +577,7 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 	}
 
 	// Create returns the resource as stored
-	created, err := s.store.Create(ctx, s.make(1))
+	created, err := s.store.Create(ctx, s.make(1), scim.CreateOptions{})
 	if err != nil || created == nil {
 		fail("create", "Create returned (%v, %v)", created != nil, err)
 		return out
@@ -681,10 +681,10 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 	if s.unique != "" {
 		duplicate := s.make(1)
 		s.clash(duplicate, labelled("kit first writer")) // the value the stored resource has now
-		if _, err := s.store.Create(ctx, duplicate); !errors.Is(err, scim.ErrUniqueness) {
+		if _, err := s.store.Create(ctx, duplicate, scim.CreateOptions{}); !errors.Is(err, scim.ErrUniqueness) {
 			fail(s.unique+" is unique", "a second Create returned %v", err)
 		}
-		other, err := s.store.Create(ctx, s.make(2))
+		other, err := s.store.Create(ctx, s.make(2), scim.CreateOptions{})
 		if err != nil || other == nil {
 			fail("create", "Create returned (%v, %v)", other != nil, err)
 			return out
@@ -700,7 +700,7 @@ func checkStore[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 
 	// Lists: exact pages, an exact total, an exact filter
 	for n := 3; n <= 6; n++ {
-		if _, err := s.store.Create(ctx, s.make(n)); err != nil {
+		if _, err := s.store.Create(ctx, s.make(n), scim.CreateOptions{}); err != nil {
 			fail("create", "Create %d: %v", n, err)
 		}
 	}
@@ -803,7 +803,7 @@ func checkSort[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 	for i, label := range labels {
 		r := s.make(i + 1)
 		s.relabel(r, label)
-		if _, err := s.store.Create(ctx, r); err != nil {
+		if _, err := s.store.Create(ctx, r, scim.CreateOptions{}); err != nil {
 			return []Finding{{s.name + "/create", fmt.Sprintf("%s %q: %v", s.text, label, err)}}
 		}
 	}
@@ -975,7 +975,7 @@ func checkState[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 	}
 
 	everything := s.linked(ctx, s.full(1), 11)
-	created, err := s.store.Create(ctx, state(everything))
+	created, err := s.store.Create(ctx, state(everything), scim.CreateOptions{})
 	if errors.Is(err, scim.ErrInvalidValue) {
 		// The values of an extension the kit does not know are made up, and a
 		// store may have rules for them
@@ -984,7 +984,7 @@ func checkState[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 				delete(everything, e.Schema.ID)
 			}
 		}
-		created, err = s.store.Create(ctx, state(everything))
+		created, err = s.store.Create(ctx, state(everything), scim.CreateOptions{})
 	}
 	id, _ := s.head(created)
 	if err != nil || id == "" {
@@ -1000,7 +1000,7 @@ func checkState[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 	// A second value of a list, such as another e-mail address, is stored or
 	// refused. Nobody notices one that is dropped.
 	two := twoValues(s.typ, s.linked(ctx, s.full(3), 13), s.full(4))
-	if created, err := s.store.Create(ctx, state(two)); err == nil {
+	if created, err := s.store.Create(ctx, state(two), scim.CreateOptions{}); err == nil {
 		id, _ := s.head(created)
 		if have, _ := read(id); have != nil {
 			expect("a full read returns what was stored", "Create", two, have)
@@ -1017,7 +1017,7 @@ func checkState[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 			delete(small, key)
 		}
 	}
-	created, err = s.store.Create(ctx, state(small))
+	created, err = s.store.Create(ctx, state(small), scim.CreateOptions{})
 	id, _ = s.head(created)
 	if err != nil || id == "" {
 		fail("create", "a resource with only what the type requires: %v", err)
@@ -1094,7 +1094,7 @@ func checkNever[T inmem.Resource](c *config, s subject[T], members func(ctx cont
 	if err != nil {
 		return nil
 	}
-	created, err := s.store.Create(ctx, first)
+	created, err := s.store.Create(ctx, first, scim.CreateOptions{})
 	id, _ := s.head(created)
 	if err != nil || id == "" {
 		return nil // checkState has reported it
@@ -1147,7 +1147,7 @@ func checkNever[T inmem.Resource](c *config, s subject[T], members func(ctx cont
 // only for groups.
 func checkCollision[T inmem.Resource](c *config, s subject[T]) []Finding {
 	ctx := context.Background()
-	created, err := s.store.Create(ctx, s.make(1))
+	created, err := s.store.Create(ctx, s.make(1), scim.CreateOptions{})
 	id, version := "", s.version(created)
 	if id, _ = s.head(created); err != nil || id == "" || version == "" {
 		return nil // checkStore has reported it
@@ -1210,7 +1210,7 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 		return u
 	}
 	sent := user()
-	created, err := b.Users.Create(ctx, user())
+	created, err := b.Users.Create(ctx, user(), scim.CreateOptions{})
 	if err != nil || created == nil {
 		return nil // checkState has reported it
 	}
@@ -1303,7 +1303,7 @@ func checkGroups(c *config, b scim.Backend) (out []Finding) {
 	group := groupSubject(b).make(1)
 	ids := people(ctx, b, 2)
 	group.Members = []scim.MemberRef{{Value: ids[0], Display: "One"}, {Value: ids[1]}}
-	created, err := b.Groups.Create(ctx, group)
+	created, err := b.Groups.Create(ctx, group, scim.CreateOptions{})
 	if err != nil || created == nil {
 		fail("create", "a group with members: (%v, %v)", created != nil, err)
 		return out
@@ -1350,7 +1350,7 @@ func checkWritePath(c *config, b scim.Backend) (out []Finding) {
 	if err != nil {
 		return []Finding{{"Group/write path", "the kit's own group: " + err.Error()}}
 	}
-	created, err := b.Groups.Create(ctx, group)
+	created, err := b.Groups.Create(ctx, group, scim.CreateOptions{})
 	if err != nil || created == nil {
 		return []Finding{{"Group/write path", fmt.Sprintf("Create returned (%v, %v)", created != nil, err)}}
 	}
@@ -1404,8 +1404,8 @@ func checkMembers(c *config, b scim.Backend) (out []Finding) {
 		out = append(out, Finding{"Members/" + check, fmt.Sprintf(format, args...)})
 	}
 	group := groupSubject(b).make
-	g, err := b.Groups.Create(ctx, group(1))
-	other, err2 := b.Groups.Create(ctx, group(2))
+	g, err := b.Groups.Create(ctx, group(1), scim.CreateOptions{})
+	other, err2 := b.Groups.Create(ctx, group(2), scim.CreateOptions{})
 	if err != nil || err2 != nil || g == nil || other == nil || g.Meta == nil {
 		fail("create", "%v %v", err, err2)
 		return out

@@ -117,7 +117,7 @@ func largeGroup(t *testing.T, store *sqlish.Store, members int) *scim.Group {
 	for i := range members {
 		group.Members = append(group.Members, scim.MemberRef{Value: fmt.Sprintf("user-%05d", i)})
 	}
-	created, err := store.For("acme").Groups.Create(context.Background(), group)
+	created, err := store.For("acme").Groups.Create(context.Background(), group, scim.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestAttributesAndMembersAreOneWrite(t *testing.T) {
 	store := sqlish.Open()
 	h := gateway(t, store)
 	group := largeGroup(t, store, 3)
-	if _, err := store.For("acme").Groups.Create(context.Background(), &scim.Group{DisplayName: "Everyone", ExternalID: "taken"}); err != nil {
+	if _, err := store.For("acme").Groups.Create(context.Background(), &scim.Group{DisplayName: "Everyone", ExternalID: "taken"}, scim.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	body := `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[

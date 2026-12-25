@@ -191,7 +191,7 @@ A v1 plugin is one type with 11 to 15 methods; a v2 backend is one store per res
 | `GetUser(ctx, id, attributes)` | `Get(ctx, id, scim.GetOptions)` |
 | `GetUsers(ctx, params)` | Deleted |
 | `QueryUsers(ctx, params)` (optional) | `List(ctx, scim.Query)`, required. For data in memory: `inmem.List(all, q)` |
-| `CreateUser(ctx, user)` | `Create(ctx, user)` |
+| `CreateUser(ctx, user)` | `Create(ctx, user, scim.CreateOptions)` |
 | `ModifyUser(ctx, id, patch)` | **Deleted.** The gateway applies the PATCH and calls `Replace` |
 | `ReplaceUser(ctx, id, user)` (optional) | `Replace(ctx, id, user, scim.ReplaceOptions)`, required, and it compares the version |
 | `DeleteUser(ctx, id)` | `Delete(ctx, id, scim.DeleteOptions)` |

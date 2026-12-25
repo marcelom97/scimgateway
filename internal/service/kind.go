@@ -182,7 +182,7 @@ func (e erased[T]) Create(ctx context.Context, d doc.Doc) (doc.Doc, error) {
 	if err != nil {
 		return nil, err
 	}
-	return e.in(e.s.Create(ctx, v))
+	return e.in(e.s.Create(ctx, v, scim.CreateOptions{}))
 }
 
 func (e erased[T]) Replace(ctx context.Context, id string, d doc.Doc, expected string) (doc.Doc, error) {

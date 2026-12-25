@@ -83,7 +83,7 @@ func compareFilters(t *testing.T, usersFile, filtersFile string) (asked, inSQL i
 		t.Fatal(err)
 	}
 	for _, u := range list {
-		if _, err := users.Create(ctx, u); err != nil {
+		if _, err := users.Create(ctx, u, scim.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -131,7 +131,7 @@ func TestReplaceHoldsTheLock(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "scim.db")
 	one, two := open(t, path), open(t, path)
-	u, err := one.users.Create(ctx, &scim.User{UserName: "bjensen"})
+	u, err := one.users.Create(ctx, &scim.User{UserName: "bjensen"}, scim.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestReplaceHoldsTheLock(t *testing.T) {
 func TestThePasswordIsHashedBeforeTheLock(t *testing.T) {
 	ctx := context.Background()
 	s := open(t, filepath.Join(t.TempDir(), "scim.db"))
-	u, err := s.users.Create(ctx, &scim.User{UserName: "bjensen"})
+	u, err := s.users.Create(ctx, &scim.User{UserName: "bjensen"}, scim.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
