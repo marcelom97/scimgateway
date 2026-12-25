@@ -107,8 +107,38 @@ func TestFilterValuesAreNotLogged(t *testing.T) {
 			t.Errorf("at debug level, outside the query: %s", got)
 		}
 	}
-	if queries != 12 {
-		t.Errorf("at debug level %d queries, want 12", queries)
+	if queries != 9 { // those with password are not among them
+		t.Errorf("at debug level %d queries, want 9", queries)
+	}
+}
+
+// A query that names a value nobody can read is not logged at any level: a
+// client that filters by a password has put one there. It does not matter
+// that the request is refused, nor how the name is written.
+func TestQueriesForSecretsAreNotLogged(t *testing.T) {
+	b := scimtest.NewMemoryBackend().Backend()
+	b.UserType = scim.UserType()
+	b.UserType.Extensions = append(b.UserType.Extensions, scim.SchemaExtension{Schema: &scim.Schema{ID: "urn:acme:door", Attributes: []*scim.Attribute{
+		{Name: "lock", Type: scim.Complex, SubAttributes: []*scim.Attribute{{Name: "doorCode", Mutability: scim.WriteOnly, Returned: scim.ReturnedNever}, {Name: "side"}}},
+	}}})
+	gw, records := logged(t, b, slog.LevelDebug)
+	for query, secret := range map[string]bool{
+		"filter=password+eq+%22s3cret%22": true, "filter=PASSWORD+eq+%22s3cret%22": true, "filter=pass%77ord+eq+%22s3cret%22": true,
+		"filter=title+pr+and+urn:ietf:params:scim:schemas:core:2.0:User:password+eq+%22s3cret%22": true,
+		"filter=urn:acme:door:lock.doorcode+eq+%22s3cret%22":                                      true,
+		"filter=password+eq+%22s3cret%22&%zz":                                                     true, // cannot be decoded
+		"filter=urn:acme:door:lock.side+eq+%22s3cret%22":                                          false,
+	} {
+		call(gw, "GET", "/hr/Users?"+query, "", bearer("a-long-enough-token"))
+		call(gw, "GET", "/hr/Users?"+query, "")
+		data, _ := json.Marshal(records())
+		if strings.Contains(string(data), "s3cret") == secret {
+			t.Errorf("%s: %s", query, data)
+		}
+	}
+	call(gw, "GET", "/nothing/Users?filter=password+eq+%22s3cret%22", "")
+	if data, _ := json.Marshal(records()); strings.Contains(string(data), "s3cret") {
+		t.Errorf("without a mount: %s", data)
 	}
 }
 

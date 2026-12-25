@@ -89,7 +89,7 @@ var discovery = map[string]bool{"ServiceProviderConfig": true, "ResourceTypes": 
 func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest string) {
 	rec := &recorder{ResponseWriter: w}
 	w = rec
-	defer s.logRequest(rec, r, time.Now())
+	defer s.logRequest(rec, r, m, time.Now())
 	// A panic is a 500 for this request, never the end of the process
 	defer func() {
 		if p := recover(); p != nil {
@@ -675,7 +675,7 @@ func (s *Server) refs(m *Mount, row *scim.Attribute, v any) any {
 func (s *Server) NotFound(w http.ResponseWriter, r *http.Request) {
 	rec := &recorder{ResponseWriter: w}
 	w = rec
-	defer s.logRequest(rec, r, time.Now())
+	defer s.logRequest(rec, r, nil, time.Now())
 	s.limitBody(w, r)
 	s.fail(w, r, nil, scim.Errorf(scim.ErrNotFound, "no such endpoint"))
 }
@@ -778,8 +778,8 @@ func (rec *recorder) Unwrap() http.ResponseWriter { return rec.ResponseWriter }
 
 // logRequest writes the one record every request gets. The query can hold
 // personal data in filter values, such as userName eq "ann@example.com":
-// only at debug level.
-func (s *Server) logRequest(rec *recorder, r *http.Request, start time.Time) {
+// only at debug level, and not when it asks for a password.
+func (s *Server) logRequest(rec *recorder, r *http.Request, m *Mount, start time.Time) {
 	level := slog.LevelInfo
 	switch {
 	case r.Context().Err() != nil: // the client left; the status reached no one
@@ -790,9 +790,41 @@ func (s *Server) logRequest(rec *recorder, r *http.Request, start time.Time) {
 	}
 	attrs := []any{"method", r.Method, "path", r.URL.Path, "status", rec.status, "duration_ms", time.Since(start).Milliseconds(), "remote_addr", r.RemoteAddr, "user_agent", r.UserAgent()}
 	if r.URL.RawQuery != "" && s.Logger.Enabled(r.Context(), slog.LevelDebug) {
-		attrs = append(attrs, "query", r.URL.RawQuery)
+		query := r.URL.RawQuery
+		if m.asksForSecret(query) {
+			query = "not logged: it names a value that is never returned"
+		}
+		attrs = append(attrs, "query", query)
 	}
 	s.Logger.Log(r.Context(), level, "HTTP request", attrs...)
+}
+
+// asksForSecret reports whether a query names a password, or another
+// attribute of the mount that is never returned. Such a request is refused,
+// and what it compares with is still the secret. It goes by the name alone,
+// anywhere in the query, and so says yes too often rather than too rarely.
+// m is nil when nothing is mounted under the name.
+func (m *Mount) asksForSecret(query string) bool {
+	text, err := url.QueryUnescape(query)
+	if err != nil { // no other part can be told from an escaped name
+		return true
+	}
+	text = scim.Fold(text)
+	if strings.Contains(text, "password") {
+		return true
+	}
+	if m == nil {
+		return false
+	}
+	var named func(rows []*scim.Attribute) bool
+	named = func(rows []*scim.Attribute) bool {
+		return slices.ContainsFunc(rows, func(a *scim.Attribute) bool {
+			return a.Returned == scim.ReturnedNever && strings.Contains(text, scim.Fold(a.Name)) || named(a.SubAttributes)
+		})
+	}
+	return slices.ContainsFunc(m.Types, func(t *scim.ResourceType) bool {
+		return named(t.Schema.Attributes) || slices.ContainsFunc(t.Extensions, func(e scim.SchemaExtension) bool { return named(e.Schema.Attributes) })
+	})
 }
 
 func errorBody(res scimerr.Response) map[string]any {
