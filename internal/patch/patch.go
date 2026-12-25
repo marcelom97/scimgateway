@@ -93,28 +93,71 @@ type Options struct {
 // Work bounds what the operations of one HTTP request do to long lists.
 // Operations, comparisons and the length of the list multiply, and only the
 // first two are the request's: ten thousand comparisons with each of a
-// hundred thousand members take a minute.
+// hundred thousand members take a minute. So do the length of a text and the
+// number of values it is written into: a megabyte for each of ten thousand
+// addresses is ten gigabytes in the response.
 type Work struct {
-	Left int // how often a stored value may still be looked at
+	Left  int   // how often a stored value may still be looked at; see looks
+	Bytes int64 // of text that may still be written into values a path selects
 
-	used int // by the last Apply; one that is tried again counts once
+	used  int // by the last Apply; one that is tried again counts once
+	wrote int64
 }
 
 // Done takes what the last Apply used off what is left
 func (w *Work) Done() {
 	w.Left -= w.used
-	w.used = 0
+	w.Bytes -= w.wrote
+	w.used, w.wrote = 0, 0
 }
 
-// look counts a walk over a list of n values that compares each a number of
-// times
-func (a *applier) look(n, comparisons int) error {
+// look counts a walk over a list that compares each value a number of times
+func (a *applier) look(list []any, comparisons int) error {
 	w := a.o.Work
 	if w == nil {
 		return nil
 	}
-	if w.used += n * max(comparisons, 1); w.used > w.Left {
+	for _, e := range list {
+		w.used += looks(e) * max(comparisons, 1)
+	}
+	if w.used > w.Left {
 		return scim.Errorf(scimerr.ErrTooLarge, "the operations go through a long list too often; name its values with value eq, or send fewer")
+	}
+	return nil
+}
+
+// looks is what one comparison with a value of a list counts: one, and one
+// more for every 8 bytes that its texts are longer than those of a member
+// are. That is about what it costs to compare them without case.
+func looks(e any) int { return 1 + int(max(textBytes(e)-64, 0)/8) }
+
+func textBytes(v any) (n int64) {
+	switch x := v.(type) {
+	case string:
+		return int64(len(x))
+	case json.RawMessage:
+		return int64(len(x))
+	case map[string]any:
+		for _, inside := range x {
+			n += textBytes(inside)
+		}
+	case []any:
+		for _, inside := range x {
+			n += textBytes(inside)
+		}
+	}
+	return n
+}
+
+// write counts a value that is written into one more place than the request
+// names
+func (a *applier) write(bytes int64) error {
+	w := a.o.Work
+	if w == nil {
+		return nil
+	}
+	if w.wrote += bytes; w.wrote > w.Bytes {
+		return scim.Errorf(scimerr.ErrTooLarge, "the operations write a long value into too many places; select fewer")
 	}
 	return nil
 }
@@ -372,7 +415,10 @@ func (o Options) locate(text string, value any, key bool) (path scim.Path, urn s
 	path, err = scim.ParsePath(text, o.parse())
 	text = strings.TrimSpace(text)
 	if err == nil && path.Schema == "" && !path.Attr.Known && o.Quirks.Has(quirk.ExtensionWithoutURN) {
-		if urn := o.only(path.Name); urn != "" {
+		if urn := schema.ExtensionWith(o.Type, path.Name); urn != "" {
+			if core := o.Type.Schema.ID + ":"; len(text) > len(core) && strings.EqualFold(text[:len(core)], core) {
+				text = text[len(core):]
+			}
 			path, err = scim.ParsePath(urn+":"+text, o.parse())
 			return path, "", err
 		}
@@ -392,20 +438,6 @@ func (o Options) locate(text string, value any, key bool) (path scim.Path, urn s
 		return whole, text, nil
 	}
 	return path, text, nil
-}
-
-// only returns the URN of the one registered extension that has an attribute
-// of this name, and "" when none has, or several
-func (o Options) only(name string) (urn string) {
-	for _, e := range o.Type.Extensions {
-		if _, _, ok := o.Type.Lookup(e.Schema.ID, name, ""); ok {
-			if urn != "" {
-				return ""
-			}
-			urn = e.Schema.ID
-		}
-	}
-	return urn
 }
 
 // claimed reports whether a registered schema's URN is the start of a path
@@ -813,9 +845,9 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 	case !multi || whole && (kind == Replace || kind == Remove && value == nil):
 	case whole && kind == Add && present != nil:
 	case a.named != nil:
-		err = a.look(len(list), 1)
+		err = a.look(list, 1)
 	default:
-		err = a.look(len(list), comparisons(p.Where))
+		err = a.look(list, comparisons(p.Where))
 	}
 	if err != nil {
 		return err
@@ -914,7 +946,7 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 			}
 		}
 		if winner >= 0 {
-			if err := a.look(len(list), 1); err != nil {
+			if err := a.look(list, 1); err != nil {
 				return err
 			}
 		}
@@ -922,13 +954,19 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 		set(onePrimary(list, winner))
 
 	case p.Sub == "" && (kind == Remove || kind == Replace && doc.Empty(value)): // the selected values themselves
-		set(slices.DeleteFunc(list, a.removed(func(e any) bool { return eval.MatchElement(p.Where, e) })))
+		set(slices.DeleteFunc(list, a.removed(eval.Compile(p.Where).MatchElement)))
 
 	default: // something of the selected values: attr[filter], attr[filter].sub, attr.sub
 		matched, winner := false, -1
+		where, bytes := eval.Compile(p.Where), textBytes(value)+8*int64(count(value))
 		for i, e := range list {
-			if !eval.MatchElement(p.Where, e) {
+			if !where.MatchElement(e) {
 				continue
+			}
+			if matched {
+				if err := a.write(bytes); err != nil {
+					return err
+				}
 			}
 			matched = true
 			obj, _ := e.(map[string]any)

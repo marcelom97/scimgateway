@@ -116,7 +116,7 @@ func (i invalid) Authenticate(*http.Request) (Principal, error) {
 func (invalid) Schemes() []Scheme { return nil }
 
 // Check reports why an authenticator cannot work: it is nil or holds a nil
-// pointer, or a constructor of this package was given a secret that is empty
+// pointer, function or map, or a constructor of this package was given a secret that is empty
 // or cannot match. Gateway.Mount calls it. An authenticator of another
 // package is not looked into further; it is its own author's to validate.
 func Check(a Authenticator) error {
@@ -308,6 +308,9 @@ type none struct{}
 
 // None accepts every request. Mounting with it is how a backend is served
 // without authentication on purpose; there is no way to do so by omission.
+// Whatever stands in for it must also check the Host of a request: a page
+// that a browser on the same network opens can reach the gateway under a
+// name of its own.
 func None() Authenticator { return none{} }
 
 func (none) Authenticate(*http.Request) (Principal, error) { return Principal{Scheme: "none"}, nil }
@@ -346,10 +349,12 @@ func canName(a Authenticator, tenant string) bool {
 }
 
 // NamesTenants reports whether an authenticator may accept a caller who
-// belongs to a tenant. [Basic], [Bearer] and [None] never do.
+// belongs to a tenant. [Basic], [Bearer] and [None] never do, nor does one
+// that [Check] refuses. Nothing is known of an authenticator of another
+// package or one from [Func], so for those it is true.
 // Gateway.MountPerCaller calls it, since it refuses every other caller.
 func NamesTenants(a Authenticator) bool {
-	return mayName(a, func(t string) bool { return t != "" })
+	return Check(a) == nil && mayName(a, func(t string) bool { return t != "" })
 }
 
 // mayName knows the authenticators of this package; any other may

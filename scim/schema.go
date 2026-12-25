@@ -63,8 +63,10 @@ func (r Returned) String() string {
 	return named(r, "default", "always", "never", "request")
 }
 
-// Uniqueness says how far a value must be unique. The gateway publishes it;
-// only a store can enforce it atomically, and answers ErrUniqueness.
+// Uniqueness says how far a value must be unique. The gateway publishes it,
+// and takes no control characters in a text that must be unique: two names
+// would look like one. Only a store can enforce it atomically, and answers
+// ErrUniqueness.
 type Uniqueness uint8
 
 // The uniqueness rules. The zero value is UniqueNone.
@@ -90,7 +92,7 @@ type Attribute struct {
 	Name        string // as RFC 7643 spells it; matched without case
 	Type        AttrType
 	MultiValued bool
-	Required    bool
+	Required    bool // for a sub-attribute it is published, and not checked
 	CaseExact   bool
 	Mutability  Mutability
 	Returned    Returned
@@ -104,7 +106,8 @@ type Attribute struct {
 	SubAttributes   []*Attribute // for Complex
 	// Default is the value a new resource gets when the request has none,
 	// such as true for a user's active. It is applied on create, for every
-	// caller, and is not published in /Schemas.
+	// caller, and is not published in /Schemas. A PUT without the attribute
+	// keeps what is stored.
 	// Only a top-level attribute of the core schema that holds one plain
 	// value may have one.
 	Default any

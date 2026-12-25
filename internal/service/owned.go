@@ -5,6 +5,7 @@ import (
 
 	"github.com/marcelom97/scimgateway/v2/internal/doc"
 	"github.com/marcelom97/scimgateway/v2/internal/eval"
+	"github.com/marcelom97/scimgateway/v2/internal/schema"
 	"github.com/marcelom97/scimgateway/v2/scim"
 )
 
@@ -22,11 +23,56 @@ func undescribed(p scim.AttrPath) bool {
 // path of that value.
 func stampedRef(p scim.AttrPath, t *scim.ResourceType) (value scim.AttrPath, ok bool) {
 	row, _, known := t.Lookup(p.Schema, p.Name, "")
-	if p.Schema != "" || !strings.EqualFold(p.Sub, "$ref") || !known || !row.MultiValued || row.Sub("value") == nil {
+	if p.Schema != "" || !strings.EqualFold(p.Sub, "$ref") || !known || !row.MultiValued || row.Sub("$ref") == nil || row.Sub("value") == nil {
 		return p, false
 	}
 	p.Sub, p.SubAttr = "value", row.Sub("value").Info()
 	return p, true
+}
+
+// qualify reads a condition on a name that is no core attribute as one on
+// the attribute of the one extension that has it: manager eq "7". See
+// quirk.ExtensionWithoutURN.
+func qualify(f scim.Filter, o scim.ParseOptions) (scim.Filter, error) {
+	both := func(a, b scim.Filter) (scim.Filter, scim.Filter, error) {
+		l, err := qualify(a, o)
+		if err != nil {
+			return nil, nil, err
+		}
+		r, err := qualify(b, o)
+		return l, r, err
+	}
+	extension := func(p scim.AttrPath) string {
+		if p.Schema != "" || p.Attr.Known {
+			return ""
+		}
+		return schema.ExtensionWith(o.Type, p.Name)
+	}
+	again := func(f scim.Filter) (scim.Filter, error) { // binds the path, and refuses what is never returned
+		text := f.String()
+		o.MaxBytes = len(text)
+		return scim.ParseFilter(text, o)
+	}
+	switch x := f.(type) {
+	case scim.And:
+		l, r, err := both(x.Left, x.Right)
+		return scim.And{Left: l, Right: r}, err
+	case scim.Or:
+		l, r, err := both(x.Left, x.Right)
+		return scim.Or{Left: l, Right: r}, err
+	case scim.Not:
+		term, err := qualify(x.Term, o)
+		return scim.Not{Term: term}, err
+	case scim.Compare:
+		if x.Path.Schema = extension(x.Path); x.Path.Schema != "" {
+			return again(x)
+		}
+	case scim.Present:
+		if x.Path.Schema = extension(x.Path); x.Path.Schema != "" {
+			return again(x)
+		}
+	}
+	return f, nil
 }
 
 // answerable refuses the conditions on what the gateway sets that neither
@@ -176,7 +222,10 @@ func foldOwned(f scim.Filter, t *scim.ResourceType, location string) (rest scim.
 		}
 		switch owned(x.Path) {
 		case "resourceType":
-			return constant(isString && text(x.Op, t.Name, value))
+			if !isString { // null, or what no text is equal to
+				return constant(x.Op == scim.OpNe)
+			}
+			return constant(text(x.Op, t.Name, value))
 		case "schemas":
 			if x.Op == scim.OpNe { // none is equal
 				eq, a, n := foldOwned(scim.Compare{Path: x.Path, Op: scim.OpEq, Value: x.Value}, t, location)

@@ -166,11 +166,9 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, m *Mount, rest st
 	}
 	location := s.BaseURL + m.Path + k.Type.Endpoint + "/"
 	pre := tags(r, "If-Match")
-	// A pair that cannot be read must not be dropped, as r.URL.Query does: a
-	// list without its filter is everybody. A ";" is a character like others.
-	query, err := url.ParseQuery(strings.ReplaceAll(r.URL.RawQuery, ";", "%3B"))
+	query, err := readQuery(r, id == ".search")
 	if err != nil {
-		s.fail(w, r, m, scim.Errorf(scim.ErrInvalidValue, "the query of the URL cannot be read: a %% in a value is written %%25"))
+		s.fail(w, r, m, err)
 		return
 	}
 	want, err := s.selection(k, query)
@@ -400,6 +398,32 @@ func (s *Server) bulk(ctx context.Context, w http.ResponseWriter, r *http.Reques
 	s.send(w, r, m, http.StatusOK, nil, map[string]any{"schemas": []string{bulkSchema}, "Operations": entries})
 }
 
+// readQuery reads the query of a URL, and drops nothing: a list without its
+// filter is everybody. It refuses a pair that cannot be read, which
+// r.URL.Query leaves out, a parameter that is there twice, and a filter in
+// the URL of a search, which has it in the body. A ";" is a character like
+// others. Names of attributes in two parameters are one list.
+func readQuery(r *http.Request, search bool) (url.Values, error) {
+	q, err := url.ParseQuery(strings.ReplaceAll(r.URL.RawQuery, ";", "%3B"))
+	if err != nil {
+		return nil, scim.Errorf(scim.ErrInvalidValue, "the query of the URL cannot be read: a %% in a value is written %%25")
+	}
+	for _, name := range []string{"filter", "sortBy", "sortOrder", "startIndex", "count"} {
+		if len(q[name]) > 1 {
+			return nil, scim.Errorf(scim.ErrInvalidValue, "%s is in the query more than once", name)
+		}
+	}
+	if search && q.Has("filter") {
+		return nil, scim.Errorf(scim.ErrInvalidValue, "a search has its filter in the body, not in the URL")
+	}
+	for _, name := range []string{"attributes", "excludedAttributes"} {
+		if len(q[name]) > 1 {
+			q.Set(name, strings.Join(q[name], ","))
+		}
+	}
+	return q, nil
+}
+
 // searchQuery turns a SearchRequest message (RFC 7644 section 3.4.3) into
 // the query parameters of a GET, so that both are one code path. A member of
 // another type than the message defines is an error: to ignore it would be to
@@ -461,7 +485,11 @@ func searchQuery(body map[string]any) (url.Values, error) {
 // not sort: the pages of two stores cannot be merged by an attribute without
 // reading both from their start.
 func (s *Server) search(ctx context.Context, w http.ResponseWriter, r *http.Request, m *Mount, kinds []*service.Kind) {
-	body, err := s.body(w, r)
+	_, err := readQuery(r, true)
+	var body map[string]any
+	if err == nil {
+		body, err = s.body(w, r)
+	}
 	if err != nil {
 		s.fail(w, r, m, err)
 		return
@@ -834,7 +862,8 @@ func (s *Server) logRequest(rec *recorder, r *http.Request, m *Mount, start time
 // asksForSecret reports whether a query names a password, or another
 // attribute of the mount that is never returned. Such a request is refused,
 // and what it compares with is still the secret. It goes by the name alone,
-// anywhere in the query, and so says yes too often rather than too rarely.
+// anywhere in the query, and so says yes too often rather than too rarely: a
+// complex attribute, and an extension, stand for the hidden value inside.
 // m is nil when nothing is mounted under the name.
 func (m *Mount) asksForSecret(query string) bool {
 	text, err := url.QueryUnescape(query)
@@ -851,11 +880,18 @@ func (m *Mount) asksForSecret(query string) bool {
 	var named func(rows []*scim.Attribute) bool
 	named = func(rows []*scim.Attribute) bool {
 		return slices.ContainsFunc(rows, func(a *scim.Attribute) bool {
-			return a.Returned == scim.ReturnedNever && strings.Contains(text, scim.Fold(a.Name)) || named(a.SubAttributes)
+			hides := a.Returned == scim.ReturnedNever || a.Sub("value") != nil && a.Sub("value").Returned == scim.ReturnedNever
+			return hides && strings.Contains(text, scim.Fold(a.Name)) || named(a.SubAttributes)
 		})
 	}
+	extension := func(s *scim.Schema) bool {
+		value := slices.ContainsFunc(s.Attributes, func(a *scim.Attribute) bool {
+			return strings.EqualFold(a.Name, "value") && a.Returned == scim.ReturnedNever
+		})
+		return value && strings.Contains(text, scim.Fold(s.ID)) || named(s.Attributes)
+	}
 	return slices.ContainsFunc(m.Types, func(t *scim.ResourceType) bool {
-		return named(t.Schema.Attributes) || slices.ContainsFunc(t.Extensions, func(e scim.SchemaExtension) bool { return named(e.Schema.Attributes) })
+		return named(t.Schema.Attributes) || slices.ContainsFunc(t.Extensions, func(e scim.SchemaExtension) bool { return extension(e.Schema) })
 	})
 }
 

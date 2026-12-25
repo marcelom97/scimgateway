@@ -83,6 +83,18 @@ var patchRules = map[string]func(c change) bool{
 		}
 		return true
 	},
+	// One that a value filter turned into another that is there
+	"a member is named once": func(c change) bool {
+		one, _ := c.v1.body["members"].([]any)
+		seen, once := map[any]bool{}, []any{}
+		for _, m := range one {
+			if value := m.(map[string]any)["value"]; !seen[value] {
+				seen[value] = true
+				once = append(once, m)
+			}
+		}
+		return c.bothOK() && len(once) < len(one) && reflect.DeepEqual(once, c.v2.body["members"])
+	},
 	// RFC 7643 section 2.4: a list has a value and its type once. v1 added
 	// it again
 	"a value that is there is completed, not added again": func(c change) bool {

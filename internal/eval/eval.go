@@ -10,9 +10,9 @@
 // not registered the data is there, untyped, and is compared as it is,
 // strings without case.
 //
-// It interprets the filter tree for each resource. Compiling a filter once
-// per request is an optimisation that waits for a measurement that asks for
-// it.
+// A filter is compiled once and then asked about each resource: its texts are
+// folded, and its times parsed, once and not for every value. A client
+// chooses how long they are.
 package eval
 
 import (
@@ -27,50 +27,75 @@ import (
 	"github.com/marcelom97/scimgateway/v2/scim"
 )
 
-// Match reports whether d satisfies f. A nil filter matches everything.
-func Match(f scim.Filter, d doc.Doc) bool {
-	return f == nil || match(f, d, nil)
+// Matcher is a compiled filter. It is safe for concurrent use.
+type Matcher struct{ matches condition }
+
+// condition is one node of a filter. elem is the value of a list inside a
+// value filter, and nil outside of one.
+type condition func(root, elem map[string]any) bool
+
+// Compile prepares a filter. A nil filter matches everything.
+func Compile(f scim.Filter) Matcher {
+	if f == nil {
+		return Matcher{func(_, _ map[string]any) bool { return true }}
+	}
+	return Matcher{compile(f)}
 }
+
+// Match reports whether d satisfies the filter
+func (m Matcher) Match(d doc.Doc) bool { return m.matches(d, nil) }
 
 // MatchElement reports whether one element of a multi-valued attribute
-// satisfies a value filter, as in members[value eq "42"].
-func MatchElement(where scim.Filter, element any) bool {
-	m, ok := element.(map[string]any)
-	if !ok {
-		m = map[string]any{"value": element} // a multi-valued attribute of plain values
+// satisfies a value filter, as in members[value eq "42"]
+func (m Matcher) MatchElement(element any) bool { return m.matches(nil, object(element)) }
+
+// Match reports whether d satisfies f, for one that is asked once
+func Match(f scim.Filter, d doc.Doc) bool { return Compile(f).Match(d) }
+
+// object is an element of a multi-valued attribute, which can also be a
+// plain value
+func object(element any) map[string]any {
+	if m, ok := element.(map[string]any); ok {
+		return m
 	}
-	return where == nil || match(where, nil, m)
+	return map[string]any{"value": element}
 }
 
-func match(f scim.Filter, root map[string]any, elem map[string]any) bool {
+func compile(f scim.Filter) condition {
 	switch x := f.(type) {
 	case scim.And:
-		return match(x.Left, root, elem) && match(x.Right, root, elem)
+		l, r := compile(x.Left), compile(x.Right)
+		return func(root, elem map[string]any) bool { return l(root, elem) && r(root, elem) }
 	case scim.Or:
-		return match(x.Left, root, elem) || match(x.Right, root, elem)
+		l, r := compile(x.Left), compile(x.Right)
+		return func(root, elem map[string]any) bool { return l(root, elem) || r(root, elem) }
 	case scim.Not:
-		return !match(x.Term, root, elem)
+		term := compile(x.Term)
+		return func(root, elem map[string]any) bool { return !term(root, elem) }
 	case scim.Present:
-		return present(x.Path, root, elem)
+		return func(root, elem map[string]any) bool { return present(x.Path, root, elem) }
 	case scim.Compare:
 		if x.Value == nil { // eq null is "has no value", so the opposite of pr
-			return x.Op == scim.OpEq && !present(x.Path, root, elem) || x.Op == scim.OpNe && present(x.Path, root, elem)
+			return func(root, elem map[string]any) bool {
+				return x.Op == scim.OpEq && !present(x.Path, root, elem) || x.Op == scim.OpNe && present(x.Path, root, elem)
+			}
 		}
-		return compare(x, Values(x.Path, root, elem, false))
+		c := comparisonOf(x)
+		return func(root, elem map[string]any) bool { return c.holds(Values(x.Path, root, elem, false)) }
 	case scim.ValuePath:
-		list, _ := first(Values(x.Path, root, nil, true)).([]any)
-		for _, e := range list {
-			m, ok := e.(map[string]any)
-			if !ok {
-				m = map[string]any{"value": e}
-			}
-			if match(x.Where, root, m) && (x.Then == nil || match(x.Then, root, m)) {
-				return true
-			}
+		where, then := compile(x.Where), condition(nil)
+		if x.Then != nil {
+			then = compile(x.Then)
 		}
-		return false
+		return func(root, _ map[string]any) bool {
+			list, _ := first(Values(x.Path, root, nil, true)).([]any)
+			return slices.ContainsFunc(list, func(e any) bool {
+				m := object(e)
+				return where(root, m) && (then == nil || then(root, m))
+			})
+		}
 	}
-	return false
+	return func(_, _ map[string]any) bool { return false }
 }
 
 func present(p scim.AttrPath, root, elem map[string]any) bool {
@@ -165,94 +190,115 @@ func Values(p scim.AttrPath, root, elem map[string]any, whole bool) []any {
 	return out
 }
 
-// compare tests the values of a path against a value that is not null. An
-// empty string is no value, as it is none for pr.
-func compare(c scim.Compare, values []any) bool {
-	values = slices.DeleteFunc(values, func(v any) bool { return v == "" })
-	leaf := c.Path.Leaf()
-	exact := leaf.Known && leaf.CaseExact
-	isTime := leaf.Known && leaf.Type == scim.DateTime
-	if leaf.Known && leaf.Type == scim.String {
-		for i, v := range values {
-			values[i] = Text(v)
-		}
-	}
-	switch c.Op {
-	case scim.OpNe: // no value is equal; also true when there is none
-		for _, v := range values {
-			if equal(v, c.Value, exact, isTime) {
-				return false
-			}
-		}
-		return true
-	case scim.OpEq:
-		for _, v := range values {
-			if equal(v, c.Value, exact, isTime) {
-				return true
-			}
-		}
-		return false
-	}
-	for _, v := range values {
-		if test(c.Op, v, c.Value, exact, isTime) {
-			return true
-		}
-	}
-	return false
+// comparison is a scim.Compare whose value is not null, with what comparing
+// needs of that value
+type comparison struct {
+	op            scim.Op
+	value         any
+	text          string // the value, when it is one; folded, unless exact
+	raw           string // as it was written
+	isText        bool
+	exact, asText bool
+	time          time.Time
+	isTime        bool // the attribute is a time, and so is the value
 }
 
-func equal(v, want any, exact, isTime bool) bool {
+func comparisonOf(x scim.Compare) comparison {
+	leaf := x.Path.Leaf()
+	c := comparison{op: x.Op, value: x.Value, exact: leaf.Known && leaf.CaseExact, asText: leaf.Known && leaf.Type == scim.String}
+	if c.raw, c.isText = x.Value.(string); !c.isText {
+		return c
+	}
+	if c.text = c.raw; !c.exact {
+		c.text = scim.Fold(c.raw)
+	}
+	if leaf.Known && leaf.Type == scim.DateTime {
+		t, err := time.Parse(time.RFC3339Nano, c.raw)
+		c.time, c.isTime = t, err == nil
+	}
+	return c
+}
+
+// holds tests the values of a path. An empty string is no value, as it is
+// none for pr.
+func (c comparison) holds(values []any) bool {
+	some := func(test func(any) bool) bool {
+		return slices.ContainsFunc(values, func(v any) bool {
+			if v == "" {
+				return false
+			}
+			if c.asText {
+				v = Text(v)
+			}
+			return test(v)
+		})
+	}
+	switch c.op {
+	case scim.OpNe: // no value is equal; also true when there is none
+		return !some(c.equal)
+	case scim.OpEq:
+		return some(c.equal)
+	}
+	return some(c.test)
+}
+
+// short is a text that costs less to compare than to fold
+const short = 64
+
+func (c comparison) equal(v any) bool {
 	switch a := v.(type) {
 	case string:
-		b, ok := want.(string)
-		if !ok {
+		if !c.isText {
 			return false
 		}
-		if isTime {
-			if ta, tb, ok := times(a, b); ok {
-				return ta.Equal(tb)
+		if c.isTime {
+			if t, err := time.Parse(time.RFC3339Nano, a); err == nil {
+				return t.Equal(c.time)
 			}
 		}
-		if exact {
-			return a == b
+		switch {
+		case c.exact:
+			return a == c.text
+		case len(a) <= short:
+			return strings.EqualFold(a, c.raw)
 		}
-		return strings.EqualFold(a, b)
+		return scim.Fold(a) == c.text
 	case bool:
 		// A boolean written as a string was turned into a boolean by the
 		// parser, when the quirk table allows it. Nothing is tolerated here.
-		b, ok := want.(bool)
+		b, ok := c.value.(bool)
 		return ok && a == b
 	}
-	c, ok := number.Compare(v, want)
-	return ok && c == 0
+	n, ok := number.Compare(v, c.value)
+	return ok && n == 0
 }
 
-func test(op scim.Op, v, want any, exact, isTime bool) bool {
-	if a, ok := v.(string); ok {
-		b, ok := want.(string)
-		if !ok {
-			return false
-		}
-		if isTime {
-			if ta, tb, ok := times(a, b); ok {
-				return ordered(op, ta.Compare(tb))
-			}
-		}
-		if !exact {
-			a, b = scim.Fold(a), scim.Fold(b)
-		}
-		switch op {
-		case scim.OpCo:
-			return strings.Contains(a, b)
-		case scim.OpSw:
-			return strings.HasPrefix(a, b)
-		case scim.OpEw:
-			return strings.HasSuffix(a, b)
-		}
-		return ordered(op, strings.Compare(a, b))
+func (c comparison) test(v any) bool {
+	a, ok := v.(string)
+	if !ok {
+		n, ok := number.Compare(v, c.value)
+		return ok && ordered(c.op, n)
 	}
-	c, ok := number.Compare(v, want)
-	return ok && ordered(op, c)
+	if !c.isText {
+		return false
+	}
+	if c.isTime {
+		if t, err := time.Parse(time.RFC3339Nano, a); err == nil {
+			return ordered(c.op, t.Compare(c.time))
+		}
+	}
+	if !c.exact {
+		a = scim.Fold(a)
+	}
+	switch c.op {
+	case scim.OpCo:
+		return strings.Contains(a, c.text)
+	case scim.OpSw:
+		return strings.HasPrefix(a, c.text)
+	case scim.OpEw:
+		return strings.HasSuffix(a, c.text)
+	}
+	return ordered(c.op, strings.Compare(a, c.text))
 }
 
 func ordered(op scim.Op, cmp int) bool {
@@ -267,12 +313,6 @@ func ordered(op scim.Op, cmp int) bool {
 		return cmp <= 0
 	}
 	return false
-}
-
-func times(a, b string) (ta, tb time.Time, ok bool) {
-	ta, errA := time.Parse(time.RFC3339Nano, a)
-	tb, errB := time.Parse(time.RFC3339Nano, b)
-	return ta, tb, errA == nil && errB == nil
 }
 
 // Text is a value of an attribute that is a string. The attribute's type

@@ -183,7 +183,7 @@ func TestIfMatchOnSeveralLines(t *testing.T) {
 	}{
 		{[]string{"", `W/"9"`}, 412}, {[]string{`W/"9"`, `W/"8"`}, 412}, {[]string{`W/"9"`, `W/"1"`}, 200},
 	} {
-		if got := call(gw, "PUT", path, `{"userName":"a"}`, lines("If-Match", c.tags...)); got.Code != c.want {
+		if got := call(gw, "PUT", path, `{"userName":"a","title":"new"}`, lines("If-Match", c.tags...)); got.Code != c.want {
 			t.Errorf("PUT with If-Match %q: %d, want %d", c.tags, got.Code, c.want)
 		}
 	}

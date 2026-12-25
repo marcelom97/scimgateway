@@ -87,7 +87,7 @@ func fromSCIM(e *Employee, u *scim.User) error {
 		return scim.Errorf(scim.ErrInvalidValue, "the enterprise extension cannot be read")
 	}
 	e.Login, e.ExternalID, e.Department = u.UserName, u.ExternalID, enterprise.Department
-	if u.Active != nil { // nil: the request does not say, so it stays as it is
+	if u.Active != nil { // nil is neither true nor false, so it stays as it is
 		e.Suspended = !*u.Active
 	}
 	e.FirstName, e.LastName = "", ""

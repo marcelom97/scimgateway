@@ -231,6 +231,53 @@ func TestFiltersInPatchPathsAreLimited(t *testing.T) {
 	}
 }
 
+// What a PATCH costs grows with the length of the texts it compares, and what
+// it stores with the length of the one it writes into many values
+func TestLongTextsCountInAPatch(t *testing.T) {
+	text := func(n int) string { return strings.Repeat("x", n) }
+	repeat := func(n int, op string) string { return strings.Repeat(op+",", n-1) + op }
+	user := func(gw http.Handler, emails string) string {
+		return "/hr/Users/" + call(gw, "POST", "/hr/Users", `{"userName":"ann","emails":[`+emails+`]}`).body["id"].(string)
+	}
+	gw := openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{MaxPatchComparisons: 1000})
+	long := user(gw, `{"display":"`+text(64+100*8)+`"}`)
+	op := `{"op":"remove","path":"emails[display co \"nobody\"]"}`
+	for n, status := range map[int]int{9: 200, 10: 413} {
+		if got := call(gw, "PATCH", long, patchHead+repeat(n, op)+`]}`); got.Code != status {
+			t.Errorf("%d comparisons with a long text: %d, want %d", n, got.Code, status)
+		}
+	}
+
+	gw = openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{MaxBodyBytes: 100_000})
+	many := user(gw, repeat(100, `{"type":"work"}`))
+	for _, path := range []string{`emails.display`, `emails[type eq \"work\"].display`, `emails[type eq \"work\"]`} {
+		for n, status := range map[int]int{900: 200, 1100: 413} {
+			value := `"` + text(n) + `"`
+			if strings.HasSuffix(path, "]") {
+				value = `{"type":"work","display":` + value + `}`
+			}
+			if got := call(gw, "PATCH", many, patchHead+`{"op":"replace","path":"`+path+`","value":`+value+`}]}`); got.Code != status {
+				t.Errorf("%d bytes for each of 100 values of %s: %d, want %d", n, path, got.Code, status)
+			}
+		}
+	}
+	// What a request writes once is in the request, and counts there
+	gw2 := openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{MaxBodyBytes: 100_000, MaxBulkBytes: 1 << 20})
+	one := strings.TrimPrefix(user(gw2, `{"type":"work"}`), "/hr")
+	set := `{"method":"PATCH","path":"` + one + `","data":{"Operations":[{"op":"replace","path":"emails[type eq \"work\"].display","value":"` + text(60_000) + `"}]}}`
+	if got := statuses(bulk(t, gw2, set, set, set)); got != "200 200 200" {
+		t.Errorf("a bulk request that writes three long values once each: %s", got)
+	}
+	twice := `{"op":"replace","path":"emails.display","value":"` + text(600) + `"}`
+	if got := call(gw, "PATCH", many, patchHead+repeat(2, twice)+`]}`); got.Code != 413 {
+		t.Errorf("two operations that write more than a body may hold: %d, want 413", got.Code)
+	}
+	inBulk := `{"method":"PATCH","path":"` + strings.TrimPrefix(many, "/hr") + `","data":{"Operations":[` + twice + `]}}`
+	if got := statuses(bulk(t, gw, inBulk, inBulk)); got != "200 413" {
+		t.Errorf("the same in a bulk request, which has the limit once: %s", got)
+	}
+}
+
 func must[T any](v T, err error) T {
 	if err != nil {
 		panic(err)
@@ -630,6 +677,8 @@ func TestAFilterIsNeverDropped(t *testing.T) {
 		"filter=userName+eq+%22100%+sure%22":             nil, // "%" must be
 		"count=1&filter=userName+eq+%22ann%22&%zz=1":     nil,
 		"filter=userName+eq+%22ann%22&sortBy=userName%2": nil,
+		"filter=&filter=userName+eq+%22ann%22":           nil, // which of the two?
+		"count=1&count=2":                                nil,
 	} {
 		got := call(gw, "GET", "/hr/Users?"+query, "")
 		if want == nil {
@@ -639,6 +688,17 @@ func TestAFilterIsNeverDropped(t *testing.T) {
 		} else if got.Code != 200 || got.body["totalResults"] != want {
 			t.Errorf("%s: %d with %v results, want %v", query, got.Code, got.body["totalResults"], want)
 		}
+	}
+	// A search has its filter in the body
+	const search = `{"schemas":["urn:ietf:params:scim:api:messages:2.0:SearchRequest"]}`
+	for _, path := range []string{"/hr/Users/.search", "/hr/.search"} {
+		if got := call(gw, "POST", path+"?filter=userName+eq+%22ann%22", search); got.Code != 400 {
+			t.Errorf("POST %s with a filter in the URL: %d, want 400", path, got.Code)
+		}
+	}
+	// Names of attributes in two parameters are one list
+	if got := call(gw, "GET", "/hr/Users?count=1&attributes=userName&attributes=active", ""); !strings.Contains(got.Body.String(), `"active":true`) || !strings.Contains(got.Body.String(), `"userName"`) {
+		t.Errorf("attributes twice: %d %s", got.Code, got.Body)
 	}
 	// The same for what a write asks to have left out of the response
 	if got := call(gw, "POST", "/hr/Users?attributes=userName%", `{"userName":"new"}`); got.Code != 400 {

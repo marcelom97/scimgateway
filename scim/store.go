@@ -27,8 +27,9 @@ import (
 // a prefix for one of them. The store may set a user's groups, which are
 // read-only for clients; without them a client reads memberships from the
 // groups. The gateway sets schemas, meta.resourceType, meta.location and
-// every $ref, and has already removed what the client may not write and what
-// the store's schema does not hold.
+// the $ref of members and groups; that of a manager is the client's text. It
+// has already removed what the client may not write and what the store's
+// schema does not hold.
 //
 // # Passwords
 //
@@ -150,7 +151,7 @@ type Store[T any] interface {
 	// meta.created, meta.lastModified and meta.version. A value that breaks
 	// a uniqueness rule is ErrUniqueness, here and in Replace. One rule
 	// every store has: no two users of a backend have the same userName,
-	// compared without case, as [Fold] does (RFC 7643, section 4.1.1). A
+	// compared without case (RFC 7643, section 4.1.1; see [Fold]). A
 	// group is stored with the members it arrives with, member store or not.
 	//
 	// A value that the store does not take is ErrInvalidValue, here and in
@@ -169,7 +170,9 @@ type Store[T any] interface {
 	// ErrVersionMismatch unless the stored version equals it, atomically
 	// with the write and without any effect. It keeps meta.created, and
 	// keeps the stored password, and every other value that is never
-	// returned, when r has none.
+	// returned, when r has none. What only the store sets, id, meta and a
+	// user's groups, r holds as Get returned it: it is not from the client,
+	// and not to be stored.
 	//
 	// The members of a group are part of its state: a group without members
 	// replaces one that has some. The gateway does not call Replace on a
@@ -246,8 +249,9 @@ type Query struct {
 	// schema of the resource type. Conditions on what the gateway owns
 	// (meta.resourceType, schemas) are already folded away.
 	Filter Filter
-	// Sort is nil for the store's default order, which must be total and
-	// stable. It is only set for a store that declared [Capabilities.Sort].
+	// Sort is nil for the store's default order. That must be total, and one
+	// that a write does not change, such as by id: a client reads page after
+	// page while others write. It is only set for a store that declared [Capabilities.Sort].
 	Sort *Sort
 	// StartIndex is 1-based and at least 1.
 	StartIndex int
@@ -389,7 +393,8 @@ type MemberChange struct {
 	// Add lists members to add. A member that is present stays as it is
 	// stored, display and type included: adding it changes nothing. A value
 	// is text a client wrote that could be an id; see [Store.Get] for what
-	// that can hold, and escape it in the same places.
+	// that can hold, and escape it in the same places. The same goes for
+	// the values in Remove.
 	Add []MemberRef
 	// Remove lists the values of members to remove, compared exactly, with
 	// case: "0015000000Abcde" does not remove "0015000000aBcde". Removing a
@@ -416,9 +421,10 @@ type MemberChange struct {
 // a struct copy keeps what the copier does not know about.
 //
 // That is right for a wrapper that adds something, such as a log. One that
-// takes something away, such as every write, makes a new Backend from what it
-// has wrapped: a copy would hand on the fields it does not wrap, Members among
-// them, and writes would go there.
+// must see every write wraps Members too: a group that is stored changes
+// there and not through Replace. One that takes something away, such as every
+// write, makes a new Backend from what it has wrapped: a copy would hand on
+// the fields it does not wrap, Members among them, and writes would go there.
 type Backend struct {
 	_ grows
 

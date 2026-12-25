@@ -310,7 +310,10 @@ func (c *cached[T]) Delete(ctx context.Context, id string, o scim.DeleteOptions)
 
 // movesWhatIsWritten lists in the order of the last write, as PostgreSQL
 // tends to when nothing tells it an order
-type movesWhatIsWritten struct{ users }
+type movesWhatIsWritten struct {
+	users
+	lastFirst bool
+}
 
 func (m movesWhatIsWritten) List(ctx context.Context, q scim.Query) (scim.Page[scim.User], error) {
 	if q.Sort != nil {
@@ -321,6 +324,9 @@ func (m movesWhatIsWritten) List(ctx context.Context, q scim.Query) (scim.Page[s
 		return all, err
 	}
 	slices.SortFunc(all.Resources, func(a, b *scim.User) int { return a.Meta.LastModified.Compare(*b.Meta.LastModified) })
+	if m.lastFirst {
+		slices.Reverse(all.Resources)
+	}
 	from := min(q.StartIndex-1, len(all.Resources))
 	all.Resources = all.Resources[from:min(from+q.Count, len(all.Resources))]
 	return all, nil
@@ -724,6 +730,14 @@ func TestTheKitCatchesEveryMutant(t *testing.T) {
 				}
 			}}
 		}), "User/a Replace without active disables nobody", nil},
+		{"active is a column that is NOT NULL DEFAULT 1", usersOf(func(b users) users {
+			return changesOnReplace{b, func(_, next *scim.User) {
+				if next.Active == nil {
+					next.Active = scim.Bool(true)
+				}
+			}}
+		}), "User/a Replace without active enables nobody", nil},
+		{"the last change comes first", usersOf(func(b users) users { return movesWhatIsWritten{b, true} }), "User/a write between two pages moves nothing", nil},
 		{"userName is unique as it is written", func() scim.Backend {
 			return scim.Backend{Users: memstore.NewTable(memstore.Config[scim.User]{
 				Head:   func(u *scim.User) (*string, **scim.Meta) { return &u.ID, &u.Meta },
@@ -746,7 +760,7 @@ func TestTheKitCatchesEveryMutant(t *testing.T) {
 				}
 			}}
 		}), "Group/a full read is whole after a shorter one", nil},
-		{"no ORDER BY: what is written moves to the end", usersOf(func(b users) users { return movesWhatIsWritten{b} }), "User/a write between two pages moves nothing", nil},
+		{"no ORDER BY: what is written moves to the end", usersOf(func(b users) users { return movesWhatIsWritten{b, false} }), "User/a write between two pages moves nothing", nil},
 		{"displayName VARCHAR(64), and the database cuts", usersOf(func(b users) users {
 			return hooked{users: b, write: func(_ string, u *scim.User) error {
 				u.DisplayName = u.DisplayName[:min(64, len(u.DisplayName))]
@@ -1317,9 +1331,12 @@ func TestTheKitPassesCorrectBackends(t *testing.T) {
 			return scim.Backend{Groups: groups, Members: hashedMembers{b.Members, groups}}
 		},
 		"no sort, and a default for active": usersOf(nil, func(b users) users {
-			return hooked{users: b, caps: func(c *scim.Capabilities) { c.Sort = false }, write: func(_ string, u *scim.User) error {
+			return hooked{users: b, caps: func(c *scim.Capabilities) { c.Sort = false }, write: func(id string, u *scim.User) error {
 				if u.Active == nil {
 					u.Active = scim.Bool(true)
+					if stored, err := b.Get(context.Background(), id, scim.GetOptions{}); err == nil {
+						u.Active = stored.Active
+					}
 				}
 				return nil
 			}}

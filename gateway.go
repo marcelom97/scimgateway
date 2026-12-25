@@ -61,18 +61,18 @@ type Options struct {
 // Limits bounds the work of one request. Every loop over something a
 // client counts has a limit here.
 type Limits struct {
-	MaxBodyBytes         int64 // a request body other than bulk; default 10 MiB
+	MaxBodyBytes         int64 // a request body other than bulk, and what the operations of a PATCH, or of a bulk request, write again into every further value that a path selects; default 10 MiB
 	MaxBulkBytes         int64 // a bulk request body; default 1 MiB
-	MaxBodyValues        int   // the JSON values of a body, bulk included; they cost more memory than bytes. Default 500000
+	MaxBodyValues        int   // the JSON values of a body, bulk included; they cost more memory than bytes: up to 400 MiB for a body at both limits, which groups of 100,000 members need. Lower both if several clients can send at once and yours have no such groups. Default 500000
 	MaxBulkOperations    int   // default 1000
 	MaxPatchOperations   int   // the operations of one PATCH, over HTTP and in bulk; default 1000
 	MaxPatchValues       int   // the values all operations of one PATCH carry; default 10000
-	MaxPatchComparisons  int   // how often the operations of one PATCH, or of one bulk request, may look at a stored value of a list; default 50 million
+	MaxPatchComparisons  int   // how often the operations of one PATCH, or of one bulk request, may look at a stored value of a list; one with more than 64 bytes of text counts again for every 8 more. Default 50 million
 	MaxPageSize          int   // resources in one page; default 1000
 	DefaultPageSize      int   // when the client names no count; default 100
 	MaxFilterBytes       int   // of a filter, also one in the path of a PATCH; default 64 KiB
-	MaxFilterDepth       int   // levels of parentheses; default 64
-	MaxFilterComparisons int   // default 100
+	MaxFilterDepth       int   // levels of parentheses, in a path too; default 64
+	MaxFilterComparisons int   // of one filter, in a path too; default 100
 	MaxAttributePaths    int   // entries of attributes and excludedAttributes; default 100
 	// WriteContentionTimeout bounds how long a PATCH or PUT waits for its turn on a
 	// resource and retries after losing to a writer in another process;
@@ -160,8 +160,8 @@ func New(o Options) (*Gateway, error) {
 	if err != nil || base.Scheme != "https" && base.Scheme != "http" || base.Host == "" {
 		return nil, fmt.Errorf("scimgateway: BaseURL must be an absolute http or https URL, got %q", o.BaseURL)
 	}
-	if base.User != nil || strings.ContainsAny(o.BaseURL, "?#") {
-		return nil, errors.New("scimgateway: BaseURL is what every location starts with: it cannot have credentials, a query or a fragment")
+	if base.User != nil || strings.ContainsAny(o.BaseURL, "?# ") {
+		return nil, errors.New("scimgateway: BaseURL is what every location starts with: it cannot have credentials, a query, a fragment or a space")
 	}
 	// A build whose encoding/json does not know the embed option would
 	// write extension data in the wrong place and lose it on decode.
@@ -176,7 +176,7 @@ func New(o Options) (*Gateway, error) {
 	filter := scim.ParseOptions{MaxBytes: limits.MaxFilterBytes, MaxDepth: limits.MaxFilterDepth, MaxComparisons: limits.MaxFilterComparisons}
 	g := &Gateway{server: &server.Server{
 		Service: service.New(service.Options{
-			WriteContentionTimeout: limits.WriteContentionTimeout, MaxPatchOperations: limits.MaxPatchOperations, MaxPatchValues: limits.MaxPatchValues, MaxPatchComparisons: limits.MaxPatchComparisons, MaxFilter: filter,
+			WriteContentionTimeout: limits.WriteContentionTimeout, MaxPatchOperations: limits.MaxPatchOperations, MaxPatchValues: limits.MaxPatchValues, MaxPatchComparisons: limits.MaxPatchComparisons, MaxPatchBytes: limits.MaxBodyBytes, MaxFilter: filter,
 			MaxPageSize: limits.MaxPageSize, DefaultPageSize: limits.DefaultPageSize, Logger: logger,
 		}),
 		BaseURL:           strings.TrimRight(o.BaseURL, "/"),
@@ -370,6 +370,8 @@ func narrowing(base, t *scim.ResourceType) error {
 				return fmt.Errorf("attribute %s%s cannot be made never returned; remove it instead", path, a.Name)
 			case a.CaseExact != b.CaseExact:
 				return fmt.Errorf("attribute %s%s: caseExact cannot be changed", path, a.Name)
+			case b.Uniqueness != scim.UniqueNone && a.Uniqueness == scim.UniqueNone:
+				return fmt.Errorf("attribute %s%s is unique in every store", path, a.Name)
 			case b.Required && !a.Required:
 				return fmt.Errorf("attribute %s%s is required", path, a.Name)
 			}

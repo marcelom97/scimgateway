@@ -4,8 +4,11 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,4 +92,30 @@ func exportedStructs(t *testing.T, dir string) (names []string) {
 		})
 	}
 	return names
+}
+
+// scim.Filter promises "no other nodes or operators" in v2: a backend that
+// switches over them all would answer a new one wrongly
+func TestTheFilterLanguageIsFixed(t *testing.T) {
+	src, err := os.ReadFile("scim/filter.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nodes []string
+	for _, m := range regexp.MustCompile(`func \((?:\w+ )?\*?(\w+)\) isFilter\(\)`).FindAllStringSubmatch(string(src), -1) {
+		nodes = append(nodes, m[1])
+	}
+	slices.Sort(nodes)
+	if want := []string{"And", "Compare", "Not", "Or", "Present", "ValuePath"}; !slices.Equal(nodes, want) {
+		t.Errorf("the nodes of a filter are %v, want %v", nodes, want)
+	}
+	var ops []string
+	for op := scim.Op(0); op < 50; op++ {
+		if s := op.String(); len(s) == 2 {
+			ops = append(ops, s)
+		}
+	}
+	if want := []string{"eq", "ne", "co", "sw", "ew", "gt", "ge", "lt", "le"}; !slices.Equal(ops, want) {
+		t.Errorf("the operators are %v, want %v", ops, want)
+	}
 }

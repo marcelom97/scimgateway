@@ -33,6 +33,13 @@ func mergeForPut(cur, sent doc.Doc, body map[string]any, t *scim.ResourceType) (
 			next[key] = v
 		}
 	}
+	// What has a default is never left to a guess: a PUT that does not say
+	// whether a user is active neither enables nor disables them
+	for _, a := range t.Schema.Attributes {
+		if v, has := cur[a.Name]; has && a.Default != nil && !named[scim.Fold(a.Name)] {
+			next[a.Name] = v
+		}
+	}
 	return next, settle(cur, next, t)
 }
 
@@ -44,12 +51,25 @@ func mergeForPut(cur, sent doc.Doc, body map[string]any, t *scim.ResourceType) (
 //     stays when next lacks it: otherwise two requests could change it.
 //   - The same goes for the attributes of a registered extension, also when
 //     next lacks the whole extension.
+//   - A list that refers to resources names each of them once.
 //
 // next is a document of this round. What it holds may be shared with cur or
 // with the request, so it is copied before it is changed.
 func settle(cur, next doc.Doc, t *scim.ResourceType) error {
 	if err := keep(append(t.Common(), t.Schema.Attributes...), cur, next, ""); err != nil {
 		return err
+	}
+	for _, a := range t.Schema.Attributes { // members: each once, and one that is new can be an id
+		list, _ := next[a.Name].([]any)
+		if len(list) == 0 || a.Sub("$ref") == nil || a.Mutability == scim.ReadOnly || doc.Equal(cur[a.Name], next[a.Name]) {
+			continue
+		}
+		was, _ := cur[a.Name].([]any)
+		checked, err := schema.ChangedReferences(a, list, was)
+		if err != nil {
+			return err
+		}
+		next[a.Name] = checked
 	}
 	for _, e := range t.Extensions {
 		urn, rows := e.Schema.ID, e.Schema.Attributes

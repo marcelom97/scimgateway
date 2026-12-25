@@ -28,6 +28,7 @@ type Service struct {
 	maxPatchOperations     int
 	maxPatchValues         int
 	maxPatchComparisons    int
+	maxPatchBytes          int64
 	maxFilter              scim.ParseOptions
 	maxPageSize            int
 	defaultPageSize        int
@@ -42,6 +43,7 @@ type Options struct {
 	MaxPatchOperations     int               // default 1000
 	MaxPatchValues         int               // default 10000
 	MaxPatchComparisons    int               // default 50 million
+	MaxPatchBytes          int64             // of text written into the values that paths select; default 10 MiB
 	MaxFilter              scim.ParseOptions // the limits of a filter in the path of an operation
 	MaxPageSize            int               // default 1000
 	DefaultPageSize        int               // default 100
@@ -60,7 +62,10 @@ func New(o Options) *Service {
 		quirks: quirk.Tolerant, writeContentionTimeout: o.WriteContentionTimeout, logger: o.Logger,
 		maxPatchOperations: def(o.MaxPatchOperations, 1000), maxPatchValues: def(o.MaxPatchValues, 10000),
 		maxPatchComparisons: def(o.MaxPatchComparisons, 50_000_000), maxFilter: o.MaxFilter,
-		maxPageSize: def(o.MaxPageSize, 1000), defaultPageSize: def(o.DefaultPageSize, 100),
+		maxPageSize: def(o.MaxPageSize, 1000), defaultPageSize: def(o.DefaultPageSize, 100), maxPatchBytes: o.MaxPatchBytes,
+	}
+	if s.maxPatchBytes <= 0 {
+		s.maxPatchBytes = 10 << 20
 	}
 	if s.writeContentionTimeout <= 0 {
 		s.writeContentionTimeout = 10 * time.Second
@@ -293,6 +298,12 @@ func (s *Service) List(ctx context.Context, k *Kind, r ListRequest) (ListResult,
 		q.Sort = nil // every resource ties: the default order
 	}
 	out := ListResult{StartIndex: q.StartIndex}
+	if s.quirks.Has(quirk.ExtensionWithoutURN) {
+		var err error
+		if q.Filter, err = qualify(q.Filter, s.ParseOptions(k)); err != nil {
+			return ListResult{}, err
+		}
+	}
 	if err := answerable(q.Filter, k.Type); err != nil {
 		return ListResult{}, err
 	}
@@ -355,7 +366,9 @@ func (s *Service) Search(ctx context.Context, kinds []*Kind, reqs []ListRequest)
 }
 
 // Work is what one HTTP request may still make PATCH operations do.
-func (s *Service) Work() *patch.Work { return &patch.Work{Left: s.maxPatchComparisons} }
+func (s *Service) Work() *patch.Work {
+	return &patch.Work{Left: s.maxPatchComparisons, Bytes: s.maxPatchBytes}
+}
 
 // Patch applies the operations of a PATCH request.
 func (s *Service) Patch(ctx context.Context, k *Kind, id string, ops []patch.Op, pre Precondition) (Result, error) {

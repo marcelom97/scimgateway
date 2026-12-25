@@ -152,8 +152,24 @@ func IsID(text string) bool {
 
 // Unchanged reports whether a resource is what it was. It is Equal, but for
 // a text that is empty, and an object that holds nothing else: they are no
-// value, as they are none in the typed structs a store is given.
-func Unchanged(a, b Doc) bool { return equal(a, b, true) }
+// value, as they are none in the typed structs a store is given. In an
+// extension they are: that is stored as it was sent.
+func Unchanged(a, b Doc) bool {
+	core := func(d Doc) (map[string]any, map[string]any) {
+		attributes, extensions := map[string]any{}, map[string]any{}
+		for k, v := range d {
+			if len(k) > 4 && strings.EqualFold(k[:4], "urn:") {
+				extensions[k] = v
+			} else {
+				attributes[k] = v
+			}
+		}
+		return attributes, extensions
+	}
+	aCore, aRest := core(a)
+	bCore, bRest := core(b)
+	return equal(aCore, bCore, true) && equal(aRest, bRest, false)
+}
 
 // blank reports whether a value is none to Unchanged
 func blank(v any) bool {

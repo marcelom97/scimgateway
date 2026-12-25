@@ -57,9 +57,12 @@ type User struct {
 	Locale            string   `json:"locale,omitempty"`
 	Timezone          string   `json:"timezone,omitempty"`
 	// Active is true when a client creates a user without saying: the
-	// gateway sets it. In Replace it is nil when a request leaves it out or
-	// removes it. That is no value, and never means false: it would disable
-	// the user. A store that can hold only true and false keeps what it has.
+	// gateway sets it, from the Default of the user type. A PUT that does
+	// not say keeps what is stored. So in Replace it is nil only when a
+	// client takes the value away, or when none was stored. That is no
+	// value, and means neither true nor false: a request that does not say
+	// would enable or disable the user. A store that can hold only true and
+	// false keeps what it has.
 	Active *bool `json:"active,omitempty"`
 	// Password is write-only, and travels one way: from a request to the
 	// store. In Create and Replace a non-empty Password is new clear text

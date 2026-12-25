@@ -1266,17 +1266,27 @@ func checkReads[T inmem.Resource](c *config, s subject[T]) (out []Finding) {
 				fail("a listed resource has its version", "List returned %q at version %q; Get returns version %q", id, version, s.version(now))
 				return out
 			}
-			if start == 1 && i == 0 {
-				s.relabel(now, s.label(now)+"x")
-				if _, err := s.store.Replace(ctx, id, now, scim.ReplaceOptions{}); err != nil {
+			if start > 1 || i > 0 {
+				continue
+			}
+			// One that was read, and one that was not: the first moves in an
+			// order by the last change, the other when the newest is first
+			last, _ := s.head(all[total-1])
+			for _, id := range []string{id, last} {
+				r, err := s.store.Get(ctx, id, scim.GetOptions{})
+				if err != nil || r == nil {
 					return out
 				}
-				c.settle()
+				s.relabel(r, s.label(r)+"x")
+				if _, err := s.store.Replace(ctx, id, r, scim.ReplaceOptions{}); err != nil {
+					return out
+				}
 			}
+			c.settle()
 		}
 	}
 	if len(seen) != total {
-		fail("a write between two pages moves nothing", "after the first page its first resource was replaced; the pages then held %d of %d resources, so a client that reads all of them misses some: order by something that a write does not change, such as the id", len(seen), total)
+		fail("a write between two pages moves nothing", "while the first page was read, the first resource and the last were replaced; the pages then held %d of %d resources, so a client that reads all of them misses some: order by something that a write does not change, such as the id", len(seen), total)
 	}
 
 	// A long text
@@ -1329,22 +1339,6 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 		return out
 	}
 
-	// A user that is active, and a request that does not say
-	if writable(typ, "active") {
-		silent := *got
-		silent.Active = scim.Bool(true)
-		if _, err := b.Users.Replace(ctx, created.ID, &silent, scim.ReplaceOptions{}); err != nil {
-			fail("replace", "%v", err)
-		}
-		silent = *got
-		silent.Active = nil
-		if _, err := b.Users.Replace(ctx, created.ID, &silent, scim.ReplaceOptions{}); err != nil && !errors.Is(err, scim.ErrInvalidValue) {
-			fail("replace", "without active: %v", err)
-		}
-		if now, err := b.Users.Get(ctx, created.ID, scim.GetOptions{}); err == nil && now != nil && now.Active != nil && !*now.Active {
-			fail("a Replace without active disables nobody", "the user was active; after a Replace with a nil Active it is not. A PUT that leaves active out arrives this way: nil is no value, and never false")
-		}
-	}
 	// Two users whose names differ only in case are one user to a filter,
 	// and to an identity provider that looks one up
 	if row := typ.Schema.Attr("userName"); row != nil {
@@ -1385,6 +1379,26 @@ func checkUsers(c *config, b scim.Backend) (out []Finding) {
 				fail("replace", "%v", err)
 			} else if !c.password(created.ID, "Kit-New-Secret-7") {
 				fail("a Replace with a password sets it", "the new password does not verify")
+			}
+		}
+	}
+
+	// A request that does not say whether a user is active
+	if writable(typ, "active") {
+		for _, active := range []bool{true, false} {
+			said := *got
+			said.Active = scim.Bool(active)
+			if _, err := b.Users.Replace(ctx, created.ID, &said, scim.ReplaceOptions{}); err != nil {
+				fail("replace", "%v", err)
+			}
+			silent := said
+			silent.Active = nil
+			if _, err := b.Users.Replace(ctx, created.ID, &silent, scim.ReplaceOptions{}); err != nil && !errors.Is(err, scim.ErrInvalidValue) {
+				fail("replace", "without active: %v", err)
+			}
+			if now, err := b.Users.Get(ctx, created.ID, scim.GetOptions{}); err == nil && now != nil && now.Active != nil && *now.Active != active {
+				does := map[bool]string{true: "disables", false: "enables"}[active]
+				fail("a Replace without active "+does+" nobody", "active was %v; after a Replace with a nil Active it is %v. Nil is no value: neither true nor false", active, !active)
 			}
 		}
 	}

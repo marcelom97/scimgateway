@@ -79,6 +79,9 @@ var bodyRules = map[string]func(body string, v1, v2 outcome) bool{
 		two, _ := v2.body["members"].([]any)
 		return v1.ok() && v2.ok() && len(one) == 2 && len(two) == 1 && one[0].(map[string]any)["value"] == two[0].(map[string]any)["value"]
 	},
+	keepsActive: func(body string, v1, v2 outcome) bool { // says nothing about the rest: see TestBodiesAsV1
+		return v1.ok() && v2.ok() && !strings.Contains(strings.ToLower(body), `"active"`) && v1.body["active"] == nil && v2.body["active"] == true
+	},
 	"a member needs a value": func(body string, v1, v2 outcome) bool {
 		return v1.ok() && v2.refused("invalidValue") && containsAny(body, `"members":[{"value":""}]`, `"members":[{"display":"only"}]`)
 	},
@@ -87,6 +90,8 @@ var bodyRules = map[string]func(body string, v1, v2 outcome) bool{
 		return v1.refused("invalidValue") && v2.refused("mutability")
 	},
 }
+
+const keepsActive = "a PUT without active keeps it"
 
 func containsAny(s string, parts ...string) bool {
 	return slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(s, p) })
@@ -155,6 +160,13 @@ func TestBodiesAsV1(t *testing.T) {
 		a, b := ask(newSession(t, old)), ask(newSession(t, v2Gateway(t)))
 		if a.String() == b.String() {
 			continue
+		}
+		if r[0] == "PUT" && bodyRules[keepsActive](r[2], a, b) { // what else is different needs a name of its own
+			explained[keepsActive]++
+			delete(b.body, "active")
+			if a.String() == b.String() {
+				continue
+			}
 		}
 		told, why := b.String(), ""
 		for name, rule := range bodyRules {

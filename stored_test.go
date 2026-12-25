@@ -42,8 +42,24 @@ func TestAGroupHoldsEachMemberOnce(t *testing.T) {
 					}
 				}
 			}
+			// A path with a filter makes a member, or changes one
+			for _, op := range []string{
+				`{"op":"replace","path":"members[value eq \"..\"].display","value":"dots"}`,
+				`{"op":"add","path":"members[value eq \"b\\u0000c\"].display","value":"x"}`,
+				`{"op":"replace","path":"members[value eq \"a\"]","value":{"display":"x"}}`,
+				`{"op":"replace","path":"members[value eq \"a\"]","value":{"value":"../Users/1"}}`,
+			} {
+				if r := call(gw, "PATCH", "/hr/Groups/"+id, patchHead+op+`]}`); r.Code != 400 || r.body["scimType"] != "invalidValue" {
+					t.Errorf("%s: %d %v", op, r.Code, r.body)
+				}
+			}
 			if got := groupState(gw, id); got != "G [a, b]" {
 				t.Errorf("the refused requests changed the group to %s", got)
+			}
+			// What one becomes can be there already
+			r := call(gw, "PATCH", "/hr/Groups/"+id, patchHead+`{"op":"replace","path":"members[value eq \"a\"]","value":{"value":"b"}}]}`)
+			if got := groupState(gw, id); r.Code >= 300 || got != "G [b]" {
+				t.Errorf("a member that becomes another one: %d %v, the group is %s", r.Code, r.body, got)
 			}
 		})
 	}
@@ -70,6 +86,11 @@ func TestOneValueIsPrimary(t *testing.T) {
 	}
 	if got := primary(call(gw, "PUT", "/hr/Users/"+created.body["id"].(string), two)); got != "1 of 3: b@x" {
 		t.Errorf("PUT: primary %s", got)
+	}
+	// One that says nothing else is no value once another is primary
+	r := call(gw, "POST", "/hr/Users", `{"userName":"bob","addresses":[{"primary":true},{"primary":true},{"type":"x","primary":true}]}`)
+	if got := fmt.Sprint(r.body["addresses"]); got != "[map[primary:true type:x]]" {
+		t.Errorf("addresses that are only primary: %s", got)
 	}
 }
 
@@ -136,7 +157,7 @@ func TestAnImmutablePartStays(t *testing.T) {
 func TestFiltersOnWhatTheGatewaySets(t *testing.T) {
 	gw := openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{})
 	ann := call(gw, "POST", "/hr/Users", `{"userName":"ann"}`).body["id"].(string)
-	call(gw, "POST", "/hr/Users", `{"userName":"bob"}`)
+	call(gw, "POST", "/hr/Users", `{"userName":"bob","emails":[{"value":"bob@x","type":"work"}]}`)
 	call(gw, "POST", "/hr/Groups", `{"displayName":"G","members":[{"value":"`+ann+`"}]}`)
 	call(gw, "POST", "/hr/Groups", `{"displayName":"Empty"}`)
 	const base = "https://id.example.com/hr/Users/"
@@ -153,10 +174,18 @@ func TestFiltersOnWhatTheGatewaySets(t *testing.T) {
 		{"Users", `userName eq "ann" and meta.location co "/Users/"`, "invalidFilter"},
 		{"Users", `userName eq "ann" or not (meta.location gt "a")`, "invalidFilter"},
 		{"Users", `meta[location ew "x"]`, "invalidFilter"},
+		{"Users", `meta.resourceType ne null`, 2.0},
+		{"Users", `meta.resourceType eq null`, 0.0},
+		{"Users", `meta.resourceType ne 5`, 2.0},
+		{"Users", `meta.resourceType ne true`, 2.0},
+		{"Users", `schemas ne 5`, 2.0},
 		{"Users", `meta.resourceType gt "A"`, 2.0},
 		{"Users", `meta.resourceType lt "A"`, 0.0},
 		{"Users", `meta.resourceType ge "user"`, 2.0},
 		{"Users", `meta.resourceType le "user"`, 2.0},
+		{"Users", `emails.$ref pr`, 0.0}, // an address has no link
+		{"Users", `emails[$ref pr]`, 0.0},
+		{"Users", `emails.$ref eq "x"`, 0.0},
 		{"Groups", `members.$ref pr`, 1.0},
 		{"Groups", `members[$ref pr]`, 1.0},
 		{"Groups", `not (members.$ref pr)`, 1.0},
@@ -190,6 +219,7 @@ func TestTheManagerOfTheEntraTutorial(t *testing.T) {
 		`{"op":"Replace","path":"manager","value":"m%d"}`,
 		`{"op":"Replace","path":"manager.value","value":"m%d"}`,
 		`{"op":"Replace","value":{"manager":{"value":"m%d"}}}`,
+		`{"op":"Replace","path":"urn:ietf:params:scim:schemas:core:2.0:User:manager","value":"m%d"}`,
 	} {
 		if r := call(gw, "PATCH", at, patchHead+fmt.Sprintf(op, i)+`]}`); r.Code != 200 || manager(r) != fmt.Sprintf("m%d", i) {
 			t.Errorf("%s: %d, the manager is %v %v", op, r.Code, manager(r), r.body["detail"])
@@ -197,6 +227,16 @@ func TestTheManagerOfTheEntraTutorial(t *testing.T) {
 	}
 	if r := call(gw, "PATCH", at, patchHead+`{"op":"Add","path":"manager","value":[{"value":"x"},{"value":"y"}]}]}`); r.Code != 400 {
 		t.Errorf("two managers: %d", r.Code)
+	}
+	// Before the PATCH, Entra ID asks whether the user has the manager already
+	call(gw, "PATCH", at, patchHead+`{"op":"Add","path":"manager","value":"m1"}]}`)
+	for filter, want := range map[string]float64{
+		`userName eq "ann" and manager eq "m1"`: 1, `userName eq "ann" and manager eq "m2"`: 0, `manager.value eq "m1"`: 1,
+		`manager pr`: 1, `not (manager pr)`: 0, `userName eq "bob" or manager.value sw "m"`: 1, `nothing eq "m1"`: 0,
+	} {
+		if r := call(gw, "GET", "/hr/Users?filter="+url.QueryEscape(filter), ""); r.body["totalResults"] != want {
+			t.Errorf("%s: %d %v, want %v", filter, r.Code, r.body["totalResults"], want)
+		}
 	}
 	if r := call(gw, "PATCH", at, patchHead+`{"op":"Remove","path":"manager"}]}`); r.Code != 200 || manager(r) != nil {
 		t.Errorf("remove: %d, the manager is %v", r.Code, manager(r))
@@ -233,5 +273,101 @@ func TestANameOfTwoExtensionsNamesNone(t *testing.T) {
 	own, _ := r.body["urn:acme:params:scim:schemas:extension:x:2.0:User"].(map[string]any)
 	if r.Code != 200 || fmt.Sprint(own) != "map[badge:7]" || r.body[scim.SchemaEnterpriseUser] != nil {
 		t.Errorf("%d: the extension has %v, the enterprise extension %v; want badge alone", r.Code, own, r.body[scim.SchemaEnterpriseUser])
+	}
+}
+
+// An extension is stored as it was sent. So an empty text is there, and can
+// be taken away.
+func TestAnEmptyTextInAnExtensionCanBeRemoved(t *testing.T) {
+	const enterprise = "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+	for _, urn := range []string{enterprise, "urn:acme:hr:2.0:User"} {
+		gw := openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{})
+		id := call(gw, "POST", "/hr/Users", `{"userName":"ann","`+urn+`":{"department":"Sales","costCenter":"1"}}`).body["id"].(string)
+		for _, op := range []string{`{"op":"replace","path":"` + urn + `:department","value":""}`, `{"op":"remove","path":"` + urn + `:department"}`} {
+			if r := call(gw, "PATCH", "/hr/Users/"+id, patchHead+op+`]}`); r.Code != 200 {
+				t.Errorf("%s: %d %v", op, r.Code, r.body)
+			}
+		}
+		if got := fmt.Sprint(call(gw, "GET", "/hr/Users/"+id, "").body[urn]); got != "map[costCenter:1]" {
+			t.Errorf("%s is %s after the remove", urn, got)
+		}
+	}
+}
+
+// A PUT that does not say whether a user is active neither enables nor
+// disables them. Only a client that takes the value away does that.
+func TestAPutWithoutActiveKeepsIt(t *testing.T) {
+	gw := openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{})
+	at := "/hr/Users/" + call(gw, "POST", "/hr/Users", `{"userName":"ann"}`).body["id"].(string)
+	for _, c := range []struct {
+		method, body string
+		want         any
+	}{
+		{"PUT", `{"userName":"ann","title":"Engineer"}`, true},
+		{"PATCH", patchHead + `{"op":"replace","path":"active","value":false}]}`, false},
+		{"PUT", `{"userName":"ann"}`, false},
+		{"PUT", `{"userName":"ann","Active":true}`, true},
+		{"PUT", `{"userName":"ann","active":null}`, nil},
+		{"PUT", `{"userName":"ann"}`, nil},
+	} {
+		r := call(gw, c.method, at, c.body)
+		if got := call(gw, "GET", at, "").body["active"]; r.Code != 200 || got != c.want {
+			t.Errorf("%s %s: %d, active is %v, want %v", c.method, c.body, r.Code, got, c.want)
+		}
+	}
+}
+
+type recordedChanges struct {
+	scim.MemberStore
+	changes *[]scim.MemberChange
+}
+
+func (w recordedChanges) ChangeMembers(ctx context.Context, id string, c scim.MemberChange) (*scim.Group, error) {
+	*w.changes = append(*w.changes, c)
+	return w.MemberStore.ChangeMembers(ctx, id, c)
+}
+
+// A store may put the value of a member or a manager into a URL. So none it
+// is given can lead out of there, whether it is to be added or removed.
+func TestWhatRefersToAResourceCanBeAnID(t *testing.T) {
+	var changes []scim.MemberChange
+	b := sqlish.Open().For("acme")
+	b.Members = recordedChanges{b.Members, &changes}
+	gw := openGateway(t, b, scimgateway.Limits{})
+	group := "/hr/Groups/" + call(gw, "POST", "/hr/Groups", `{"displayName":"G","members":[{"value":"a"},{"value":"b"}]}`).body["id"].(string)
+	for _, op := range []string{
+		`{"op":"remove","path":"members[value eq \"../../Users/victim\"]"}`,
+		`{"op":"remove","path":"members","value":[{"value":"../x"},{"value":"a"}]}`,
+		`{"op":"remove","path":"members[value eq \"..\" or value eq \"b\"]"}`,
+	} {
+		if r := call(gw, "PATCH", group, patchHead+op+`]}`); r.Code >= 300 {
+			t.Errorf("%s: %d %v", op, r.Code, r.body)
+		}
+	}
+	for _, c := range changes {
+		for _, value := range c.Remove {
+			if strings.Contains(value, "..") {
+				t.Errorf("the store is asked to remove %q", value)
+			}
+		}
+	}
+	if got := groupState(gw, group[len("/hr/Groups/"):]); got != "G []" {
+		t.Errorf("a and b were removed, the group is %s", got)
+	}
+
+	gw = openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{})
+	const enterprise = "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+	user := "/hr/Users/" + call(gw, "POST", "/hr/Users", `{"userName":"ann"}`).body["id"].(string)
+	for _, value := range []string{`"../../Users/victim"`, `"m\u0000"`, `{"value":".."}`} {
+		body := `{"userName":"eve","` + enterprise + `":{"manager":` + value + `}}`
+		for what, r := range map[string]reply{
+			"POST":  call(gw, "POST", "/hr/Users", body),
+			"PUT":   call(gw, "PUT", user, body),
+			"PATCH": call(gw, "PATCH", user, patchHead+`{"op":"add","path":"`+enterprise+`:manager","value":`+value+`}]}`),
+		} {
+			if r.Code != 400 || r.body["scimType"] != "invalidValue" {
+				t.Errorf("%s with the manager %s: %d %v", what, value, r.Code, r.body)
+			}
+		}
 	}
 }

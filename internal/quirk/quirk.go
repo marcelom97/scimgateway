@@ -56,10 +56,11 @@ const (
 	// text: "employeeNumber": 701984. For a core attribute it is an error, as
 	// it was in v1.
 	NumberAsText
-	// ExtensionWithoutURN: the path of a PATCH, or a key in its value, that
-	// is no core attribute names the attribute of the one extension that has
-	// it: "path": "manager". Example 5 of Microsoft's tutorial for SCIM and
-	// Entra ID
+	// ExtensionWithoutURN: the path of a PATCH, a key in its value, or a
+	// name in the filter of a list, that is no core attribute names the
+	// attribute of the one extension that has it: "path": "manager", and
+	// filter=manager eq "7". Examples 4 and 5 of Microsoft's tutorial for
+	// SCIM and Entra ID
 	ExtensionWithoutURN
 
 	// Tolerant is the default: every switch

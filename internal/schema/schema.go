@@ -183,6 +183,18 @@ func (o Options) attrs(obj map[string]any, rows []*scim.Attribute, prefix string
 // group, and returns it with each of them once: what refers to one resource
 // is one value, whatever else is said about it. The first stays.
 func References(row *scim.Attribute, list []any) ([]any, error) {
+	return ChangedReferences(row, list, nil)
+}
+
+// ChangedReferences is References for a list that takes the place of was:
+// what is stored already is not this request's to answer for.
+func ChangedReferences(row *scim.Attribute, list, was []any) ([]any, error) {
+	stored := make(map[string]bool, len(was))
+	for _, e := range was {
+		obj, _ := e.(map[string]any)
+		value, _ := obj["value"].(string)
+		stored[value] = true
+	}
 	id := row.Sub("value")
 	seen := make(map[string]bool, len(list))
 	out := make([]any, 0, len(list))
@@ -190,6 +202,7 @@ func References(row *scim.Attribute, list []any) ([]any, error) {
 		obj, _ := e.(map[string]any)
 		value, _ := obj["value"].(string)
 		switch {
+		case stored[value]:
 		case value == "":
 			return nil, invalid("a value of %s needs a value: the id of a resource", row.Name)
 		case !doc.IsID(value):
@@ -231,6 +244,9 @@ func (o Options) Value(row *scim.Attribute, v any, path string) (any, error) {
 			primary = obj
 		}
 		out = append(out, val)
+	}
+	if primary != nil { // one that said nothing else is no value now
+		out = slices.DeleteFunc(out, doc.Empty)
 	}
 	return out, nil
 }
@@ -339,6 +355,12 @@ func ValidateChange(d, prev doc.Doc, t *scim.ResourceType) error {
 			}
 			if _, err := strict.Value(a, v, prefix+a.Name); err != nil {
 				return err
+			}
+			if obj, isObject := v.(map[string]any); isObject && a.Sub("$ref") != nil { // a manager
+				old, _ := was[a.Name].(map[string]any)
+				if id, _ := obj["value"].(string); id != "" && id != old["value"] && !doc.IsID(id) {
+					return invalid("%q in %s%s cannot be the id of a resource", id, prefix, a.Name)
+				}
 			}
 			if isString && a.Uniqueness != scim.UniqueNone && strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 				return invalid("attribute %s%s holds a control character", prefix, a.Name)
@@ -503,4 +525,18 @@ func stripNever(m map[string]any, rows []*scim.Attribute) {
 			}
 		}
 	}
+}
+
+// ExtensionWith returns the URN of the one extension of a type that has an
+// attribute of this name, and "" when none has, or several.
+func ExtensionWith(t *scim.ResourceType, name string) (urn string) {
+	for _, e := range t.Extensions {
+		if _, _, ok := t.Lookup(e.Schema.ID, name, ""); ok {
+			if urn != "" {
+				return ""
+			}
+			urn = e.Schema.ID
+		}
+	}
+	return urn
 }

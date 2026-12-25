@@ -334,7 +334,7 @@ If your backend has no version (a REST API without ETags, a file): compute one w
 | Validate (`userName` required, `displayName` required, types of values) | The gateway validates every result |
 | Refuse `id`, `meta`, `groups` or `password` in your own grammar | The schema table does, once |
 | Set `schemas`, `meta.resourceType`, `meta.location`, `$ref` | The gateway sets them, and answers filters on them |
-| Default `active` when a user is created | The gateway does. A PUT without `active` still gives `Replace` a nil. That is no value, and never means false: keep what you have, and do not read through it |
+| Default `active` when a user is created | The gateway does, and a PUT without `active` keeps the stored one. `Replace` gets a nil only when a client takes the value away: that is neither true nor false, so keep what you have, and do not read through it |
 | Return resources in a stable byte form (sorted e-mails, sorted members) | The ETag is your version, not a hash of the response, unless you compute it with `inmem.ContentVersion` |
 | Lock around read-modify-write of a PATCH | The gateway queues the requests for one resource; your version check covers other replicas |
 | Implement `GetUsers` beside `QueryUsers`, or PUT twice | One list call, one write |
@@ -529,12 +529,14 @@ The words in *italics* are names in [`v1check`](../../v1check). It sends the sam
 | `If-Match` with a strong tag (`"3"`) or the bare version | 412 | The same as the weak tag |
 | *If-Match: \* on a missing user* | 404 | 412 |
 | *attributes on a PATCH response*, and on that of a PUT or POST | Ignored | Applied |
+| A PUT that says nothing about `active` | The user had no `active` any more | *a PUT without active keeps it*: enabled or disabled as before. `"active": null` takes it away |
 | A PUT that leaves out an extension nobody registered | Dropped | Kept, unless the PUT names it with `null` or `{}`. Register the extension to have a PUT clear it |
 | The operations of one PATCH | Counted against `MaxBulkOperations` | Against `Limits.MaxPatchOperations`, and their values against `Limits.MaxPatchValues` |
 
 New in v2, each with an answer of its own:
 
-- 413 when a body has more than `Limits.MaxBodyValues` values (500,000; a body of members reaches `MaxBodyBytes` first), or when the operations of one PATCH, or of one bulk request, look at stored values more than `Limits.MaxPatchComparisons` times (50 million). Members that are removed by value are read once, however many operations name them.
+- 400 `invalidValue` when the URL has `filter`, `sortBy`, `sortOrder`, `startIndex` or `count` twice, and for a `filter` in the URL of a `/.search`.
+- 413 when a body has more than `Limits.MaxBodyValues` values (500,000; a body of members reaches `MaxBodyBytes` first), or when the operations of one PATCH, or of one bulk request, look at stored values more than `Limits.MaxPatchComparisons` times (50 million; a value with more than 64 bytes of text counts more than once), or write one value into so many places that the copies are larger than `Limits.MaxBodyBytes`. Members that are removed by value are read once, however many operations name them.
 - 400 `invalidFilter` when a filter in the path of a PATCH is beyond `Limits.MaxFilterBytes`, `MaxFilterDepth` or `MaxFilterComparisons`, as for any other filter.
 - 400 `invalidValue` when the query of the URL cannot be read, such as one with a `%` that is not escaped. A `;` in it is a character like others.
 - 400 `invalidValue` for a member whose value could not be the id of a resource: it has a control character, or a part between slashes that is `.` or `..`.
@@ -553,7 +555,7 @@ New in v2, each with an answer of its own:
 | *a member the enterprise schema does not have* | Kept | Dropped, and in a PATCH *a part of a manager no schema describes is dropped* |
 | A string for `manager` in a PATCH | Stored as it is | *a manager given as text is its value* |
 | `[{"value": "<id>"}]` for `manager`, as Microsoft's tutorial has it | Stored as a list | *a manager in a list of one is that manager* |
-| `manager` or `department` as the path of a PATCH, without the URN | 400 | The attribute of the one extension that has it |
+| `manager` or `department` without the URN, as the path of a PATCH or in a filter | 400, or nobody | The attribute of the one extension that has it |
 | `id`, `meta`, `groups` or `schemas` with a value of the wrong type | 400 | *a read-only attribute is ignored whatever it holds* |
 | An empty name, list or entry | Kept empty, or refused | *an empty object, array or null is no value* |
 | `schemas` in a response | What the client sent | *schemas says what the resource holds* |

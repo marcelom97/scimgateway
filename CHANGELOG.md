@@ -29,6 +29,7 @@ v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to co
 * Every ETag changes once.
 * `externalId` compares with case (RFC 7643 section 3.1).
 * Whole numbers in filters compare exactly. Two that differ by one no longer look the same above 2^53.
+* A PUT that does not mention `active` leaves a user enabled or disabled as they were. In v1 it took the attribute away.
 * An empty string is no value: `title eq ""` finds nobody, as `title pr` never found them.
 
 ## [v1.4.1] - 2026-12-21

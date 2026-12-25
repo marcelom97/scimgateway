@@ -24,7 +24,7 @@ func (*pointerAuth) Schemes() []auth.Scheme { return nil }
 // release it could not be: a program that started would no longer start.
 func TestWhatCannotWorkIsRefusedAtStartup(t *testing.T) {
 	backend := scimtest.NewMemoryBackend().Backend()
-	for _, base := range []string{"https://id.example.com/scim?tenant=1", "https://id.example.com/#x", "https://id.example.com?", "ftp://id.example.com", "https://user:pass@id.example.com"} {
+	for _, base := range []string{"https://id.example.com/scim?tenant=1", "https://id.example.com/#x", "https://id.example.com?", "ftp://id.example.com", "https://id.example.com/a b", "https://user:pass@id.example.com"} {
 		if _, err := scimgateway.New(scimgateway.Options{BaseURL: base}); err == nil {
 			t.Errorf("BaseURL %q is accepted", base)
 		}
@@ -70,6 +70,21 @@ func TestWhatCannotWorkIsRefusedAtStartup(t *testing.T) {
 		if err := gw.MountPerCaller(name, per, a); err != nil {
 			t.Errorf("%s, which can name a tenant: %v", name, err)
 		}
+	}
+
+	// What asks for a tenant is asked of a caller, and these have none
+	for name, a := range map[string]auth.Authenticator{"nil": nil, "a nil pointer": none, "an empty secret": auth.Basic("", ""), "no tokens": auth.Tokens()} {
+		if auth.NamesTenants(a) {
+			t.Errorf("%s can name a tenant", name)
+		}
+	}
+
+	// The contract has one rule for every store: a userName is unique
+	twice := backend
+	twice.UserType = scim.UserType()
+	twice.UserType.Attr("userName").Uniqueness = scim.UniqueNone
+	if err := gw.Mount("twice", twice, good); err == nil {
+		t.Error("a user type whose userName is not unique is mounted")
 	}
 
 	// RFC 7643 section 2.3.8: a sub-attribute is not complex

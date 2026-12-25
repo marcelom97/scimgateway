@@ -2,6 +2,7 @@ package scim
 
 import (
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -36,6 +37,29 @@ func Fold(s string) string {
 // foldRune returns one character for all that are equal without case: the
 // lower case of the smallest, when that is one of them
 func foldRune(r rune) rune {
+	switch {
+	case r < foldedEnd:
+		return folded()[r]
+	case 0x2E80 <= r && r < 0xA640, 0xAC00 <= r && r < 0xD800:
+		return r // Chinese, Japanese and Korean have no case
+	}
+	return foldAny(r)
+}
+
+// folded holds the form of the characters most texts with case are made of,
+// from Latin to Georgian. To look for one in the tables of package unicode
+// takes many times as long, and a client chooses how long a text is.
+var folded = sync.OnceValue(func() *[foldedEnd]rune {
+	var table [foldedEnd]rune
+	for r := range table {
+		table[r] = foldAny(rune(r))
+	}
+	return &table
+})
+
+const foldedEnd = 0x2000
+
+func foldAny(r rune) rune {
 	smallest := r
 	for { // SimpleFold goes round the equal characters in ascending order
 		next := unicode.SimpleFold(smallest)

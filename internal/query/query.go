@@ -26,9 +26,16 @@ func List(all []doc.Doc, q scim.Query) (page []int, total int) {
 		created time.Time // zero when the resource has none that can be read
 		id      string
 	}
+	exact, isTime := false, false
+	if q.Sort != nil {
+		if leaf := q.Sort.By.Leaf(); leaf.Known {
+			exact, isTime = leaf.CaseExact, leaf.Type == scim.DateTime
+		}
+	}
 	var matched []entry
+	filter := eval.Compile(q.Filter)
 	for i, d := range all {
-		if !eval.Match(q.Filter, d) {
+		if !filter.Match(d) {
 			continue
 		}
 		e := entry{index: i, id: d.ID()}
@@ -40,22 +47,19 @@ func List(all []doc.Doc, q scim.Query) (page []int, total int) {
 			if e.key = sortKey(d, q.Sort.By); q.Sort.By.Leaf().Known && q.Sort.By.Leaf().Type == scim.String {
 				e.key = eval.Text(e.key)
 			}
+			if text, isText := e.key.(string); isText && !exact && !isTime {
+				e.key = scim.Fold(text) // once, and not in every comparison
+			}
 		}
 		matched = append(matched, e)
 	}
 	// One sort. The key comes first; meta.created and id break ties, so the
 	// order is total and the same on every page (RFC 7644 section 3.4.2.3:
 	// a resource without a value sorts last ascending and first descending).
-	exact, isTime := false, false
-	if q.Sort != nil {
-		if leaf := q.Sort.By.Leaf(); leaf.Known {
-			exact, isTime = leaf.CaseExact, leaf.Type == scim.DateTime
-		}
-	}
 	sort.SliceStable(matched, func(i, j int) bool {
 		a, b := matched[i], matched[j]
 		if q.Sort != nil {
-			if c := compareKeys(a.key, b.key, exact, isTime); c != 0 {
+			if c := compareKeys(a.key, b.key, exact || !isTime, isTime); c != 0 {
 				return (c < 0) != q.Sort.Descending
 			}
 		}

@@ -1,6 +1,7 @@
 package patch
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/marcelom97/scimgateway/v2/internal/doc"
@@ -21,7 +22,9 @@ type MemberOps struct {
 	// Simple: every operation on members says which members by value, so
 	// the change can be made without reading the list. An operation such
 	// as members[display eq "x"] is not simple; the caller then reads the
-	// group, applies everything in memory and sets the whole list.
+	// group, applies everything in memory and sets the whole list. Nor is
+	// one that removes a value which can be no id: a store may put what it
+	// is to remove into a URL.
 	Simple bool
 }
 
@@ -50,6 +53,7 @@ func SplitMembers(ops []Op) MemberOps {
 				out.Simple = false
 				continue
 			}
+			out.Simple = out.Simple && allIDs(ids)
 			f.removes(ids)
 		case op.Kind == Remove && op.Value == nil:
 			f.replaceAll(nil)
@@ -65,6 +69,7 @@ func SplitMembers(ops []Op) MemberOps {
 				for i, r := range refs {
 					ids[i] = r.Value
 				}
+				out.Simple = out.Simple && allIDs(ids)
 				f.removes(ids)
 			}
 		}
@@ -121,6 +126,10 @@ func (f *folder) change() scim.MemberChange {
 		}
 	}
 	return c
+}
+
+func allIDs(values []string) bool {
+	return !slices.ContainsFunc(values, func(v string) bool { return !doc.IsID(v) })
 }
 
 // valuesEqual reads a filter made only of value eq "x" terms joined by or

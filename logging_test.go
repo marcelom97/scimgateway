@@ -120,6 +120,9 @@ func TestQueriesForSecretsAreNotLogged(t *testing.T) {
 	b.UserType = scim.UserType()
 	b.UserType.Extensions = append(b.UserType.Extensions, scim.SchemaExtension{Schema: &scim.Schema{ID: "urn:acme:door", Attributes: []*scim.Attribute{
 		{Name: "lock", Type: scim.Complex, SubAttributes: []*scim.Attribute{{Name: "doorCode", Mutability: scim.WriteOnly, Returned: scim.ReturnedNever}, {Name: "side"}}},
+		{Name: "apiKey", Type: scim.Complex, SubAttributes: []*scim.Attribute{{Name: "value", Mutability: scim.WriteOnly, Returned: scim.ReturnedNever}, {Name: "label"}}},
+	}}}, scim.SchemaExtension{Schema: &scim.Schema{ID: "urn:acme:pin", Attributes: []*scim.Attribute{
+		{Name: "value", Mutability: scim.WriteOnly, Returned: scim.ReturnedNever},
 	}}})
 	gw, records := logged(t, b, slog.LevelDebug)
 	for query, secret := range map[string]bool{
@@ -127,6 +130,9 @@ func TestQueriesForSecretsAreNotLogged(t *testing.T) {
 		"filter=title+pr+and+urn:ietf:params:scim:schemas:core:2.0:User:password+eq+%22s3cret%22": true,
 		"filter=urn:acme:door:lock.doorcode+eq+%22s3cret%22":                                      true,
 		"filter=password+eq+%22s3cret%22&%zz":                                                     true, // cannot be decoded
+		"filter=urn:acme:door:apikey+eq+%22s3cret%22":                                             true,
+		"filter=urn:acme:door:apiKey%5Blabel+pr%5D+eq+%22s3cret%22":                               true,
+		"filter=urn:acme:PIN+eq+%22s3cret%22":                                                     true,
 		"filter=urn:acme:door:lock.side+eq+%22s3cret%22":                                          false,
 	} {
 		call(gw, "GET", "/hr/Users?"+query, "", bearer("a-long-enough-token"))

@@ -39,7 +39,8 @@ func Conjuncts(f Filter) []Filter {
 // it compares with case.
 type Filter interface {
 	// String returns the filter as canonical text that parses to the same
-	// tree. A decimal with more digits than a float64 holds is rounded first.
+	// tree. A decimal with more digits than a float64 holds is rounded first,
+	// and a float64 that is a whole number comes back as an int64.
 	String() string
 	isFilter()
 }
