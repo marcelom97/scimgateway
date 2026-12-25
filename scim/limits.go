@@ -218,6 +218,12 @@ func normalizePaging(params *QueryParams, limit int) {
 // It recognises the spellings the gateway's own parser understands. A plugin
 // that parses filters or sortBy itself must still refuse the password.
 func checkQueryAttributes(params QueryParams) *SCIMError {
+	if err := checkAttributeNames(params); err != nil {
+		return err
+	}
+	if len(params.SortBy) > maxAttributeName {
+		return ErrInvalidValue(fmt.Sprintf("sortBy is longer than %d bytes", maxAttributeName))
+	}
 	// sortBy is a single attribute name, so any mention of password is one,
 	// also qualified with the core schema URN
 	if passwordToken.MatchString(params.SortBy) {
@@ -242,6 +248,29 @@ func checkQueryAttributes(params QueryParams) *SCIMError {
 	}
 	if filterReferencesAttribute(filter, "password") {
 		return ErrInvalidFilter("filter cannot use the password attribute")
+	}
+	return nil
+}
+
+// A name is split and folded again for every value that it is looked for in, so
+// its length is bounded, and how many of them a request selects. Users and
+// their enterprise extension have fewer than a hundred attributes.
+const (
+	maxAttributeName  = 1024
+	maxAttributeNames = 200
+)
+
+// checkAttributeNames bounds attributes and excludedAttributes
+func checkAttributeNames(params QueryParams) *SCIMError {
+	for _, names := range [][]string{params.Attributes, params.ExcludedAttr} {
+		if len(names) > maxAttributeNames {
+			return ErrInvalidValue(fmt.Sprintf("attributes and excludedAttributes can have at most %d names", maxAttributeNames))
+		}
+		for _, name := range names {
+			if len(name) > maxAttributeName {
+				return ErrInvalidValue(fmt.Sprintf("a name in attributes or excludedAttributes is longer than %d bytes", maxAttributeName))
+			}
+		}
 	}
 	return nil
 }

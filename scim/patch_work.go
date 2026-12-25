@@ -7,16 +7,16 @@ import (
 )
 
 const (
-	// maxPatchWork bounds what the operations of one PATCH, or of all PATCH
-	// operations of a bulk request, may cost: one for each time a stored value
-	// is looked at. 1,000 removals from a group of 20,000 members are 20
+	// maxPatchWork bounds what the operations of one PATCH, or all operations
+	// of a bulk request, may cost: one for each time a stored value is looked
+	// at, and one for every 2 bytes of a resource that is read as a whole. 1,000 removals from a group of 20,000 members are 20
 	// million. Operations, comparisons, values and their length multiply, so
 	// a bound on each does not bound the work.
 	maxPatchWork = 50_000_000
 
 	// maxPatchCopies bounds, in bytes, what the operations write into more
 	// places than the request names, such as one text into every member
-	maxPatchCopies = maxRequestBodyBytes
+	maxPatchCopies = 1 << 20
 )
 
 // patchWork counts what operations cost. It stops them by a panic with a
@@ -28,16 +28,26 @@ type patchWork struct {
 
 type patchTooLarge struct{ err *SCIMError }
 
-func (w *patchWork) look(n int) {
+// add counts work, and returns an error when it is too much
+func (w *patchWork) add(n int) *SCIMError {
 	if w.looks.Add(int64(n)) > maxPatchWork {
-		panic(patchTooLarge{NewSCIMError(http.StatusRequestEntityTooLarge,
-			"the PATCH operations look at too many stored values; send fewer operations or comparisons in one request", "")})
+		return NewSCIMError(http.StatusRequestEntityTooLarge,
+			"the operations look at too many stored values; send fewer operations or comparisons in one request", "")
+	}
+	return nil
+}
+
+// look is add for the operations of a PATCH, and stops them
+func (w *patchWork) look(n int) {
+	if err := w.add(n); err != nil {
+		panic(patchTooLarge{err})
 	}
 }
 
-// duplicate counts a value that is written into one more place
-func (w *patchWork) duplicate(value any) {
-	if w.copied.Add(int64(jsonSize(value))) > maxPatchCopies {
+// duplicate counts a value that is written into one more place, under a name
+// that the client chose
+func (w *patchWork) duplicate(name string, value any) {
+	if w.copied.Add(int64(len(name)+jsonSize(value))) > maxPatchCopies {
 		panic(patchTooLarge{NewSCIMError(http.StatusRequestEntityTooLarge,
 			"the PATCH operations write a long value into too many places; select fewer", "")})
 	}
@@ -91,7 +101,10 @@ func filterCost(filter Filter, reference bool) (each, fixed int) {
 			each = 1
 		}
 		text, _ := f.Value.(string)
-		fixed = max(len(text)-96, 0) / 8
+		if f.Operator == "co" {
+			each += len(text) >> 12 // the search can cost the product of both lengths
+		}
+		fixed = (max(len(text)-96, 0) + max(len(f.AttributePath)-96, 0)) / 8
 		if strings.Contains(f.AttributePath, "[") {
 			fixed += len(f.AttributePath) // is parsed again for every value
 		}

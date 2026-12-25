@@ -68,11 +68,13 @@ Built-in limits prevent resource exhaustion. The server enforces them, and `Serv
 |-------|-------|---------------|
 | Request body | 10 MiB | 413 Payload Too Large |
 | JSON values in a request body | 500,000; with a `MaxRequestBodyBytes` above 10 MB, one for every 20 bytes of it | 413 Payload Too Large |
-| Work of a PATCH, or of all PATCH operations of a bulk request | 50 million looks at a stored value; long values and slow comparisons count more | 413 Payload Too Large |
-| Copies that a PATCH writes of the values it carries | 10 MiB | 413 Payload Too Large |
+| Work of a PATCH, or of all operations of a bulk request | 50 million looks at a stored value; long values and slow comparisons count more, and every operation counts the size of the resource it reads | 413 Payload Too Large |
+| Copies that a PATCH writes of the values it carries | 1 MiB | 413 Payload Too Large |
 | Bulk MaxPayloadSize | 1 MiB | 413 Payload Too Large |
 | Bulk MaxOperations | 1,000 | 413 Payload Too Large |
 | Results per page (`count`) | 1,000 | `count` is lowered to 1,000 |
+| Names in `attributes` or `excludedAttributes` | 200 | 400 invalidValue |
+| Length of an attribute name in these, in `sortBy` and in a filter | 1,024 bytes | 400 |
 | Filter length | 64 KiB | 400 invalidFilter |
 | Filter nesting | 64 levels of parentheses | 400 invalidFilter |
 | Filter comparisons | 100, including those inside value paths | 400 invalidFilter |

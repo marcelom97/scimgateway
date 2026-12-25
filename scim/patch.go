@@ -58,6 +58,7 @@ func (pp *PatchProcessor) ApplyPatch(resource any, patch *PatchOp) (err error) {
 	if err != nil {
 		return err
 	}
+	work.look(len(data) / 2)
 	var doc map[string]any
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return err
@@ -285,7 +286,7 @@ func setInFilteredList(w *patchWork, list []any, op string, path *patchPath, val
 			continue
 		}
 		if matched {
-			w.duplicate(value)
+			w.duplicate(path.sub, value)
 		}
 		matched = true
 		elemObj, _ := elem.(map[string]any)
@@ -340,7 +341,7 @@ func setSubAttribute(w *patchWork, obj map[string]any, key string, attrType refl
 			}
 			w.look(1)
 			if i > 0 {
-				w.duplicate(value)
+				w.duplicate(path.sub, value)
 			}
 			elemObj[w.findKey(elemObj, path.sub, path.sub)] = value
 			list[i] = elemObj

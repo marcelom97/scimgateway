@@ -106,6 +106,9 @@ func (h *Handler) ParseQueryParams(r *http.Request) (QueryParams, error) {
 	if hasAttributes && hasExcluded {
 		return params, fmt.Errorf("attributes and excludedAttributes are mutually exclusive")
 	}
+	if err := checkAttributeNames(params); err != nil {
+		return params, err
+	}
 
 	if startIndex := query.Get("startIndex"); startIndex != "" {
 		if idx, err := strconv.Atoi(startIndex); err == nil && idx > 0 {

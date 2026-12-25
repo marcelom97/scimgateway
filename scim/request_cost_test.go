@@ -1,6 +1,7 @@
 package scim
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -143,6 +144,9 @@ func TestValuesOfABodyAreBounded(t *testing.T) {
 // One text in every member makes a long response of a short request
 func TestCopiesOfALongValueAreBounded(t *testing.T) {
 	long := strings.Repeat("x", 200<<10)
+	for _, path := range []string{"members." + long, `members[value ne "nobody"].` + long} {
+		wantTooLarge(t, "a name of 200 KiB in 200 members", NewPatchProcessor().ApplyPatch(largeGroup(200), patchOf(t, repeated(1, map[string]any{"op": "replace", "path": path, "value": "x"}))))
+	}
 	for _, path := range []string{"members.display", `members[value ne "nobody"].display`} {
 		wantTooLarge(t, "200 KiB in 200 members, "+path, NewPatchProcessor().ApplyPatch(largeGroup(200), patchOf(t, repeated(1, map[string]any{"op": "replace", "path": path, "value": long}))))
 		if err := NewPatchProcessor().ApplyPatch(largeGroup(20000), patchOf(t, repeated(1, map[string]any{"op": "replace", "path": path, "value": "x"}))); err != nil {
@@ -214,4 +218,101 @@ func TestValuesAreAddedAndRemovedOnce(t *testing.T) {
 	if len(user.Emails) != 1 || user.Emails[0].Type != "home" {
 		t.Errorf("after the removal of one: %s", mustJSON(t, user.Emails))
 	}
+}
+
+// readCounter counts how often a group is read
+type readCounter struct {
+	*mockPlugin
+	reads int
+}
+
+func (c *readCounter) GetGroup(ctx context.Context, id string, attributes []string) (*Group, error) {
+	c.reads++
+	return c.mockPlugin.GetGroup(ctx, id, attributes)
+}
+
+// Every operation reads and writes the whole resource, whatever it changes
+func TestOperationsOnALargeResourceCount(t *testing.T) {
+	rename := map[string]any{"schemas": []string{SchemaPatchOp}, "Operations": []any{map[string]any{"op": "replace", "path": "displayName", "value": "x"}}}
+	for name, op := range map[string]map[string]any{
+		"PATCH":                 {"method": "PATCH", "path": "/Groups/g", "data": rename},
+		"DELETE, other version": {"method": "DELETE", "path": "/Groups/g", "version": `W/"no"`},
+	} {
+		send := func(n int) (string, int) {
+			mock := &readCounter{mockPlugin: newMockPlugin()}
+			mock.groups["g"] = largeGroup(20000)
+			mock.groups["g"].ID = "g"
+			srv := NewServer("http://localhost", &mockPluginManager{plugin: mock})
+			body, _ := json.Marshal(map[string]any{"schemas": []string{SchemaBulkRequest}, "Operations": repeated(n, op)})
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, httptest.NewRequest("POST", "/test/Bulk", strings.NewReader(string(body))))
+			return w.Body.String(), mock.reads
+		}
+		// Those that are refused must not read the group first
+		if got, reads := send(300); !strings.Contains(got, `"413"`) || reads > 250 {
+			t.Errorf("%s: 300 operations on a group of 20000 members read it %d times: %.300s", name, reads, got)
+		}
+		if got, _ := send(20); strings.Contains(got, `"413"`) {
+			t.Errorf("%s: 20 operations on a group of 20000 members: %.300s", name, got)
+		}
+	}
+}
+
+// A name is split and folded again for every value it is looked for in
+func TestLongNamesAreRefused(t *testing.T) {
+	long := "a" + strings.Repeat(".a", 20000)
+	for _, path := range []string{"members[" + long + ` eq "x"]`, "members[type[" + long + ` eq "x"].a eq "x"]`} {
+		err := NewPatchProcessor().ApplyPatch(largeGroup(10), patchOf(t, repeated(1, map[string]any{"op": "remove", "path": path})))
+		var scimErr *SCIMError
+		if !errors.As(err, &scimErr) || scimErr.Status != http.StatusBadRequest {
+			t.Errorf("%.30s…: %v, want a 400", path, err)
+		}
+	}
+
+	if _, err := NewFilterParser(long + " pr").Parse(); err == nil {
+		t.Error("a long name in a list filter is accepted")
+	}
+
+	srv := NewServer("http://localhost", &mockPluginManager{plugin: newMockPlugin()})
+	search := func(member string, value any) int {
+		body, _ := json.Marshal(map[string]any{"schemas": []string{SchemaSearchRequest}, member: value})
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest("POST", "/test/Users/.search", strings.NewReader(string(body))))
+		return w.Code
+	}
+	list := func(query string) int {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest("GET", "/test/Users?"+query, nil))
+		return w.Code
+	}
+	names := func(n int) []string {
+		return strings.Split(strings.TrimSuffix(strings.Repeat("name.givenName,", n), ","), ",")
+	}
+	for what, code := range map[string]int{
+		"a long sortBy in a search":     search("sortBy", long),
+		"a long sortBy":                 list("sortBy=" + long),
+		"a long attribute":              list("attributes=" + long),
+		"a long attribute in a search":  search("attributes", []string{long}),
+		"201 attributes":                list("attributes=" + strings.Join(names(201), ",")),
+		"201 excluded attributes":       list("excludedAttributes=" + strings.Join(names(201), ",")),
+		"201 attributes in a search":    search("attributes", names(201)),
+		"201 excluded ones in a search": search("excludedAttributes", names(201)),
+	} {
+		if code != http.StatusBadRequest {
+			t.Errorf("%s: %d", what, code)
+		}
+	}
+	if a, b := list("attributes="+strings.Join(names(200), ",")), search("attributes", names(200)); a != http.StatusOK || b != http.StatusOK {
+		t.Errorf("200 attributes: %d, in a search %d", a, b)
+	}
+}
+
+// Looking for one long text in another can cost the product of their lengths
+func TestLongTextsInLongTextsCount(t *testing.T) {
+	group := largeGroup(8)
+	for i := range group.Members {
+		group.Members[i].Display = strings.Repeat("a", 1<<20)
+	}
+	op := map[string]any{"op": "remove", "path": `members[display co "` + strings.Repeat("a", 60<<10) + `b"]`}
+	wantTooLarge(t, "40 times 60 KiB in 8 MiB", NewPatchProcessor().ApplyPatch(group, patchOf(t, repeated(40, op))))
 }

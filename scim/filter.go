@@ -397,6 +397,9 @@ func isHex(s string) bool {
 // validateAttributeName checks a name outside value filters: ATTRNAME
 // sub-attributes separated by dots, optionally after a schema URN
 func validateAttributeName(name string) error {
+	if len(name) > maxAttributeName {
+		return fmt.Errorf("attribute name is longer than %d bytes", maxAttributeName)
+	}
 	attrs := name
 	if len(name) > 4 && asciiEqualFold(name[:4], "urn:") {
 		i := strings.LastIndexByte(name, ':')

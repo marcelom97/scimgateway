@@ -117,7 +117,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request, pluginName s
 
 // bulkContext is the state shared by the operations of one bulk request
 type bulkContext struct {
-	patchWork  patchWork // of all PATCH operations together
+	patchWork  patchWork // of all operations together
 	r          *http.Request
 	plugin     PluginGetter
 	pluginName string
@@ -236,14 +236,20 @@ func runBulkOperation[T any](s *Server, bc *bulkContext, kind bulkKind[T], resp 
 	// current returns the resource before the operation, checking op.version
 	// as If-Match (RFC 7644 section 3.7)
 	current := func() (*T, error) {
+		if scimErr := bc.patchWork.add(0); scimErr != nil {
+			return nil, scimErr // the operations before have used it up
+		}
 		resource, err := kind.get(ctx, id)
 		if err != nil {
 			return nil, err
 		}
 		if op.Version != "" {
-			etag, err := s.etagGen.Generate(kind.prepare(resource))
+			etag, size, err := s.etagGen.generate(kind.prepare(resource))
 			if err != nil {
 				return nil, err
+			}
+			if scimErr := bc.patchWork.add(size / 2); scimErr != nil {
+				return nil, scimErr
 			}
 			if op.Version != etag && `W/"`+op.Version+`"` != etag {
 				return nil, NewSCIMError(http.StatusPreconditionFailed, "precondition failed: version mismatch", ScimTypeInvalidVers)

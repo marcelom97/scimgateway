@@ -18,19 +18,25 @@ func NewETagGenerator() *ETagGenerator {
 
 // Generate generates an ETag for a resource
 func (e *ETagGenerator) Generate(resource any) (string, error) {
+	etag, _, err := e.generate(resource)
+	return etag, err
+}
+
+// generate is Generate, and returns the size of the resource as well
+func (e *ETagGenerator) generate(resource any) (string, int, error) {
 	// We need to exclude meta.version from the hash to avoid circular dependency
 	// (version contains the ETag value itself)
 
 	// Marshal the resource
 	data, err := json.Marshal(resource)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 
 	// Parse as map to remove meta.version
 	var resourceMap map[string]any
 	if err := json.Unmarshal(data, &resourceMap); err != nil {
-		return "", err
+		return "", 0, err
 	}
 
 	// Remove version from meta if it exists
@@ -49,12 +55,12 @@ func (e *ETagGenerator) Generate(resource any) (string, error) {
 	// Re-marshal without version
 	data, err = json.Marshal(resourceMap)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 
 	hash := sha256.Sum256(data)
 	etag := fmt.Sprintf(`W/"%x"`, hash[:8]) // Use weak ETag with first 8 bytes
-	return etag, nil
+	return etag, len(data), nil
 }
 
 // CheckPreconditions checks If-Match and If-None-Match headers
