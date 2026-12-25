@@ -35,5 +35,5 @@ func run() error {
 	mux := http.NewServeMux() // the application's own
 	mux.Handle("/scim/", http.StripPrefix("/scim", scim))
 	slog.Info("serving SCIM", "url", "http://localhost:8080/scim")
-	return (&http.Server{Addr: "localhost:8080", Handler: mux, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe()
+	return (&http.Server{Addr: "localhost:8080", Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}).ListenAndServe()
 }

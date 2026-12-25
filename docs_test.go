@@ -17,6 +17,7 @@ var documents = []string{"README.md", "SECURITY.md", "COMPATIBILITY.md", "docs/a
 // Code that a document takes from a file stands there word for word, or one
 // tab further in. The files are compiled and tested; a document is not.
 func TestExcerpts(t *testing.T) {
+	needsRepository(t)
 	excerpt := regexp.MustCompile("(?s)<!-- from (\\S+) -->\n```\\w+\n(.*?)\n```")
 	n := 0
 	for _, document := range documents {
@@ -37,6 +38,7 @@ func TestExcerpts(t *testing.T) {
 // begins with v1, code that begins with a comment // v1, sections with the
 // title Before, and lines that speak of v1.
 func TestDocumentedNames(t *testing.T) {
+	needsRepository(t)
 	packages := map[string]map[string]bool{}
 	for name, dir := range map[string]string{"scimgateway": ".", "scim": "scim", "inmem": "scim/inmem", "auth": "auth", "scimtest": "scimtest", "sqlfilter": "contrib/sqlfilter"} {
 		packages[name] = exported(t, dir)
@@ -89,6 +91,7 @@ func TestDocumentedNames(t *testing.T) {
 
 // Links between the documents, and into the repository, lead somewhere.
 func TestDocumentLinks(t *testing.T) {
+	needsRepository(t)
 	link := regexp.MustCompile(`\]\(([^)#\s]+)(?:#[^)]*)?\)`)
 	for _, document := range append([]string{"examples/README.md", "CHANGELOG.md"}, documents...) {
 		text := read(t, document)
@@ -103,6 +106,15 @@ func TestDocumentLinks(t *testing.T) {
 				t.Errorf("%s: %v", document, err)
 			}
 		}
+	}
+}
+
+// needsRepository skips a test that reads other modules of the repository,
+// when the package is tested from the module cache or a vendored copy
+func needsRepository(t *testing.T) {
+	t.Helper()
+	if _, err := os.Stat("examples/custom-backend"); err != nil {
+		t.Skip("the examples are modules of their own and not here")
 	}
 }
 

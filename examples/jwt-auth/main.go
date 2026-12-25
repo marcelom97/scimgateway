@@ -70,7 +70,7 @@ func serve() error {
 		return err
 	}
 	slog.Info("serving SCIM", "url", "http://localhost:8080/scim", "tokens", "http://localhost:8080/oauth2/token")
-	return (&http.Server{Addr: "localhost:8080", Handler: h, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second}).ListenAndServe()
+	return (&http.Server{Addr: "localhost:8080", Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ReadTimeout: 30 * time.Second}).ListenAndServe()
 }
 
 func newHandler(key *mldsa.PrivateKey, clients map[string]Client) (http.Handler, error) {

@@ -8,7 +8,7 @@
 //	if err != nil { ... }
 //	err = gw.Mount("hr", scim.Backend{Users: users, Groups: groups}, auth.Bearer(token))
 //	if err != nil { ... }
-//	srv := &http.Server{Addr: ":8443", Handler: http.StripPrefix("/scim", gw), ReadHeaderTimeout: 10 * time.Second}
+//	srv := &http.Server{Addr: ":8443", Handler: http.StripPrefix("/scim", gw), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 //
 // That serves /hr/Users, /hr/Groups and the discovery endpoints. There is
 // no configuration file, no Initialize step and no built-in server: the

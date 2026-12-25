@@ -26,7 +26,7 @@ How much work is that? The PostgreSQL example of v1.4 was 899 lines of code with
 
 **In v2 an error your backend returns is a 500 unless it is one of the errors of package `scim`.** There is no fallback to 404 on any endpoint.
 
-In v1 an error that was not a `*scim.SCIMError` became 404 on GET, PATCH and DELETE. Code like this worked by accident:
+In v1 an error that was not a `*scim.SCIMError` became 404 on GET, PUT, PATCH and DELETE. Code like this worked by accident:
 
 ```go
 // v1: a missing row answered 404 only because every unknown error did
@@ -152,6 +152,7 @@ srv := &http.Server{
     Addr:              ":8080",
     Handler:           gw, // or http.StripPrefix("/scim", gw)
     ReadHeaderTimeout: 10 * time.Second,
+    IdleTimeout:       2 * time.Minute,
 }
 log.Fatal(srv.ListenAndServe())
 ```
@@ -175,7 +176,7 @@ Things to know:
 - **Empty credentials do not mount.** `auth.Basic(os.Getenv("SCIM_USER"), os.Getenv("SCIM_PASSWORD"))` with a variable unset makes `Mount` return an error that says so. v1 refused the same when the configuration was loaded.
 - **URLs are unchanged:** `/{name}/Users`, `/{name}/Groups`, `/{name}/Bulk`, `/{name}/.search` and the discovery endpoints. `NewHandler` serves one backend without the name.
 - **`BaseURL` includes the port** when there is one; there is no `Port` field.
-- **Set `ReadHeaderTimeout`** on your server. v1's built-in server did.
+- **Set the timeouts of your server.** v1's built-in server had `ReadHeaderTimeout` 10 s, `ReadTimeout` 20 s, `WriteTimeout` 5 minutes and `IdleTimeout` 2 minutes; an `http.Server` has none unless you set them. Without `IdleTimeout` a connection that says nothing stays open for ever. The body of a request has a limit in the gateway, `Limits.BodyReadTimeout`.
 - **If you raised `MaxBulkOperations`** so that Okta's one-operation-per-member PATCH requests pass: in v2 the operations of one PATCH are counted against `Limits.MaxPatchOperations` (default 1000), and their values against `MaxPatchValues` (default 10,000).
 - **To rotate a credential** without a restart: `auth.Bearer(old, new)` while both are valid, or `auth.Func` around a value your application swaps.
 - A name with an underscore still works and logs a warning: Okta does not accept one in a base URL.
@@ -195,7 +196,7 @@ A v1 plugin is one type with 11 to 15 methods; a v2 backend is one store per res
 | `ReplaceUser(ctx, id, user)` (optional) | `Replace(ctx, id, user, scim.ReplaceOptions)`, required, and it compares the version |
 | `DeleteUser(ctx, id)` | `Delete(ctx, id, scim.DeleteOptions)` |
 | The same for groups | A second store type, or nothing: leave `Backend.Groups` nil |
-| | `Capabilities()`: whether your `List` sorts, your largest page, whether you have versions |
+| | `Capabilities()`: whether your `List` sorts, and your largest page |
 
 ### Before (v1.4): the write path of a plugin
 
@@ -242,7 +243,7 @@ func (p *Plugin) ModifyUser(ctx context.Context, id string, patch *scim.PatchOp)
 
 ### After (v2)
 
-From [`examples/custom-backend`](../../examples/custom-backend/employees.go), an application with users of its own. This is all of its write path:
+From [`examples/custom-backend`](../../examples/custom-backend/employees.go), an application with users of its own. This is how it reads and replaces:
 
 <!-- from examples/custom-backend/employees.go -->
 ```go
@@ -332,7 +333,7 @@ If your backend has no version (a REST API without ETags, a file): compute one w
 | Validate (`userName` required, `displayName` required, types of values) | The gateway validates every result |
 | Refuse `id`, `meta`, `groups` or `password` in your own grammar | The schema table does, once |
 | Set `schemas`, `meta.resourceType`, `meta.location`, `$ref` | The gateway sets them, and answers filters on them |
-| Default `active` | The gateway does, for every caller including the kit |
+| Default `active` when a user is created | The gateway does. A PUT without `active` still gives `Replace` a nil: decide what it means, and do not read through it |
 | Return resources in a stable byte form (sorted e-mails, sorted members) | The ETag is your version, not a hash of the response, unless you compute it with `inmem.ContentVersion` |
 | Lock around read-modify-write of a PATCH | The gateway queues the requests for one resource; your version check covers other replicas |
 | Implement `GetUsers` beside `QueryUsers`, or PUT twice | One list call, one write |
@@ -458,6 +459,7 @@ err = gw.MountPerCaller("scim", scimgateway.PerCaller{
 ```
 
 - A credential that names no tenant gets 403 before your resolver runs. If you resolve by something else (the subject, a claim), set `AllowNoTenant`.
+- A `UserType` or `GroupType` of your own belongs into the `Shape` alone. The backend that the resolver returns leaves both nil, or each request is answered 500: `backend := s.For(tenant); backend.UserType, backend.GroupType = nil, nil`.
 - Every tenant behind one mount has the same schema and the same base URL. Tenants with their own URL path get a mount each, with `auth.ForTenant(name, shared)` so that one tenant's token is refused under another's URL. `shared` must say which tenant a caller belongs to, as `auth.Tokens` does. `Mount` refuses an `auth.ForTenant` around credentials that never name that tenant, such as a plain `auth.Bearer`.
 
 ## 7. Stored data
@@ -490,7 +492,13 @@ The words in *italics* are names in [`v1check`](../../v1check). It sends the sam
 | | v1.4.1 | v2 |
 | --- | --- | --- |
 | *the ETag* | A hash of the response | The backend's version. **Every ETag changes once:** a client that kept one gets 412 for its first `If-Match` |
-| An unknown error of the backend | 404 on GET, PATCH and DELETE | 500 everywhere |
+| An unknown error of the backend | 404 on GET, PUT, PATCH and DELETE | 500 everywhere |
+| The challenge of a 401 | `Bearer realm="SCIM Gateway"` | `Bearer realm="scim"`, with `error="invalid_token"` when a token was sent |
+| A stale `If-Match` | 412 with the scimType `invalidVers` | 412 without a scimType: the RFC has none for it |
+| `attributes` and `excludedAttributes` in one request | 400 `invalidFilter` | 400 `invalidValue` |
+| `/Me` | 404 | 501 |
+| A name nothing is mounted under | 404 `invalidPath` | 404 without a scimType |
+| The text of an error, `detail` | | Other words nearly everywhere. Compare the status and the `scimType` |
 | Overlapping writes to one resource | The last one wins, or your own lock | One after the other, none lost; 429 with `Retry-After` when one waits longer than `Limits.WriteContentionTimeout` (10 s) |
 | *externalId in another case* | Found | Not found: it compares with case (RFC 7643 section 3.1), and *externalId sorts with case* |
 | `sortBy` on a backend that cannot sort | Sorted in the gateway | 400, and ServiceProviderConfig says so |
@@ -512,10 +520,10 @@ The words in *italics* are names in [`v1check`](../../v1check). It sends the sam
 | A PUT without `manager.displayName`, for the same manager | Removed | Kept |
 | *remove the password* in a PATCH, or replace it with an empty one | 200, nothing changes | 400: *a password cannot be removed* |
 | *an unknown attribute in a PATCH path*, *an unknown sub-attribute* | 400 or 200, by spelling | 200: *a name no schema describes changes nothing*, in every spelling |
-| A value put through a filter that finds nothing, when it is `null` or `{}` | An entry made of the filter alone | *nothing to put creates nothing* |
+| `{}`, or an object that holds only `null`, put through a filter that finds nothing | An entry made of the filter alone | *nothing to put creates nothing* |
 | `{}`, `[]` or `""` as a value | Often kept as an empty one | *what holds nothing is no value* |
 | `null` for a whole extension in an `add` | 400 | *null takes away an extension, also in an add* |
-| A wrong value for a path that finds nothing | 400 `noTarget` | 400 `invalidValue`: *a wrong value is noticed before a missing target* |
+| A wrong value for a path that finds nothing | 400 `invalidValue`, sometimes `noTarget`; `primary` with a number was stored as an entry without a value | 400 `invalidValue`: *a wrong value is noticed before a missing target* |
 | `If-Match` with a strong tag (`"3"`) or the bare version | 412 | The same as the weak tag |
 | *If-Match: \* on a missing user* | 404 | 412 |
 | *attributes on a PATCH response*, and on that of a PUT or POST | Ignored | Applied |
@@ -551,7 +559,8 @@ The words in *italics* are names in [`v1check`](../../v1check). It sends the sam
 | `title lt "m"`, `externalId eq ""`, for a user without one | Matches | *what is not set equals nothing*, and an empty string is not set; `ne`, `not` and `eq null` match |
 | `not userName eq "x"` | Accepted | 400: *not needs parentheses* |
 | `active eq "maybe"` | Matches nobody, or everybody with `ne` | 400: *a boolean is not compared with text*, other than `"true"` and `"false"` |
-| `profileUrl`, `photos.value`, `x509Certificates.value`, `manager.value`, `meta.location`, `meta.version` | Without case | *case counts where the schema says so* |
+| `profileUrl`, `photos.value`, `x509Certificates.value`, `manager.value` | Without case | *case counts where the schema says so* |
+| `meta.location` and `meta.version` in a filter | Find nobody, unless the plugin sets them | Compared, with case, with what the response shows |
 | *a filter on an extension URN* | Never matches | Finds who has the extension |
 | *a malformed sortBy*, `emails[[[` | 200 | 400 `invalidPath`, which is also the answer to *sorting on the password* |
 | *count=abc* | The default page | 400 |
@@ -637,7 +646,7 @@ func TestBackend(t *testing.T) {
 
 1. Go 1.27 or later.
 2. Rewrite the import paths.
-3. Application: `New(Options)`, one `Mount` per backend with its authenticator, your own `http.Server` with `ReadHeaderTimeout`.
+3. Application: `New(Options)`, one `Mount` per backend with its authenticator, your own `http.Server` with its timeouts.
 4. **Audit every bare `return err` on a read path** (section 1).
 5. **Check what `Replace` does with an empty `Password`, and that no read returns one** (section 1).
 6. Split the plugin into a store per resource type. Delete `ModifyUser`, `ModifyGroup`, `GetUsers`, `GetGroups`, `Name`, and the PATCH and validation code.

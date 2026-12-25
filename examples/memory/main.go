@@ -29,7 +29,7 @@ func main() {
 	handler, err := newHandler(*url, os.Getenv("SCIM_TOKEN"), slog.Default())
 	if err == nil {
 		slog.Info("serving SCIM", "url", *url+"/scim")
-		server := &http.Server{Addr: *addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+		server := &http.Server{Addr: *addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 		err = server.ListenAndServe()
 	}
 	slog.Error("stopped", "error", err)

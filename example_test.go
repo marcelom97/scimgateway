@@ -30,6 +30,7 @@ func Example() {
 		Addr:              ":8443",
 		Handler:           http.StripPrefix("/scim", gw),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
 	}
 	// srv.ListenAndServeTLS(...) in a real program; here, two requests:
 	request := func(authorize bool) *httptest.ResponseRecorder {

@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to connect a backend. The [migration guide](https://github.com/marcelom97/scimgateway/blob/main/docs/migration/v1-to-v2.md) has every step, and every answer that changes for a client.
+v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to connect a backend. The [migration guide](https://github.com/marcelom97/scimgateway/blob/main/docs/migration/v1-to-v2.md) has every step, and what changes for a client.
 
 ### Highlights
 * **A backend stores; the gateway does the protocol.** `scim.Store` has six methods. The gateway applies PATCH and PUT, validates, and writes with the version it read, so no concurrent change is lost.

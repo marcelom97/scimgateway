@@ -30,6 +30,32 @@ Transcription rules: request bodies are copied from the source. Trailing commas 
 
 Each fixture names its source in `source_url`. The Microsoft Entra ID fixtures come from Microsoft's documentation (CC BY 4.0, code samples MIT) and its MIT-licensed SCIM reference code, and keep their annotations. Okta's and OneLogin's documentation carries no license, so their fixtures keep only the request shapes, the documented statuses, assertions written for this project, and the source; the vendors' wording, test names and documented response bodies are left out. Okta's two Runscope test files, which carry no license, are not transcribed here.
 
+The notice that both licenses ask for: the Microsoft Entra ID fixtures are © Microsoft Corporation. They are changed: transcribed into the format above, with checks of this project beside them. What comes from the text of the documentation is under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/), without warranties. For the code samples and the reference code:
+
+```text
+MIT License
+
+Copyright (c) Microsoft Corporation.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Microsoft Entra ID (24)
 
 | File | Sequence | Requests | Source |

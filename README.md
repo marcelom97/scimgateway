@@ -32,6 +32,7 @@ srv := &http.Server{
 	Addr:              ":8443",
 	Handler:           http.StripPrefix("/scim", gw),
 	ReadHeaderTimeout: 10 * time.Second,
+	IdleTimeout:       2 * time.Minute,
 }
 ```
 
@@ -87,7 +88,7 @@ Start from the example that is closest to what you have:
 
 ## Run it in production
 
-- Serve it over TLS, and set `ReadHeaderTimeout` on your `http.Server`.
+- Serve it over TLS. Set `ReadHeaderTimeout` and `IdleTimeout` on your `http.Server`, or strangers can keep connections open. The gateway itself cuts off a request body that is too slow or too large.
 - `Mount` refuses to serve without an authenticator. Use random tokens of 32 bytes or more; `auth.Bearer(next, current)` accepts two while you change them. Limit login attempts in front of the gateway.
 - Identity providers are moving from fixed tokens to OAuth 2.0. [Authentication](docs/authentication.md) says what they ask for and how to write an authenticator for it.
 - Give `Options.Logger` a logger. Without one the cause of a 500 is lost. Filter values, which can be personal data, are logged at debug level only.
@@ -96,6 +97,7 @@ Start from the example that is closest to what you have:
 
 ## Not supported
 
+- SCIM 1.1. A provider that offers both, such as OneLogin, needs its SCIM 2.0 connector.
 - Pagination with cursors (RFC 9865), resource types other than User and Group, `/Me`, and rolling back a bulk request (the RFC has none).
 - Sorting in `/.search` over users and groups together.
 

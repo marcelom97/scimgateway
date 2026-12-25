@@ -54,7 +54,7 @@ func run() error {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/scim/", http.StripPrefix("/scim", gw))
-	server := &http.Server{Addr: "localhost:8080", Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	server := &http.Server{Addr: "localhost:8080", Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 
 	failed := make(chan error, 1)
 	go func() { failed <- server.ListenAndServe() }()
