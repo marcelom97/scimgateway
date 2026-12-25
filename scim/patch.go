@@ -58,7 +58,9 @@ func (pp *PatchProcessor) ApplyPatch(resource any, patch *PatchOp) (err error) {
 	if err != nil {
 		return err
 	}
-	work.look(len(data) / 2)
+	if patch.work != nil { // one of many in a bulk request
+		work.look(len(data) / 2)
+	}
 	var doc map[string]any
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return err

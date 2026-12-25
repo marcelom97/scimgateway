@@ -9,9 +9,10 @@ import (
 const (
 	// maxPatchWork bounds what the operations of one PATCH, or all operations
 	// of a bulk request, may cost: one for each time a stored value is looked
-	// at, and one for every 2 bytes of a resource that is read as a whole. 1,000 removals from a group of 20,000 members are 20
-	// million. Operations, comparisons, values and their length multiply, so
-	// a bound on each does not bound the work.
+	// at and, in a bulk request, one for every 2 bytes of the resource that
+	// an operation reads. 1,000 removals from a group of 20,000 members are
+	// 20 million. Operations, comparisons, values and their length multiply,
+	// so a bound on each does not bound the work.
 	maxPatchWork = 50_000_000
 
 	// maxPatchCopies bounds, in bytes, what the operations write into more
