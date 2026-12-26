@@ -55,7 +55,7 @@ const patchMessage = `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp
 func TestBulkOperationsOnALargeResourceCount(t *testing.T) {
 	members := make([]string, 2000)
 	for i := range members {
-		members[i] = fmt.Sprintf(`{"value":"member-%06d","display":"%s"}`, i, strings.Repeat("x", 1000))
+		members[i] = fmt.Sprintf(`{"value":"member-%06d","display":"%s"}`, i, strings.Repeat("x", 1500))
 	}
 	for name, op := range map[string]string{
 		"PATCH":                `{"method":"PATCH","path":"/Groups/%s","data":` + fmt.Sprintf(patchMessage, `{"op":"replace","path":"displayName","value":"x%d"}`) + `}`,

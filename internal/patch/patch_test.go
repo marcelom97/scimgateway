@@ -578,3 +578,23 @@ func TestComparisonsWithoutCaseCountTheirText(t *testing.T) {
 		}
 	}
 }
+
+// To read a resource costs time for each of its values, not only for its size
+func TestSmallValuesOfAResourceCountAsReads(t *testing.T) {
+	small := make([]any, 1000)
+	for i := range small {
+		small[i] = map[string]any{"a": json.Number("1")}
+	}
+	raw := json.RawMessage("[" + strings.TrimSuffix(strings.Repeat(`{"a":1},`, 1000), ",") + "]")
+	for name, d := range map[string]doc.Doc{
+		"values": {"urn:example": map[string]any{"items": small}}, "raw": {"urn:example": raw},
+	} {
+		w := &patch.Work{Reads: 60_000}
+		for range 3 {
+			w.Read(d)
+		}
+		if err := w.Spent(); !errors.Is(err, scimerr.ErrTooLarge) {
+			t.Errorf("%s: 1000 objects can be read a third time: %v", name, err)
+		}
+	}
+}

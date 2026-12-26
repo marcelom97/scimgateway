@@ -373,7 +373,7 @@ func (s *Service) Search(ctx context.Context, kinds []*Kind, reqs []ListRequest)
 // Work is what one HTTP request may still make PATCH operations do. A bulk
 // request can change a group of 2,000 members a thousand times.
 func (s *Service) Work() *patch.Work {
-	return &patch.Work{Left: s.maxPatchComparisons, Bytes: s.maxPatchBytes, Reads: 20 * max(s.maxPatchBytes, 10<<20)}
+	return &patch.Work{Left: s.maxPatchComparisons, Bytes: s.maxPatchBytes, Reads: 40 * max(s.maxPatchBytes, 10<<20)}
 }
 
 // Patch applies the operations of a PATCH request.

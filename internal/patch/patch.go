@@ -25,6 +25,7 @@
 package patch
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -99,7 +100,7 @@ type Options struct {
 type Work struct {
 	Left  int   // how often a stored value may still be looked at; see looks
 	Bytes int64 // that may still be written into further values a path selects; see size
-	Reads int64 // the bytes of the resources that operations may still read; see Read
+	Reads int64 // the resources that operations may still read, by their size and 32 more for each value; see Read
 
 	used  int // by the last Apply; one that is tried again counts once
 	wrote int64
@@ -115,15 +116,15 @@ func (w *Work) Spent() error {
 	return scim.Errorf(scimerr.ErrTooLarge, "the operations read too many or too large resources; send fewer in one request")
 }
 
-// Read counts a resource that an operation read, by its size: whatever the
-// operation changes, all of it is read and written. The first is free, as a
+// Read counts a resource that an operation read: whatever the operation
+// changes, all of it is read and written. The first is free, as a
 // request must be able to change a resource of any size.
 func (w *Work) Read(d doc.Doc) {
 	if w == nil {
 		return
 	}
 	if w.read {
-		w.Reads -= size(map[string]any(d))
+		w.Reads -= size(map[string]any(d)) + 32*values(map[string]any(d))
 	}
 	w.read = true
 }
@@ -177,6 +178,24 @@ func size(v any) (n int64) {
 		}
 	}
 	return max(n, 8)
+}
+
+// values is about how many values one holds, itself included
+func values(v any) int64 {
+	n := int64(1)
+	switch x := v.(type) {
+	case json.RawMessage:
+		n += 2 * int64(bytes.Count(x, []byte{','})) // as many as a list of small objects
+	case map[string]any:
+		for _, inside := range x {
+			n += values(inside)
+		}
+	case []any:
+		for _, inside := range x {
+			n += values(inside)
+		}
+	}
+	return n
 }
 
 // write counts a value that is written into one more place than the request
