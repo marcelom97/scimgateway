@@ -260,8 +260,9 @@ func checkQueryAttributes(params QueryParams) *SCIMError {
 // its length is bounded, and how many of them a request selects. Users and
 // their enterprise extension have fewer than a hundred attributes.
 const (
-	maxAttributeName  = 1024
-	maxAttributeNames = 200
+	maxAttributeName       = 1024
+	maxAttributeNames      = 200
+	maxAttributeNamesBytes = 16 << 10 // of all of them together
 )
 
 // checkAttributeNames bounds attributes and excludedAttributes
@@ -270,7 +271,11 @@ func checkAttributeNames(params QueryParams) *SCIMError {
 		if len(names) > maxAttributeNames {
 			return ErrInvalidValue(fmt.Sprintf("attributes and excludedAttributes can have at most %d names", maxAttributeNames))
 		}
+		total := 0
 		for _, name := range names {
+			if total += len(name); total > maxAttributeNamesBytes {
+				return ErrInvalidValue(fmt.Sprintf("the names in attributes or excludedAttributes are longer than %d bytes together", maxAttributeNamesBytes))
+			}
 			if len(name) > maxAttributeName {
 				return ErrInvalidValue(fmt.Sprintf("a name in attributes or excludedAttributes is longer than %d bytes", maxAttributeName))
 			}

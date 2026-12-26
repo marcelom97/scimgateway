@@ -10,7 +10,7 @@ import (
 const (
 	// maxPatchWork bounds what the operations of one PATCH, or all operations
 	// of a bulk request, may cost: one for each time a stored value is looked
-	// at and, in a bulk request, one for every 2 bytes of the resource that
+	// at and, in a bulk request, one for every 4 bytes of the resource that
 	// an operation reads. 1,000 removals from a group of 20,000 members are
 	// 20 million. Operations, comparisons, values and their length multiply,
 	// so a bound on each does not bound the work.
@@ -23,7 +23,7 @@ const (
 
 	// maxPatchCopies bounds, in bytes, what the operations write into more
 	// places than the request names, such as one text into every member
-	maxPatchCopies = 1 << 20
+	maxPatchCopies = 4 << 20
 )
 
 // patchWork counts what operations cost. It stops them by a panic with a
@@ -31,21 +31,20 @@ const (
 // that have no other error to return.
 type patchWork struct {
 	looks, copied atomic.Int64
-
-	limit int64 // of looks; 0 means maxPatchWork
-	bulk  bool  // for all operations of a bulk request, which also count the resources they read
+	limit         int64 // of looks
 }
 
-// newPatchWork returns the work a request may do. Who raises
-// MaxBulkOperations wants more operations, so they may also cost more.
-func (s *Server) newPatchWork(bulk bool) *patchWork {
-	return &patchWork{bulk: bulk, limit: maxPatchWork / 1000 * int64(min(max(s.limits.MaxBulkOperations, 1000), 1_000_000))}
+// workFor returns the work that a number of operations may do. A server takes
+// more than 1,000 only when MaxBulkOperations is raised, and who raises it
+// wants them to be done.
+func workFor(operations int) *patchWork {
+	return &patchWork{limit: maxPatchWork / 1000 * int64(min(max(operations, 1000), 1_000_000))}
 }
 
-// running holds the work of the requests whose PATCH a plugin applies now, by
-// the first operation of each. ApplyPatch has no other way to learn of it: it
-// gets no context, and a new field in PatchOp would break code that converts
-// it to a type of its own.
+// running holds the work of the bulk requests whose PATCH a plugin applies
+// now, by the first operation of that PATCH. ApplyPatch has no other way to
+// learn of it: it gets no context, and a new field in PatchOp would break code
+// that converts it to a type of its own.
 var running sync.Map // *PatchOperation to *patchWork
 
 // during calls modify, and makes ApplyPatch count the operations of patch as
@@ -63,26 +62,18 @@ func (w *patchWork) during(patch *PatchOp, modify func() error) error {
 // call counts by itself, as a plugin may have to try again.
 func workOf(patch *PatchOp) *patchWork {
 	if len(patch.Operations) > 0 {
-		if v, ok := running.Load(&patch.Operations[0]); ok {
-			if w := v.(*patchWork); w.bulk {
-				return w
-			} else {
-				return &patchWork{limit: w.limit}
-			}
+		if w, ok := running.Load(&patch.Operations[0]); ok {
+			return w.(*patchWork)
 		}
 	}
-	return new(patchWork)
+	return workFor(len(patch.Operations))
 }
 
 type patchTooLarge struct{ err *SCIMError }
 
 // add counts work, and returns an error when it is too much
 func (w *patchWork) add(n int) *SCIMError {
-	limit := w.limit
-	if limit == 0 {
-		limit = maxPatchWork
-	}
-	if w.looks.Add(int64(n)) > limit {
+	if w.looks.Add(int64(n)) > w.limit {
 		return NewSCIMError(http.StatusRequestEntityTooLarge,
 			"the operations look at too many stored values; send fewer operations or comparisons in one request", "")
 	}
@@ -140,40 +131,59 @@ func looks(elem any) int { return 1 + max(jsonSize(elem)-smallValue, 0)/8 }
 // not one of referenceMatcher's, and to decode a value into its Go type
 const (
 	foldedSearch   = 3 // co, sw and ew without case
-	slowComparison = 5
+	slowComparison = 10
 	typedValue     = 40
+
+	// foldedBytes is how much text without case counts as one look. Letters
+	// that are not ASCII take about 7 ns each, and a look about 50.
+	foldedBytes = 16
 )
 
-// filterCost returns what a value filter costs for one stored value: a part
-// that grows with the size of that value, and one that does not
-func filterCost(filter Filter, reference bool) (each, fixed int) {
+// matchCost is what a value filter costs for one stored value
+type matchCost struct {
+	each   int // for each look at the value
+	folded int // how often the texts of the value are read without case
+	fixed  int // whatever the size of the value
+}
+
+func (c matchCost) of(elem any) int {
+	size := jsonSize(elem)
+	return c.each*(1+max(size-smallValue, 0)/8) + c.folded*size/foldedBytes + c.fixed
+}
+
+func filterCost(filter Filter, reference bool) (c matchCost) {
 	switch f := filter.(type) {
 	case *AttributeExpression:
-		each = slowComparison
-		if key, _, fast := referenceComparison(f); fast && reference {
-			each = 1
-			if (key == "type" || key == "display") && f.Operator != "eq" && f.Operator != "ne" {
-				each = foldedSearch
+		text, _ := f.Value.(string)
+		key, _, fast := referenceComparison(f)
+		fast = fast && reference
+		switch {
+		case fast && (key == "value" || key == "$ref"): // with case, as clients name members
+			c = matchCost{each: 1, fixed: max(len(text)-smallValue, 0) / 8}
+		case fast && (f.Operator == "eq" || f.Operator == "ne"): // stops where the texts differ
+			c = matchCost{each: 1, fixed: len(text) / foldedBytes}
+		default:
+			c = matchCost{each: slowComparison, folded: 1, fixed: (len(text) + len(f.AttributePath)) / foldedBytes}
+			if fast {
+				c.each = foldedSearch
 			}
 		}
-		text, _ := f.Value.(string)
 		if f.Operator == "co" {
-			each += len(text) >> 12 // the search can cost the product of both lengths
+			c.each += len(text) >> 12 // the search can cost the product of both lengths
 		}
-		fixed = (max(len(text)-smallValue, 0) + max(len(f.AttributePath)-smallValue, 0)) / 8
 		if strings.Contains(f.AttributePath, "[") {
-			fixed += len(f.AttributePath) // is parsed again for every value
+			c.fixed += len(f.AttributePath) // is parsed again for every value
 		}
 	case *LogicalExpression:
-		each, fixed = filterCost(f.Left, reference)
+		c = filterCost(f.Left, reference)
 		if f.Right != nil {
-			e, x := filterCost(f.Right, reference)
-			each, fixed = each+e, fixed+x
+			r := filterCost(f.Right, reference)
+			c = matchCost{c.each + r.each, c.folded + r.folded, c.fixed + r.fixed}
 		}
 	case *GroupExpression:
 		return filterCost(f.Filter, reference)
 	}
-	return each, fixed
+	return c
 }
 
 // referenceComparison reports whether an expression compares a sub-attribute

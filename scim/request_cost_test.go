@@ -203,7 +203,7 @@ func TestLongTextsOfAFilterCount(t *testing.T) {
 		user.Emails = append(user.Emails, Email{Value: fmt.Sprintf("%d@example.com", i)})
 	}
 	op := map[string]any{"op": "remove", "path": `emails[value co "` + strings.Repeat("Ab", 30<<10) + `"]`}
-	wantTooLarge(t, "20 filters with a text of 60 KiB on 400 values", NewPatchProcessor().ApplyPatch(user, patchOf(t, repeated(20, op))))
+	wantTooLarge(t, "50 filters with a text of 60 KiB on 400 values", NewPatchProcessor().ApplyPatch(user, patchOf(t, repeated(50, op))))
 }
 
 // Values that have more than a "value" are the same only when all of it is
@@ -220,41 +220,75 @@ func TestValuesAreAddedAndRemovedOnce(t *testing.T) {
 	}
 }
 
-// readCounter counts how often a group is read
-type readCounter struct {
+// busyGroups counts how often a group is read, and can refuse every change
+type busyGroups struct {
 	*mockPlugin
-	reads int
+	reads  int
+	refuse error
 }
 
-func (c *readCounter) GetGroup(ctx context.Context, id string, attributes []string) (*Group, error) {
-	c.reads++
-	return c.mockPlugin.GetGroup(ctx, id, attributes)
+func (b *busyGroups) GetGroup(ctx context.Context, id string, attributes []string) (*Group, error) {
+	b.reads++
+	return b.mockPlugin.GetGroup(ctx, id, attributes)
+}
+
+func (b *busyGroups) ModifyGroup(ctx context.Context, id string, patch *PatchOp) error {
+	if b.refuse != nil {
+		return b.refuse
+	}
+	return b.mockPlugin.ModifyGroup(ctx, id, patch)
 }
 
 // Every operation reads and writes the whole resource, whatever it changes
 func TestOperationsOnALargeResourceCount(t *testing.T) {
 	rename := map[string]any{"schemas": []string{SchemaPatchOp}, "Operations": []any{map[string]any{"op": "replace", "path": "displayName", "value": "x"}}}
-	for name, op := range map[string]map[string]any{
-		"PATCH":                 {"method": "PATCH", "path": "/Groups/g", "data": rename},
-		"DELETE, other version": {"method": "DELETE", "path": "/Groups/g", "version": `W/"no"`},
+	for name, c := range map[string]struct {
+		op     map[string]any
+		refuse error
+	}{
+		"PATCH":                 {op: map[string]any{"method": "PATCH", "path": "/Groups/g", "data": rename}},
+		"DELETE, other version": {op: map[string]any{"method": "DELETE", "path": "/Groups/g", "version": `W/"no"`}},
+		"PUT that is refused":   {op: map[string]any{"method": "PUT", "path": "/Groups/g", "data": map[string]any{"schemas": []string{SchemaGroup}, "displayName": "x"}}, refuse: ErrUniqueness("taken")},
 	} {
 		send := func(n int) (string, int) {
-			mock := &readCounter{mockPlugin: newMockPlugin()}
-			mock.groups["g"] = largeGroup(20000)
-			mock.groups["g"].ID = "g"
-			srv := NewServer("http://localhost", &mockPluginManager{plugin: mock})
-			body, _ := json.Marshal(map[string]any{"schemas": []string{SchemaBulkRequest}, "Operations": repeated(n, op)})
+			plugin := &busyGroups{mockPlugin: newMockPlugin(), refuse: c.refuse}
+			plugin.groups["g"] = largeGroup(2000)
+			plugin.groups["g"].ID = "g"
+			srv := NewServer("http://localhost", &mockPluginManager{plugin: plugin})
+			srv.maxPatchWork = 1_000_000
+			body, _ := json.Marshal(map[string]any{"schemas": []string{SchemaBulkRequest}, "Operations": repeated(n, c.op)})
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, httptest.NewRequest("POST", "/test/Bulk", strings.NewReader(string(body))))
-			return w.Body.String(), mock.reads
+			return w.Body.String(), plugin.reads
 		}
 		// Those that are refused must not read the group first
-		if got, reads := send(300); !strings.Contains(got, `"413"`) || reads > 250 {
-			t.Errorf("%s: 300 operations on a group of 20000 members read it %d times: %.300s", name, reads, got)
+		if got, reads := send(300); !strings.Contains(got, `"413"`) || reads > 100 {
+			t.Errorf("%s: 300 operations read the group %d times: %.300s", name, reads, got)
 		}
 		if got, _ := send(20); strings.Contains(got, `"413"`) {
-			t.Errorf("%s: 20 operations on a group of 20000 members: %.300s", name, got)
+			t.Errorf("%s: 20 operations: %.300s", name, got)
 		}
+	}
+}
+
+// Without case, texts that are not ASCII take much longer to compare
+func TestComparisonsWithoutCaseCountTheirLength(t *testing.T) {
+	text := strings.Repeat("Ä", 110)
+	group := largeGroup(1000)
+	for i := range group.Members {
+		group.Members[i].Display = text + "x"
+	}
+	apply := func(comparison string) error {
+		patch := patchOf(t, repeated(7, map[string]any{"op": "remove", "path": anyOf("members", 100, comparison)}))
+		work := &patchWork{limit: 7_000_000} // for 700,000 comparisons
+		return work.during(patch, func() error { return NewPatchProcessor().ApplyPatch(group, patch) })
+	}
+	for _, op := range []string{"eq", "co", "gt"} {
+		wantTooLarge(t, op, apply(`display `+op+` "`+text+`y"`))
+	}
+	wantTooLarge(t, "a short text", apply(`display co "y"`))
+	if err := apply(`value eq "` + text + `"`); err != nil {
+		t.Errorf("with case: %v", err)
 	}
 }
 
@@ -297,6 +331,7 @@ func TestLongNamesAreRefused(t *testing.T) {
 		"201 excluded attributes":       list("excludedAttributes=" + strings.Join(names(201), ",")),
 		"201 attributes in a search":    search("attributes", names(201)),
 		"201 excluded ones in a search": search("excludedAttributes", names(201)),
+		"20 KiB of names":               list("attributes=" + strings.TrimSuffix(strings.Repeat(strings.Repeat("a", 1000)+",", 20), ",")),
 	} {
 		if code != http.StatusBadRequest {
 			t.Errorf("%s: %d", what, code)

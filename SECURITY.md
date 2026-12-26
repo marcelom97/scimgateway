@@ -68,12 +68,12 @@ Built-in limits prevent resource exhaustion. The server enforces them, and `Serv
 |-------|-------|---------------|
 | Request body | 10 MiB | 413 Payload Too Large |
 | JSON values in a request body | 500,000; with a larger `MaxRequestBodyBytes` than the default, one for every 21 bytes of it | 413 Payload Too Large |
-| Work of a PATCH, or of all operations of a bulk request | 55 million looks at a stored value, and in proportion more when `MaxBulkOperations` is raised; long values and slow comparisons count more, and in a bulk request so does the size of the resource that an operation reads | 413 Payload Too Large |
-| Copies that a PATCH writes of the values it carries | 1 MiB | 413 Payload Too Large |
+| Work of a PATCH, or of all operations of a bulk request | 55 million looks at a stored value, and in proportion more when `MaxBulkOperations` is raised; long values and comparisons without case count more, and in a bulk request each operation counts one for every 4 bytes of the resource it reads | 413 Payload Too Large |
+| Copies that a PATCH writes of the values it carries | 4 MiB | 413 Payload Too Large |
 | Bulk MaxPayloadSize | 1 MiB | 413 Payload Too Large |
 | Bulk MaxOperations | 1,000 | 413 Payload Too Large |
 | Results per page (`count`) | 1,000 | `count` is lowered to 1,000 |
-| Names in `attributes` or `excludedAttributes` | 200 | 400 invalidValue |
+| Names in `attributes` or `excludedAttributes` | 200, and 16 KiB together | 400 |
 | Length of an attribute name in these, in `sortBy` and in a filter | 1,024 bytes | 400 |
 | Filter length | 64 KiB | 400 invalidFilter |
 | Filter nesting | 64 levels of parentheses | 400 invalidFilter |

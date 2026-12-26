@@ -97,7 +97,10 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request, pluginName s
 		Operations: make([]BulkOperationResponse, 0, len(bulkReq.Operations)),
 	}
 
-	bc := &bulkContext{r: r, plugin: plugin, pluginName: pluginName, bulkIDs: map[string]string{}, patchWork: s.newPatchWork(true)}
+	bc := &bulkContext{r: r, plugin: plugin, pluginName: pluginName, bulkIDs: map[string]string{}, patchWork: workFor(s.limits.MaxBulkOperations)}
+	if s.maxPatchWork > 0 {
+		bc.patchWork.limit = s.maxPatchWork
+	}
 	errorCount := 0
 	for _, op := range bulkReq.Operations {
 		opResp := s.processBulkOperation(bc, op)
@@ -243,12 +246,21 @@ func runBulkOperation[T any](s *Server, bc *bulkContext, kind bulkKind[T], resp 
 		if err != nil {
 			return nil, err
 		}
-		if op.Version != "" {
+		// Whatever the operation changes, all of the resource is read and written
+		if op.Version == "" {
+			data, err := json.Marshal(resource)
+			if err != nil {
+				return nil, err
+			}
+			if scimErr := bc.patchWork.add(len(data) / 4); scimErr != nil {
+				return nil, scimErr
+			}
+		} else {
 			etag, size, err := s.etagGen.generate(kind.prepare(resource))
 			if err != nil {
 				return nil, err
 			}
-			if scimErr := bc.patchWork.add(size / 2); scimErr != nil {
+			if scimErr := bc.patchWork.add(size / 4); scimErr != nil {
 				return nil, scimErr
 			}
 			if op.Version != etag && `W/"`+op.Version+`"` != etag {

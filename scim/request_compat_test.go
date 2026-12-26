@@ -65,6 +65,39 @@ func TestLargeMemberChangesStayAccepted(t *testing.T) {
 	}
 }
 
+// A bulk request may add members to one group, one with each operation
+func TestBulkMemberChangesStayAccepted(t *testing.T) {
+	mock := newMockPlugin()
+	mock.groups["g"] = &Group{ID: "g", DisplayName: "G"}
+	member := func(i int) MemberRef {
+		return MemberRef{Value: fmt.Sprintf("00000000-0000-0000-0000-%012d", i), Display: fmt.Sprint("Member ", i)}
+	}
+	for i := range 2000 {
+		mock.groups["g"].Members = append(mock.groups["g"].Members, member(i))
+	}
+	ops := make([]map[string]any, 1000)
+	for i := range ops {
+		ops[i] = map[string]any{"method": "PATCH", "path": "/Groups/g", "data": map[string]any{
+			"schemas": []string{SchemaPatchOp}, "Operations": []any{map[string]any{"op": "add", "path": "members", "value": []any{member(10000 + i)}}},
+		}}
+	}
+	srv := NewServer("http://localhost", &mockPluginManager{plugin: mock})
+	body, _ := json.Marshal(map[string]any{"schemas": []string{SchemaBulkRequest}, "Operations": ops})
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequest("POST", "/test/Bulk", strings.NewReader(string(body))))
+	if n := strings.Count(w.Body.String(), `"413"`); n > 0 || len(mock.groups["g"].Members) != 3000 {
+		t.Errorf("%d of 1000 are refused, %d members", n, len(mock.groups["g"].Members))
+	}
+}
+
+// One value for every member of a large group is no amplification
+func TestAShortValueForEveryMemberStaysAccepted(t *testing.T) {
+	op := map[string]any{"op": "replace", "path": "members.type", "value": "User"}
+	if err := NewPatchProcessor().ApplyPatch(largeGroup(100000), patchOf(t, []map[string]any{op})); err != nil {
+		t.Error(err)
+	}
+}
+
 // Of these a browser always asks first, so the application's CORS rules have
 // answered
 func TestMethodsWithAPreflightAreLeftToCORS(t *testing.T) {

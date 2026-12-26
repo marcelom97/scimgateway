@@ -59,6 +59,9 @@ type Server struct {
 	// strictPluginErrors answers a plugin error that is not a *SCIMError with
 	// 500 everywhere, instead of 404 where the resource was looked up
 	strictPluginErrors bool
+
+	// maxPatchWork replaces the constant of this name in tests
+	maxPatchWork int64
 }
 
 // NewServer creates a new SCIM server without logging
@@ -777,7 +780,7 @@ func (s *Server) modifyUser(w http.ResponseWriter, r *http.Request, plugin Plugi
 		return
 	}
 
-	if err := s.newPatchWork(false).during(&patch, func() error { return plugin.ModifyUser(r.Context(), id, &patch) }); err != nil {
+	if err := plugin.ModifyUser(r.Context(), id, &patch); err != nil {
 		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
 	}
@@ -1055,7 +1058,7 @@ func (s *Server) modifyGroup(w http.ResponseWriter, r *http.Request, plugin Plug
 		return
 	}
 
-	if err := s.newPatchWork(false).during(&patch, func() error { return plugin.ModifyGroup(r.Context(), id, &patch) }); err != nil {
+	if err := plugin.ModifyGroup(r.Context(), id, &patch); err != nil {
 		s.handlePluginError(w, r, err, http.StatusNotFound, "")
 		return
 	}

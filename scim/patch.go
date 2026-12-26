@@ -32,7 +32,9 @@ func NewPatchProcessor() *PatchProcessor {
 // not serialised to JSON (tag "-") are kept; unexported fields are reset.
 //
 // What the operations may cost is bounded. Beyond that the error is a
-// *SCIMError with status 413.
+// *SCIMError with status 413. The operations of a bulk request share one bound
+// when a plugin passes on the PatchOp it was given; those of a copy count by
+// themselves.
 func (pp *PatchProcessor) ApplyPatch(resource any, patch *PatchOp) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -54,9 +56,6 @@ func (pp *PatchProcessor) ApplyPatch(resource any, patch *PatchOp) (err error) {
 	data, err := json.Marshal(resource)
 	if err != nil {
 		return err
-	}
-	if work.bulk {
-		work.look(len(data) / 2)
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(data, &doc); err != nil {
@@ -447,13 +446,13 @@ func removeAtPath(w *patchWork, doc map[string]any, resourceType reflect.Type, p
 // type first, so that a filter also sees sub-attributes the JSON leaves out,
 // such as primary eq false.
 func elementMatcher(w *patchWork, filter Filter, attrType reflect.Type) func(any) bool {
-	each, fixed := filterCost(filter, false)
+	cost := filterCost(filter, false)
 	for attrType != nil && attrType.Kind() == reflect.Pointer {
 		attrType = attrType.Elem()
 	}
 	if attrType == nil || (attrType.Kind() != reflect.Slice && attrType.Kind() != reflect.Array) {
 		return func(elem any) bool {
-			w.look(each*looks(elem) + fixed)
+			w.look(cost.of(elem))
 			return filter.Matches(elem)
 		}
 	}
@@ -470,7 +469,7 @@ func elementMatcher(w *patchWork, filter Filter, attrType reflect.Type) func(any
 	}
 	match := filter.Matches
 	return func(elem any) bool {
-		w.look(typedValue + (each+slowComparison)*looks(elem) + fixed)
+		w.look(typedValue + slowComparison*looks(elem) + cost.of(elem))
 		data, err := json.Marshal(elem)
 		if err != nil {
 			return false
@@ -485,10 +484,10 @@ func elementMatcher(w *patchWork, filter Filter, attrType reflect.Type) func(any
 
 // countedReferences is elementMatcher for member and group references
 func countedReferences(w *patchWork, filter Filter, typed func(any) any) func(any) bool {
-	each, fixed := filterCost(filter, true)
+	cost := filterCost(filter, true)
 	match := referenceMatcher(filter, typed)
 	return func(elem any) bool {
-		w.look(each*looks(elem) + fixed)
+		w.look(cost.of(elem))
 		if m, ok := elem.(map[string]any); ok {
 			return match(m)
 		}
