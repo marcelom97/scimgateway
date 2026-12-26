@@ -10,8 +10,8 @@ import (
 const (
 	// maxPatchWork bounds what the operations of one PATCH, or all operations
 	// of a bulk request, may cost: one for each time a stored value is looked
-	// at and, in a bulk request, one for every 4 bytes of the resource that
-	// an operation reads. 1,000 removals from a group of 20,000 members are
+	// at and, in a bulk request, what readCost says for the resource that an
+	// operation reads. 1,000 removals from a group of 20,000 members are
 	// 20 million. Operations, comparisons, values and their length multiply,
 	// so a bound on each does not bound the work.
 	// More of it is allowed when Limits.MaxBulkOperations is raised.
@@ -101,9 +101,14 @@ func (w *patchWork) findKey(obj map[string]any, name, fallback string) string {
 	if _, ok := obj[name]; ok {
 		return name
 	}
-	w.look(len(obj))
+	w.look(len(obj) * (1 + len(name)/foldedBytes))
 	return findKey(obj, name, fallback)
 }
+
+// readCost is what an operation of a bulk request counts for the resource it
+// reads, given as JSON: whatever it changes, all of it is read and written.
+// 1,000 of them can each add a member to a group of 2,000.
+func readCost(data []byte) int { return len(data)/12 + 4*countJSONValues(data) }
 
 // jsonSize is about how many bytes a value has as JSON, and at least 8
 func jsonSize(v any) int {

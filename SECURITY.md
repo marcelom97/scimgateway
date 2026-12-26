@@ -68,7 +68,7 @@ Built-in limits prevent resource exhaustion. The server enforces them, and `Serv
 |-------|-------|---------------|
 | Request body | 10 MiB | 413 Payload Too Large |
 | JSON values in a request body | 500,000; with a larger `MaxRequestBodyBytes` than the default, one for every 21 bytes of it | 413 Payload Too Large |
-| Work of a PATCH, or of all operations of a bulk request | 55 million looks at a stored value, and in proportion more when `MaxBulkOperations` is raised; long values and comparisons without case count more, and in a bulk request each operation counts one for every 4 bytes of the resource it reads | 413 Payload Too Large |
+| Work of a PATCH, or of all operations of a bulk request | 55 million looks at a stored value, and in proportion more when `MaxBulkOperations` is raised; long values and comparisons without case count more, and in a bulk request each operation also counts the size and the values of the resource it reads | 413 Payload Too Large |
 | Copies that a PATCH writes of the values it carries | 4 MiB | 413 Payload Too Large |
 | Bulk MaxPayloadSize | 1 MiB | 413 Payload Too Large |
 | Bulk MaxOperations | 1,000 | 413 Payload Too Large |

@@ -22,7 +22,7 @@ func (e *ETagGenerator) Generate(resource any) (string, error) {
 	return etag, err
 }
 
-// generate is Generate, and returns the size of the resource as well
+// generate is Generate, and returns the readCost of the resource as well
 func (e *ETagGenerator) generate(resource any) (string, int, error) {
 	// We need to exclude meta.version from the hash to avoid circular dependency
 	// (version contains the ETag value itself)
@@ -60,7 +60,7 @@ func (e *ETagGenerator) generate(resource any) (string, int, error) {
 
 	hash := sha256.Sum256(data)
 	etag := fmt.Sprintf(`W/"%x"`, hash[:8]) // Use weak ETag with first 8 bytes
-	return etag, len(data), nil
+	return etag, readCost(data), nil
 }
 
 // CheckPreconditions checks If-Match and If-None-Match headers

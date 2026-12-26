@@ -360,3 +360,24 @@ func TestAddsToALongListCount(t *testing.T) {
 	}
 	wantTooLarge(t, "1000 adds to 60000 members", NewPatchProcessor().ApplyPatch(largeGroup(60000), patchOf(t, ops)))
 }
+
+// Names that differ only at their end are read to that end
+func TestLongNamesOfAnExtensionCountTheirLength(t *testing.T) {
+	names := map[string]any{}
+	for i := range 300 {
+		names[fmt.Sprintf("%s%03d", strings.Repeat("n", 997), i)] = 1
+	}
+	patch := patchOf(t, []map[string]any{{"op": "add", "path": schemaEnterpriseUser, "value": names}})
+	work := &patchWork{limit: 1_000_000}
+	err := work.during(patch, func() error { return NewPatchProcessor().ApplyPatch(&User{ID: "1", UserName: "a"}, patch) })
+	wantTooLarge(t, "300 names of 1000 bytes", err)
+}
+
+// To read a resource costs time for each of its values, not only for its size
+func TestSmallValuesOfALargeResourceCount(t *testing.T) {
+	size := func(s string) int { return readCost([]byte(s)) }
+	small, large := strings.Repeat(`{"a":1},`, 1000), `"`+strings.Repeat("x", 7998)+`"`
+	if len(small) != len(large) || size(small) < 5*size(large) {
+		t.Errorf("1000 objects count %d, one text of their size %d", size(small), size(large))
+	}
+}
