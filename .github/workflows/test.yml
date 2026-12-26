@@ -2,7 +2,7 @@ name: Test
 
 on:
   push:
-    branches: [main, "release-*"]
+    branches: [main, v2, "release-*"]
   pull_request:
   workflow_call: # by release.yml, on the commit that is to be tagged
 
