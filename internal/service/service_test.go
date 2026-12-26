@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/marcelom97/scimgateway/v2/internal/doc"
 	"github.com/marcelom97/scimgateway/v2/internal/patch"
 	"github.com/marcelom97/scimgateway/v2/internal/scimerr"
 	"github.com/marcelom97/scimgateway/v2/internal/service"
@@ -787,5 +788,20 @@ func TestAMemberStoreMayKeepWhatItIsGiven(t *testing.T) {
 		if text := fmt.Sprint(res.Doc["members"]); strings.Contains(text, "changed") {
 			t.Errorf("%s answers with %s", name, text)
 		}
+	}
+}
+
+// A bulk request may add members to one group, one with each operation
+func TestABulkRequestMayChangeAGroupAThousandTimes(t *testing.T) {
+	members := make([]any, 3000)
+	for i := range members {
+		members[i] = map[string]any{"value": fmt.Sprintf("00000000-0000-0000-0000-%012d", i), "display": fmt.Sprint("Member ", i)}
+	}
+	work := service.New(service.Options{}).Work()
+	for n := range 1000 { // from 2,000 members to 3,000
+		work.Read(doc.Doc{"displayName": "g", "members": members[:2000+n]})
+	}
+	if err := work.Spent(); err != nil {
+		t.Error(err)
 	}
 }

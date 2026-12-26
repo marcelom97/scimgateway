@@ -135,14 +135,16 @@ func (w *Work) Done() {
 	w.used, w.wrote = 0, 0
 }
 
-// look counts a walk over a list that compares each value a number of times
-func (a *applier) look(list []any, comparisons int) error {
+// look counts a walk over a list that compares each value a number of times,
+// and some of them without case
+func (a *applier) look(list []any, comparisons, folded int) error {
 	w := a.o.Work
 	if w == nil {
 		return nil
 	}
 	for _, e := range list {
-		w.used += looks(e) * max(comparisons, 1)
+		bytes := int(size(e))
+		w.used += looks(bytes)*max(comparisons, 1) + folded*(max(bytes-16, 0)/16)
 	}
 	if w.used > w.Left {
 		return scim.Errorf(scimerr.ErrTooLarge, "the operations go through a long list too often; name its values with value eq, or send fewer")
@@ -152,9 +154,9 @@ func (a *applier) look(list []any, comparisons int) error {
 
 // looks is what one comparison with a value of a list counts: one, and one
 // more for every 8 bytes that it is larger than a member is. That is about
-// what it costs to compare its texts without case, to read its numbers and
-// to look for its names.
-func looks(e any) int { return 1 + int(max(size(e)-96, 0)/8) }
+// what it costs to read its numbers and to look for its names. To compare its
+// texts without case costs one more for every 16 bytes beyond the first 16.
+func looks(bytes int) int { return 1 + max(bytes-96, 0)/8 }
 
 // size is about how many bytes a value has as JSON, and at least 8
 func size(v any) (n int64) {
@@ -190,21 +192,31 @@ func (a *applier) write(bytes int64) error {
 	return nil
 }
 
-// comparisons is how many a filter makes for one value, at most
-func comparisons(f scim.Filter) int {
+// comparisons is how many a filter makes for one value, at most, and how many
+// of them fold the case of its text
+func comparisons(f scim.Filter) (all, folded int) {
+	both := func(left, right scim.Filter) (int, int) {
+		l, lf := comparisons(left)
+		r, rf := comparisons(right)
+		return l + r, lf + rf
+	}
 	switch x := f.(type) {
 	case scim.And:
-		return comparisons(x.Left) + comparisons(x.Right)
+		return both(x.Left, x.Right)
 	case scim.Or:
-		return comparisons(x.Left) + comparisons(x.Right)
+		return both(x.Left, x.Right)
 	case scim.Not:
 		return comparisons(x.Term)
 	case scim.Compare:
-		if text, _ := x.Value.(string); x.Op == scim.OpCo {
-			return 1 + len(text)>>12 // the search can cost the product of both lengths
+		text, isText := x.Value.(string)
+		if leaf := x.Path.Leaf(); isText && (!leaf.Known || !leaf.CaseExact) {
+			folded = 1
+		}
+		if x.Op == scim.OpCo {
+			return 1 + len(text)>>12, folded // the search can cost the product of both lengths
 		}
 	}
-	return 1
+	return 1, folded
 }
 
 func (o Options) parse() scim.ParseOptions {
@@ -877,9 +889,10 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 	case !multi || whole && (kind == Replace || kind == Remove && value == nil):
 	case whole && kind == Add && present != nil:
 	case a.named != nil:
-		err = a.look(list, 1)
+		err = a.look(list, 1, 0)
 	default:
-		err = a.look(list, comparisons(p.Where))
+		all, folded := comparisons(p.Where)
+		err = a.look(list, all, folded)
 	}
 	if err != nil {
 		return err
@@ -978,7 +991,7 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 			}
 		}
 		if winner >= 0 {
-			if err := a.look(list, 1); err != nil {
+			if err := a.look(list, 1, 0); err != nil {
 				return err
 			}
 		}

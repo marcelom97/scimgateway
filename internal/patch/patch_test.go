@@ -546,3 +546,35 @@ func TestTheFirstReadIsFree(t *testing.T) {
 		}
 	}
 }
+
+// To compare without case costs time for every letter, above all for those that
+// are not ASCII. Clients name members by value, which compares with case.
+func TestComparisonsWithoutCaseCountTheirText(t *testing.T) {
+	text := strings.Repeat("Ä", 32)
+	var members []any
+	for i := range 1000 {
+		members = append(members, map[string]any{"value": fmt.Sprint("m", i), "display": text + "x"})
+	}
+	comparisons := func(one string) string {
+		return `members[` + strings.TrimSuffix(strings.Repeat(one+" or ", 10), " or ") + `]`
+	}
+	for path, want := range map[string]error{
+		comparisons(`value eq "` + text + `"`):    nil,
+		comparisons(`value sw "` + text + `"`):    nil,
+		comparisons(`display eq "` + text + `y"`): scimerr.ErrTooLarge,
+		comparisons(`display co "y"`):             scimerr.ErrTooLarge,
+		comparisons(`display gt "` + text + `y"`): scimerr.ErrTooLarge,
+		comparisons(`not (display sw "y")`):       scimerr.ErrTooLarge,
+	} {
+		o := patch.Options{Type: scim.GroupType(), Quirks: quirk.Tolerant, Work: &patch.Work{Left: 30_000}}
+		op, _ := json.Marshal(map[string]any{"op": "remove", "path": path})
+		ops, err := patch.Decode(body(string(op)), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = patch.Apply(doc.Doc{"displayName": "g", "members": members}, ops, o)
+		if !errors.Is(err, want) {
+			t.Errorf("%.30s: %v, want %v", path, err, want)
+		}
+	}
+}

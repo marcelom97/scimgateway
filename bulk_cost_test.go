@@ -53,9 +53,9 @@ const patchMessage = `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp
 // Every operation of a bulk request reads and writes the whole resource, whatever
 // it changes, and none of the other limits sees how large that is
 func TestBulkOperationsOnALargeResourceCount(t *testing.T) {
-	members := make([]string, 20000)
+	members := make([]string, 2000)
 	for i := range members {
-		members[i] = fmt.Sprintf(`{"value":"member-%06d"}`, i)
+		members[i] = fmt.Sprintf(`{"value":"member-%06d","display":"%s"}`, i, strings.Repeat("x", 1000))
 	}
 	for name, op := range map[string]string{
 		"PATCH":                `{"method":"PATCH","path":"/Groups/%s","data":` + fmt.Sprintf(patchMessage, `{"op":"replace","path":"displayName","value":"x%d"}`) + `}`,

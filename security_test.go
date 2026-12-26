@@ -249,7 +249,7 @@ func TestLongTextsCountInAPatch(t *testing.T) {
 	gw := openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{MaxPatchComparisons: 1000})
 	long := user(gw, `{"display":"`+text(96+100*8)+`"}`)
 	op := `{"op":"remove","path":"emails[display co \"nobody\"]"}`
-	for n, status := range map[int]int{9: 200, 10: 413} {
+	for n, status := range map[int]int{6: 200, 7: 413} {
 		if got := call(gw, "PATCH", long, patchHead+repeat(n, op)+`]}`); got.Code != status {
 			t.Errorf("%d comparisons with a long text: %d, want %d", n, got.Code, status)
 		}
