@@ -5,7 +5,7 @@
 
 SCIM 2.0 (RFC 7643, RFC 7644) for Go applications. Identity providers such as Microsoft Entra ID and Okta use it to create, change and disable your users and groups. You write where they are stored; this library does the protocol.
 
-> **v2 is not released yet.** Until v2.0.0 the API may change between pre-releases; [COMPATIBILITY.md](COMPATIBILITY.md) says how. The released version is [v1](https://pkg.go.dev/github.com/marcelom97/scimgateway). Coming from v1? Read the [migration guide](docs/migration/v1-to-v2.md).
+> **v2 is in beta.** Until v2.0.0 the API may change between pre-releases; [COMPATIBILITY.md](COMPATIBILITY.md) says how. The stable version is [v1](https://pkg.go.dev/github.com/marcelom97/scimgateway), on the branch [`release-1.x`](https://github.com/marcelom97/scimgateway/tree/release-1.x). Coming from v1? Read the [migration guide](docs/migration/v1-to-v2.md).
 
 ```bash
 go get github.com/marcelom97/scimgateway/v2

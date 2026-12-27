@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.0.0-beta.1] - 2026-12-27
+
 v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to connect a backend. The [migration guide](https://github.com/marcelom97/scimgateway/blob/main/docs/migration/v1-to-v2.md) has every step, and what changes for a client.
 
 ### Highlights
@@ -14,7 +16,7 @@ v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to co
 * **Backends own their versions.** The ETag is the store's version, `If-Match` is checked by the store in one step with the write, and a read of a group can leave out its members. A backend without a version computes one with `inmem.ContentVersion`.
 * **An error of a backend is a 500,** unless it is one of the errors of package `scim`. It is never "not found" by accident.
 * **Extension data is kept,** registered or not, and `/Schemas` describes what a backend really stores.
-* **Authenticators of your own** can say what is wrong with a token (`auth.Refusal`), and that they could not check it, which is a 503 and no longer looks like a wrong password. [Authentication](docs/authentication.md) has what identity providers ask for.
+* **Authenticators of your own** can say what is wrong with a token (`auth.Refusal`), and that they could not check it, which is a 503 and no longer looks like a wrong password. [Authentication](https://github.com/marcelom97/scimgateway/blob/main/docs/authentication.md) has what identity providers ask for.
 * **Tenants:** `MountPerCaller` gives each caller the backend of their tenant.
 * **Large groups:** a backend with a `scim.MemberStore` gets every change of a stored group as the attributes to set and the members to add and to remove, and the list is not loaded. Only an operation that names members by something else than their id, such as `members[display eq "Ann"]`, reads and writes all of it.
 * **`contrib/sqlfilter`,** a module of its own, turns filters into SQL for PostgreSQL and SQLite and says what SQL cannot answer exactly.
@@ -31,6 +33,8 @@ v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to co
 * Whole numbers in filters compare exactly. Two that differ by one no longer look the same above 2^53.
 * A PUT that does not mention `active` leaves a user enabled or disabled as they were. In v1 it took the attribute away.
 * An empty string is no value: `title eq ""` finds nobody, as `title pr` never found them.
+
+[v2.0.0-beta.1]: https://github.com/marcelom97/scimgateway/releases/tag/v2.0.0-beta.1
 
 ## [v1.4.2] - 2026-12-27
 

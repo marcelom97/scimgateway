@@ -4,7 +4,7 @@
 
 | Version | Security fixes |
 | --- | --- |
-| 2.x | Not released yet. A pre-release is fixed by the next one |
+| 2.x | In beta. A pre-release is fixed by the next one |
 | 1.4.x | Yes. After v2.0.0, for vulnerabilities of high and critical severity, for 6 months; the release notes and this table will give the date |
 | Before 1.4 | No. Update to the latest 1.4 |
 
