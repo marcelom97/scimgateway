@@ -533,7 +533,7 @@ The words in *italics* are names in [`v1check`](../../v1check). It sends the sam
 | A PUT that leaves out an extension nobody registered | Dropped | Kept, unless the PUT names it with `null` or `{}`. Register the extension to have a PUT clear it |
 | The operations of one PATCH | Counted against `MaxBulkOperations` | Against `Limits.MaxPatchOperations`, and their values against `Limits.MaxPatchValues` |
 
-New in v2, each with an answer of its own:
+New since v1.4.1, each with an answer of its own. v1.4.2 also bounds the work of a request, with other numbers, and refuses a query that cannot be read and a `POST` from another origin:
 
 - 400 `invalidValue` when the URL has `filter`, `sortBy`, `sortOrder`, `startIndex` or `count` twice, and for a `filter` in the URL of a `/.search`.
 - 413 when a body has more than `Limits.MaxBodyValues` values (500,000; a body of members reaches `MaxBodyBytes` first), or when the operations of one PATCH, or of one bulk request, look at stored values more than `Limits.MaxPatchComparisons` times (50 million; a value of more than 96 bytes counts more than once, and so does a comparison without case, such as `display eq`), or write one value into so many places that the copies are larger than `Limits.MaxBodyBytes`. In a bulk request, the operations after the first may together read resources of 40 times `Limits.MaxBodyBytes`, and never less than 400 MiB, where each value counts 32 bytes more than its text; one that comes after that is 413. Members that are removed by value are read once, however many operations name them.

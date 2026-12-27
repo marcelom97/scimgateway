@@ -32,6 +32,46 @@ v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to co
 * A PUT that does not mention `active` leaves a user enabled or disabled as they were. In v1 it took the attribute away.
 * An empty string is no value: `title eq ""` finds nobody, as `title pr` never found them.
 
+## [v1.4.2] - 2026-12-27
+
+### Highlights
+A security release. It changes no exported identifier.
+* **A single request could keep a core busy for minutes.** What a PATCH and a bulk request may cost is now bounded as a whole, and a PATCH that removes many members of a large group is several times cheaper.
+* **A filter that could not be read was dropped, and the list answered with everybody.** It is now answered 400.
+* **A page of another origin could send a `POST` with the credentials of a browser.** It is now answered 403.
+
+All but the last need a client that is allowed to use the gateway. See [GHSA-2j45-fjjm-mxc4](https://github.com/marcelom97/scimgateway/security/advisories/GHSA-2j45-fjjm-mxc4).
+
+### Upgrade notes
+* **The work of a PATCH, and of all operations of a bulk request together, is bounded.** v1.4.1 bounded the number of operations, but operations, comparisons, stored values and their length multiply.
+  * The bound is 55 million looks at a stored value; beyond it the answer is 413. Removing 1,000 members by value from a group of 20,000 takes 20 million. Long values, and comparisons without case such as `display co "x"`, count more than once.
+  * In a bulk request each operation also counts the size and the values of the resource it reads. A thousand operations that each add one member to a group of 1,000 pass; on a much larger group the later ones are answered 413, and the client can send them again in another request.
+  * Raising `Limits.MaxBulkOperations` above 1,000 raises the bound in proportion.
+  * A plugin should pass on the `*scim.PatchOp` it was given. If it applies a copy, the operations of a bulk request count per PATCH instead of together.
+* **New limits for a request:**
+  * 500,000 JSON values in a body (413). It grows with a larger `Limits.MaxRequestBodyBytes`.
+  * 4 MiB for what a PATCH writes into further places than it names, such as one text into every member (413).
+  * 1,024 bytes for an attribute name in a filter, in `sortBy`, `attributes` and `excludedAttributes` (400).
+  * 200 names, with 16 KiB together, in `attributes` or `excludedAttributes` (400).
+* **A query string that cannot be read is answered 400.** A `;` is now an ordinary character, so `filter=userName eq "a;b"` works. A `%` that is no valid escape is 400. Both used to drop the parameter without an error.
+* **A `POST` from another origin is answered 403,** unless its `Content-Type` is JSON. Only browsers send the headers this goes by, `Sec-Fetch-Site` and `Origin`; identity providers and scripts are not affected. For JSON, and for `PUT`, `PATCH` and `DELETE`, a browser asks first, and your CORS rules decide as before.
+* **API:** unchanged.
+
+
+## Changelog
+### Bug Fixes
+* fix(scim): a single PATCH may change a resource of any size (@marcelom97)
+* fix(scim): bound names, copies and operations on large resources (@marcelom97)
+* fix(scim): bound what a request costs, and drop no filter (@marcelom97)
+* fix(scim): count every read of a bulk request, and text without case (@marcelom97)
+* fix(scim): count long names and the values of a resource (@marcelom97)
+* fix(scim): keep what clients and plugins could do before (@marcelom97)
+
+**Full Changelog**: https://github.com/marcelom97/scimgateway/compare/v1.4.1...v1.4.2
+
+[v1.4.2]: https://github.com/marcelom97/scimgateway/compare/v1.4.1...v1.4.2
+
+
 ## [v1.4.1] - 2026-12-21
 
 ### Highlights

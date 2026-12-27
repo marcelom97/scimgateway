@@ -46,7 +46,7 @@ When `main` has moved on, a fix for a released version of v2 is made on a branch
 
 v1 has a workflow of its own, in its own tree, that starts with a tag. For v1.4.2:
 
-1. Make the branch `release-1.x`, once, from the last commit of v1 on `main` (`c2664cc`), before v2 is merged there. The tag `v1.4.1` is older than the section of `CHANGELOG.md` that describes it. In its `.github/workflows/release.yml`, remove the step that writes `CHANGELOG.md` to `main`: `main` is v2. In its `.goreleaser.yml`, set `release: make_latest: false` once v2.0.0 is out.
+1. Make the branch `release-1.x`, once, from the last commit of v1 on `main` (`5065619`), before v2 is merged there. The tag `v1.4.2` is older than the section of `CHANGELOG.md` that describes it. In its `.github/workflows/release.yml`, remove the step that writes `CHANGELOG.md` to `main`: `main` is v2. In its `.goreleaser.yml`, set `release: make_latest: false` once v2.0.0 is out.
 2. Make the fix, and write its section of `CHANGELOG.md`, on that branch.
 3. When the tests have passed there, push the tag `v1.4.2`.
 4. If v2 has the mistake too, fix it on `main` as well.
