@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/marcelom97/scimgateway/contrib/sqlfilter v0.0.0-00010101000000-000000000000
-	github.com/marcelom97/scimgateway/v2 v2.0.0-00010101000000-000000000000
+	github.com/marcelom97/scimgateway/v2 v2.0.0-beta.1
 	modernc.org/sqlite v1.39.1
 )
 
