@@ -483,3 +483,45 @@ func TestGroupWithoutMembers(t *testing.T) {
 		}
 	}
 }
+
+// TestRefIsWrittenLast: Newtonsoft.Json, which .NET clients use, refuses an
+// object that starts with $ref and has more in it: to it, that is a pointer
+// to another object. A $ref further back is a property like any other.
+// Sorted by name, $ref would always be the first.
+func TestRefIsWrittenLast(t *testing.T) {
+	gw := newGateway(t, nil)
+	if err := gw.Mount("hr", scimtest.NewMemoryBackend().Backend(), auth.None()); err != nil {
+		t.Fatal(err)
+	}
+	boss, _ := call(gw, "POST", "/hr/Users", `{"userName":"boss"}`).body["id"].(string)
+	user := call(gw, "POST", "/hr/Users", `{"userName":"u","urn:ietf:params:scim:schemas:extension:enterprise:2.0:User":{"department":"","costCenter":"12345678901234567890","manager":{"$ref":"https://x.example/Users/`+boss+`","value":"`+boss+`"}}}`)
+	id, _ := user.body["id"].(string)
+	members := `"members":[{"value":"` + id + `","display":"<U & Co>","type":"User"},{"value":"` + boss + `"}]`
+	group := call(gw, "POST", "/hr/Groups", `{"displayName":"g",`+members+`}`)
+	self := "/hr/Groups/" + fmt.Sprint(group.body["id"])
+	answers := map[string]reply{
+		"the user created":         user,
+		"the group created":        group,
+		"GET of the group":         call(gw, "GET", self, ""),
+		"the list of groups":       call(gw, "GET", "/hr/Groups", ""),
+		"a search":                 call(gw, "POST", "/hr/Groups/.search", `{"schemas":["urn:ietf:params:scim:api:messages:2.0:SearchRequest"]}`),
+		"attributes=members":       call(gw, "GET", self+"?attributes=members", ""),
+		"PUT of the group":         call(gw, "PUT", self, `{"displayName":"h",`+members+`}`),
+		"PATCH of the group":       call(gw, "PATCH", self, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"displayName","value":"i"}]}`),
+		"GET of the group's user":  call(gw, "GET", "/hr/Users/"+id, ""),
+		"the user, with a manager": call(gw, "GET", "/hr/Users/"+id+"?attributes=urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager", ""),
+	}
+	for name, a := range answers {
+		raw := a.Body.String()
+		if a.Code/100 != 2 || !strings.Contains(raw, `"$ref"`) {
+			t.Errorf("%s: %d, and there should be a $ref in %s", name, a.Code, raw)
+		}
+		if strings.Contains(raw, `{"$ref"`) {
+			t.Errorf("%s starts an object with $ref: %s", name, raw)
+		}
+	}
+	first, _ := answers["GET of the group"].body["members"].([]any)[0].(map[string]any)
+	if first["value"] != id || first["display"] != "<U & Co>" || first["type"] != "User" || !strings.HasSuffix(fmt.Sprint(first["$ref"]), "/hr/Users/"+id) {
+		t.Errorf("the member is %v", first)
+	}
+}

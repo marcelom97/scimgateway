@@ -33,8 +33,8 @@ Location: https://scim.example.com/hr/Users/{id-1}
     "division": "Theme Park",
     "employeeNumber": "701984",
     "manager": {
-      "$ref": "../Users/26118915-6090-4610-87e4-49d8ca9f808d",
-      "value": "26118915-6090-4610-87e4-49d8ca9f808d"
+      "value": "26118915-6090-4610-87e4-49d8ca9f808d",
+      "$ref": "../Users/26118915-6090-4610-87e4-49d8ca9f808d"
     },
     "organization": "Universal Studios"
   },

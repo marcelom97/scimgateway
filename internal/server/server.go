@@ -626,7 +626,7 @@ func (s *Server) respond(w http.ResponseWriter, r *http.Request, m *Mount, k *se
 // cannot be encoded is a 500 without the resource's ETag and Location
 // (v1.3.1 fixed that; here it cannot be otherwise).
 func (s *Server) send(w http.ResponseWriter, r *http.Request, m *Mount, status int, headers http.Header, body any) {
-	data, err := json.Marshal(body)
+	data, err := encode(body)
 	if err != nil {
 		s.fail(w, r, m, fmt.Errorf("encode the response: %w", err))
 		return

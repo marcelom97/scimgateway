@@ -72,9 +72,9 @@ ETag: W/"2"
   "id": "{id-1}",
   "members": [
     {
-      "$ref": "https://scim.example.com/hr/Users/{id-2}",
       "display": "test.user@okta.local",
-      "value": "{id-2}"
+      "value": "{id-2}",
+      "$ref": "https://scim.example.com/hr/Users/{id-2}"
     }
   ],
   "meta": {
@@ -98,9 +98,9 @@ ETag: W/"2"
   "id": "{id-1}",
   "members": [
     {
-      "$ref": "https://scim.example.com/hr/Users/{id-2}",
       "display": "test.user@okta.local",
-      "value": "{id-2}"
+      "value": "{id-2}",
+      "$ref": "https://scim.example.com/hr/Users/{id-2}"
     }
   ],
   "meta": {

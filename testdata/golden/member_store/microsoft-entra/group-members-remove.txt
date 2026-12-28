@@ -85,8 +85,8 @@ Location: https://scim.example.com/hr/Groups/{id-4}
   "id": "{id-4}",
   "members": [
     {
-      "$ref": "https://scim.example.com/hr/Users/{id-3}",
-      "value": "{id-3}"
+      "value": "{id-3}",
+      "$ref": "https://scim.example.com/hr/Users/{id-3}"
     }
   ],
   "meta": {
@@ -140,8 +140,8 @@ Location: https://scim.example.com/hr/Groups/{id-5}
   "id": "{id-5}",
   "members": [
     {
-      "$ref": "https://scim.example.com/hr/Users/{id-3}",
-      "value": "{id-3}"
+      "value": "{id-3}",
+      "$ref": "https://scim.example.com/hr/Users/{id-3}"
     }
   ],
   "meta": {

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 * **`/Schemas` names the values of `type` again,** such as `work` and `home` for an e-mail address, as RFC 7643 section 8.7.1 and v1 have them. v2.0.0-beta.1 had lost them. Microsoft's SCIM Validator builds its requests from them.
+* **`$ref` is written last in a member, a group of a user and a manager,** not first. Newtonsoft.Json, which many .NET clients use, refuses an object that starts with `$ref` and has more in it, so such a client could not read a group with members.
 
 ### Changed
 * **A group without members is answered with `"members": []`,** where v2.0.0-beta.1 left the attribute out. RFC 7643 says both mean the same; Microsoft's SCIM Validator calls a group without the attribute invalid. `excludedAttributes=members` still leaves it out.
