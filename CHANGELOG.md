@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.0.0-beta.2] - 2026-12-28
+
+Two mistakes of the first beta that Microsoft's SCIM Validator found.
+
 ### Fixed
 * **`/Schemas` names the values of `type` again,** such as `work` and `home` for an e-mail address, as RFC 7643 section 8.7.1 and v1 have them. v2.0.0-beta.1 had lost them. Microsoft's SCIM Validator builds its requests from them.
 * **`$ref` is written last in a member, a group of a user and a manager,** not first. Newtonsoft.Json, which many .NET clients use, refuses an object that starts with `$ref` and has more in it, so such a client could not read a group with members.
@@ -38,6 +42,7 @@ v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to co
 * A PUT that does not mention `active` leaves a user enabled or disabled as they were. In v1 it took the attribute away.
 * An empty string is no value: `title eq ""` finds nobody, as `title pr` never found them.
 
+[v2.0.0-beta.2]: https://github.com/marcelom97/scimgateway/releases/tag/v2.0.0-beta.2
 [v2.0.0-beta.1]: https://github.com/marcelom97/scimgateway/releases/tag/v2.0.0-beta.1
 
 ## [v1.4.2] - 2026-12-27
