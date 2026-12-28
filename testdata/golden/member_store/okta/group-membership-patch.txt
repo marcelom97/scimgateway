@@ -6,6 +6,7 @@ Location: https://scim.example.com/hr/Groups/{id-1}
 {
   "displayName": "Test SCIMv2",
   "id": "{id-1}",
+  "members": [],
   "meta": {
     "created": "{time}",
     "lastModified": "{time}",

@@ -7,6 +7,7 @@ Location: https://scim.example.com/hr/Groups/{id-1}
   "displayName": "displayName",
   "externalId": "8aa1a0c0-c4c3-4bc0-b4a5-2ef676900159",
   "id": "{id-1}",
+  "members": [],
   "meta": {
     "created": "{time}",
     "lastModified": "{time}",
@@ -27,6 +28,7 @@ ETag: W/"2"
   "displayName": "1879db59-3bdf-4490-ad68-ab880a269474updatedDisplayName",
   "externalId": "8aa1a0c0-c4c3-4bc0-b4a5-2ef676900159",
   "id": "{id-1}",
+  "members": [],
   "meta": {
     "created": "{time}",
     "lastModified": "{time}",
@@ -47,6 +49,7 @@ ETag: W/"2"
   "displayName": "1879db59-3bdf-4490-ad68-ab880a269474updatedDisplayName",
   "externalId": "8aa1a0c0-c4c3-4bc0-b4a5-2ef676900159",
   "id": "{id-1}",
+  "members": [],
   "meta": {
     "created": "{time}",
     "lastModified": "{time}",

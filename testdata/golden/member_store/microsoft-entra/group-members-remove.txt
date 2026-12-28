@@ -7,6 +7,7 @@ Location: https://scim.example.com/hr/Groups/{id-1}
   "displayName": "displayName",
   "externalId": "8aa1a0c0-c4c3-4bc0-b4a5-2ef676900159",
   "id": "{id-1}",
+  "members": [],
   "meta": {
     "created": "{time}",
     "lastModified": "{time}",
@@ -112,6 +113,7 @@ ETag: W/"2"
 {
   "displayName": "members-remove",
   "id": "{id-4}",
+  "members": [],
   "meta": {
     "created": "{time}",
     "lastModified": "{time}",
@@ -166,6 +168,7 @@ ETag: W/"2"
 {
   "displayName": "members-remove",
   "id": "{id-5}",
+  "members": [],
   "meta": {
     "created": "{time}",
     "lastModified": "{time}",

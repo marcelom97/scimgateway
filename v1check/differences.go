@@ -23,6 +23,7 @@ var differences = map[string]struct{ v1, v2, why string }{
 	"attributes on a PATCH response":               {"200 true", "200 false", "RFC 7644 section 3.9: attributes applies to every response that holds a resource"},
 	"remove the password":                          {"200", "400", "an empty password means keep, so a removal could only pretend"},
 	"$ref of a member":                             {"has it false", "has it true", "the gateway fills $ref"},
+	"a group without members":                      {"has a list false", "has a list true", "RFC 7643 section 2.5 has them as the same; Microsoft's SCIM Validator wants the list"},
 	"If-Match: * on a missing user":                {"404", "412", "RFC 9110 section 13.1.1: the condition is false"},
 	"a boolean for department":                     {"201 true", "400 <nil>", "a request is checked against the schema; what v1 stored like this still reads, and can be patched"},
 	"a member the enterprise schema does not have": {"201 red", "201 <nil>", "dropped from a request, as an unknown core attribute is; kept where it is already stored"},

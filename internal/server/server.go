@@ -646,6 +646,11 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request, m *Mount, status i
 // ETag, which RFC 7643 section 3.1 says it is), and of the rest what the
 // selection keeps. Nothing that is never returned can be in d: the boundary
 // to the store removed it.
+//
+// A group without members has an empty list of them. To RFC 7643 section 2.5
+// that is the same as none; Microsoft's SCIM Validator takes a group without
+// the attribute for an invalid one. Every d that comes here was read with its
+// members, or for a selection that leaves them out.
 func (s *Server) stamp(d doc.Doc, m *Mount, t *scim.ResourceType, location string, want selection) map[string]any {
 	out := make(map[string]any, len(d)+1)
 	for key, v := range d {
@@ -666,6 +671,9 @@ func (s *Server) stamp(d doc.Doc, m *Mount, t *scim.ResourceType, location strin
 	meta["resourceType"] = t.Name
 	meta["location"] = location
 	out["meta"] = meta
+	if out["members"] == nil && t.Schema.Attr("members") != nil {
+		out["members"] = []any{}
+	}
 	return want.apply(out)
 }
 
