@@ -64,7 +64,7 @@ SOFTWARE.
 
 | File | Sequence | Requests | Source |
 |---|---|---|---|
-| `microsoft-entra/captured-user-lifecycle.json` | A user created, changed, disabled, enabled, given a manager and rid of it | GET /Users, POST /Users, GET /Users, POST /Users, GET /Users/{{userId}}, GET /Users, six times PATCH /Users/{{userId}} | [captured](#captured-requests) on 2026-12-28 |
+| `microsoft-entra/captured-user-lifecycle.json` | A user from its creation to its deletion | GET /Users, POST /Users, GET /Users, POST /Users, GET /Users/{{userId}}, GET /Users, eight times PATCH /Users/{{userId}}, GET /Users, PATCH /Users/{{userId}} | [captured](#captured-requests) on 2026-12-28 |
 | `microsoft-entra/group-create.json` | Create Group | POST /Groups | [vendor documentation](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#create-group) |
 | `microsoft-entra/group-delete.json` | Delete Group | DELETE /Groups/{{groupId}} | [vendor documentation](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#delete-group) |
 | `microsoft-entra/group-get-excluded-members.json` | Get Group and Get Group by displayName, both with excludedAttributes=members | GET /Groups/{{groupId}}, GET /Groups | [vendor documentation](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#get-group) |

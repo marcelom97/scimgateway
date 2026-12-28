@@ -1,17 +1,19 @@
 {
   "vendor": "microsoft-entra",
   "name": "captured-user-lifecycle",
-  "title": "Captured from Entra ID: a user created, changed, disabled, enabled, given a manager and rid of it",
+  "title": "Captured from Entra ID: a user from its creation to its deletion",
   "source_url": "https://github.com/marcelom97/scimgateway/blob/main/scimtest/clients/INDEX.md#captured-requests",
   "source_kind": "captured",
   "retrieved": "2026-12-28",
-  "client_mode": "provisioning on demand, default attribute mappings, no aadOptscim062020 in the tenant URL",
+  "client_mode": "provisioning on demand and automatic cycles, default attribute mappings, no aadOptscim062020 in the tenant URL",
   "notes": [
     "What Entra ID sent to a test server that runs this gateway, in this order. Names, addresses and ids are replaced; everything else is as it was received, but for the order of the names in an object, which the server's log does not keep.",
     "Entra ID first asks for a user name that nobody has, a new UUID each time, to test the connection.",
     "Attributes without a value in Entra ID are sent as null inside addresses, and left out elsewhere.",
     "active is the text \"True\" or \"False\" in a PATCH, and a boolean in a POST.",
-    "The manager is plain text, in a request of its own. It is taken away with an empty text and not with remove, here because the manager was no longer assigned to the application."
+    "The manager is plain text, in a request of its own. In an automatic cycle Entra ID emptied it with an empty text and set the same one again 0.3 seconds later; on demand, only the empty text came. When the manager is removed in Entra ID, the next automatic cycle sends remove with the old manager as its value, and provisioning on demand sends nothing.",
+    "A job title and a mobile phone that were cleared in Entra ID were not sent, on demand or in an automatic cycle: the server keeps the old values.",
+    "A user that is deleted in Entra ID is not deleted here at once: it is disabled, and its user name gets the id it has in Entra ID in front, without hyphens. What follows when Entra ID deletes it for good, after 30 days, was not captured."
   ],
   "steps": [
     {
@@ -469,7 +471,7 @@
       }
     },
     {
-      "name": "take the manager away: an empty text",
+      "name": "empty the manager: an empty text",
       "request": {
         "method": "PATCH",
         "path": "/Users/{{userId}}",
@@ -500,6 +502,136 @@
             "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.department",
             "op": "equals",
             "value": "Support"
+          }
+        ]
+      }
+    },
+    {
+      "name": "set the same manager again",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Add",
+              "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager",
+              "value": "{{managerId}}"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.manager.value",
+            "op": "equals",
+            "value": "{{managerId}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the manager is removed in Entra ID: remove, with the old one as its value",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Remove",
+              "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager",
+              "value": "{{managerId}}"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.manager",
+            "op": "absentOrEmpty"
+          },
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.department",
+            "op": "equals",
+            "value": "Support"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the user is deleted in Entra ID: is the name it gets free?",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "filter": "userName eq \"7b1d0f7c3a5e4c0e9a6d2f8b4c1e5a90test.renamed@example.com\""
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "equals",
+            "value": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "the user is deleted in Entra ID: disabled, and renamed so that the user name is free again",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Replace",
+              "path": "active",
+              "value": "False"
+            },
+            {
+              "op": "Replace",
+              "path": "userName",
+              "value": "7b1d0f7c3a5e4c0e9a6d2f8b4c1e5a90test.renamed@example.com"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "active",
+            "op": "equals",
+            "value": false
+          },
+          {
+            "path": "userName",
+            "op": "equals",
+            "value": "7b1d0f7c3a5e4c0e9a6d2f8b4c1e5a90test.renamed@example.com"
           }
         ]
       }

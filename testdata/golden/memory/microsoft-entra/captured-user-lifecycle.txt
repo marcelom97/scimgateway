@@ -911,3 +911,376 @@ ETag: W/"7"
   "userName": "test.renamed@example.com"
 }
 
+PATCH /hr/Users/{id-2}
+200
+Content-Type: application/scim+json
+ETag: W/"8"
+{
+  "active": true,
+  "addresses": [
+    {
+      "locality": "Newtown",
+      "postalCode": "12345",
+      "streetAddress": "2 Example Street",
+      "type": "work"
+    }
+  ],
+  "displayName": "Test Alpha Renamed",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.renamed@example.com"
+    }
+  ],
+  "externalId": "test.alpha",
+  "id": "{id-2}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-2}",
+    "resourceType": "User",
+    "version": "W/\"8\""
+  },
+  "name": {
+    "familyName": "Renamed",
+    "formatted": "Test Renamed",
+    "givenName": "Test"
+  },
+  "phoneNumbers": [
+    {
+      "type": "mobile",
+      "value": "+1 2025550101"
+    },
+    {
+      "primary": true,
+      "type": "work",
+      "value": "+1 2025550102"
+    }
+  ],
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+  ],
+  "title": "Tester",
+  "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+    "department": "Support",
+    "employeeNumber": "T-001",
+    "manager": {
+      "value": "{id-1}"
+    }
+  },
+  "userName": "test.renamed@example.com"
+}
+
+GET /hr/Users/{id-2}
+200
+Content-Type: application/scim+json
+ETag: W/"8"
+{
+  "active": true,
+  "addresses": [
+    {
+      "locality": "Newtown",
+      "postalCode": "12345",
+      "streetAddress": "2 Example Street",
+      "type": "work"
+    }
+  ],
+  "displayName": "Test Alpha Renamed",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.renamed@example.com"
+    }
+  ],
+  "externalId": "test.alpha",
+  "id": "{id-2}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-2}",
+    "resourceType": "User",
+    "version": "W/\"8\""
+  },
+  "name": {
+    "familyName": "Renamed",
+    "formatted": "Test Renamed",
+    "givenName": "Test"
+  },
+  "phoneNumbers": [
+    {
+      "type": "mobile",
+      "value": "+1 2025550101"
+    },
+    {
+      "primary": true,
+      "type": "work",
+      "value": "+1 2025550102"
+    }
+  ],
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+  ],
+  "title": "Tester",
+  "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+    "department": "Support",
+    "employeeNumber": "T-001",
+    "manager": {
+      "value": "{id-1}"
+    }
+  },
+  "userName": "test.renamed@example.com"
+}
+
+PATCH /hr/Users/{id-2}
+200
+Content-Type: application/scim+json
+ETag: W/"9"
+{
+  "active": true,
+  "addresses": [
+    {
+      "locality": "Newtown",
+      "postalCode": "12345",
+      "streetAddress": "2 Example Street",
+      "type": "work"
+    }
+  ],
+  "displayName": "Test Alpha Renamed",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.renamed@example.com"
+    }
+  ],
+  "externalId": "test.alpha",
+  "id": "{id-2}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-2}",
+    "resourceType": "User",
+    "version": "W/\"9\""
+  },
+  "name": {
+    "familyName": "Renamed",
+    "formatted": "Test Renamed",
+    "givenName": "Test"
+  },
+  "phoneNumbers": [
+    {
+      "type": "mobile",
+      "value": "+1 2025550101"
+    },
+    {
+      "primary": true,
+      "type": "work",
+      "value": "+1 2025550102"
+    }
+  ],
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+  ],
+  "title": "Tester",
+  "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+    "department": "Support",
+    "employeeNumber": "T-001"
+  },
+  "userName": "test.renamed@example.com"
+}
+
+GET /hr/Users/{id-2}
+200
+Content-Type: application/scim+json
+ETag: W/"9"
+{
+  "active": true,
+  "addresses": [
+    {
+      "locality": "Newtown",
+      "postalCode": "12345",
+      "streetAddress": "2 Example Street",
+      "type": "work"
+    }
+  ],
+  "displayName": "Test Alpha Renamed",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.renamed@example.com"
+    }
+  ],
+  "externalId": "test.alpha",
+  "id": "{id-2}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-2}",
+    "resourceType": "User",
+    "version": "W/\"9\""
+  },
+  "name": {
+    "familyName": "Renamed",
+    "formatted": "Test Renamed",
+    "givenName": "Test"
+  },
+  "phoneNumbers": [
+    {
+      "type": "mobile",
+      "value": "+1 2025550101"
+    },
+    {
+      "primary": true,
+      "type": "work",
+      "value": "+1 2025550102"
+    }
+  ],
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+  ],
+  "title": "Tester",
+  "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+    "department": "Support",
+    "employeeNumber": "T-001"
+  },
+  "userName": "test.renamed@example.com"
+}
+
+GET /hr/Users?filter=userName+eq+%227b1d0f7c3a5e4c0e9a6d2f8b4c1e5a90test.renamed%40example.com%22
+200
+Content-Type: application/scim+json
+{
+  "Resources": [],
+  "itemsPerPage": 0,
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+  ],
+  "startIndex": 1,
+  "totalResults": 0
+}
+
+PATCH /hr/Users/{id-2}
+200
+Content-Type: application/scim+json
+ETag: W/"10"
+{
+  "active": false,
+  "addresses": [
+    {
+      "locality": "Newtown",
+      "postalCode": "12345",
+      "streetAddress": "2 Example Street",
+      "type": "work"
+    }
+  ],
+  "displayName": "Test Alpha Renamed",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.renamed@example.com"
+    }
+  ],
+  "externalId": "test.alpha",
+  "id": "{id-2}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-2}",
+    "resourceType": "User",
+    "version": "W/\"10\""
+  },
+  "name": {
+    "familyName": "Renamed",
+    "formatted": "Test Renamed",
+    "givenName": "Test"
+  },
+  "phoneNumbers": [
+    {
+      "type": "mobile",
+      "value": "+1 2025550101"
+    },
+    {
+      "primary": true,
+      "type": "work",
+      "value": "+1 2025550102"
+    }
+  ],
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+  ],
+  "title": "Tester",
+  "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+    "department": "Support",
+    "employeeNumber": "T-001"
+  },
+  "userName": "7b1d0f7c3a5e4c0e9a6d2f8b4c1e5a90test.renamed@example.com"
+}
+
+GET /hr/Users/{id-2}
+200
+Content-Type: application/scim+json
+ETag: W/"10"
+{
+  "active": false,
+  "addresses": [
+    {
+      "locality": "Newtown",
+      "postalCode": "12345",
+      "streetAddress": "2 Example Street",
+      "type": "work"
+    }
+  ],
+  "displayName": "Test Alpha Renamed",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.renamed@example.com"
+    }
+  ],
+  "externalId": "test.alpha",
+  "id": "{id-2}",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-2}",
+    "resourceType": "User",
+    "version": "W/\"10\""
+  },
+  "name": {
+    "familyName": "Renamed",
+    "formatted": "Test Renamed",
+    "givenName": "Test"
+  },
+  "phoneNumbers": [
+    {
+      "type": "mobile",
+      "value": "+1 2025550101"
+    },
+    {
+      "primary": true,
+      "type": "work",
+      "value": "+1 2025550102"
+    }
+  ],
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+  ],
+  "title": "Tester",
+  "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+    "department": "Support",
+    "employeeNumber": "T-001"
+  },
+  "userName": "7b1d0f7c3a5e4c0e9a6d2f8b4c1e5a90test.renamed@example.com"
+}
+

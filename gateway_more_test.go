@@ -383,7 +383,7 @@ func TestManagerNameThroughWrites(t *testing.T) {
 	}
 }
 
-// TestAnEmptyManagerIsNone: Entra ID takes a manager away with an empty text.
+// TestAnEmptyManagerIsNone: Entra ID empties a manager with an empty text.
 // v2.0.0-beta.2 stored it, {"manager":{"value":""}}, and a backend with a
 // foreign key had to refuse that or look for a user without an id.
 func TestAnEmptyManagerIsNone(t *testing.T) {
