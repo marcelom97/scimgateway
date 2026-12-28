@@ -87,8 +87,16 @@ jobs:
           gh release view "$TAG" >/dev/null 2>&1 ||
             gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
 
+      # The proxy remembers for up to half an hour that a version was not there,
+      # when it was asked before the tag was made
       - name: It can be downloaded
         run: |
           path=github.com/marcelom97/scimgateway/v2
           [ "$MODULE" = core ] || path=github.com/marcelom97/scimgateway/$MODULE
-          cd "$RUNNER_TEMP" && GOPROXY=https://proxy.golang.org go list -m "$path@$VERSION"
+          cd "$RUNNER_TEMP"
+          for _ in {1..40}; do
+            ! GOPROXY=https://proxy.golang.org go list -m "$path@$VERSION" || exit 0
+            sleep 60
+          done
+          echo "::error::$path@$VERSION is released, but the proxy does not have it yet"
+          exit 1
