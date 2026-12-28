@@ -62,6 +62,10 @@ const (
 	// filter=manager eq "7". Examples 4 and 5 of Microsoft's tutorial for
 	// SCIM and Entra ID
 	ExtensionWithoutURN
+	// EmptyReference: an empty text where one resource is named, as a string
+	// or as its "value", names none, as null does: "manager": "". Entra ID:
+	// microsoft-entra/captured-user-lifecycle.json
+	EmptyReference
 
 	// Tolerant is the default: every switch
 	Tolerant Set = 1<<iota - 1

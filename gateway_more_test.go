@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -355,6 +356,9 @@ func TestManagerNameThroughWrites(t *testing.T) {
 		"PUT, no manager":         {"PUT", `{"userName":"alice"}`, `null`},
 		"PATCH, another manager":  {"PATCH", patchHead + `{"op":"replace","path":"` + scim.SchemaEnterpriseUser + `:manager","value":{"value":"m2"}}]}`, `{"value":"m2"}`},
 		"PATCH, manager.value":    {"PATCH", patchHead + `{"op":"replace","path":"` + scim.SchemaEnterpriseUser + `:manager.value","value":"m2"}]}`, `{"value":"m2"}`},
+		"PUT, an empty manager":   {"PUT", `{"userName":"alice","` + scim.SchemaEnterpriseUser + `":{"manager":""}}`, `null`},
+		"PUT, an empty value":     {"PUT", `{"userName":"alice","` + scim.SchemaEnterpriseUser + `":{"manager":{"value":""}}}`, `null`},
+		"PATCH, an empty manager": {"PATCH", patchHead + `{"op":"Replace","path":"` + scim.SchemaEnterpriseUser + `:manager","value":""}]}`, `null`},
 		"PATCH, the same manager": {"PATCH", patchHead + `{"op":"replace","path":"title","value":"t"},{"op":"replace","path":"` + scim.SchemaEnterpriseUser + `:manager","value":"m1"}]}`, `{"displayName":"Bob","value":"m1"}`},
 	} {
 		backend := scimtest.NewMemoryBackend().Backend()
@@ -375,6 +379,52 @@ func TestManagerNameThroughWrites(t *testing.T) {
 		_ = json.Unmarshal(after.Extensions[scim.SchemaEnterpriseUser], &extension)
 		if manager, _ := json.Marshal(extension.Manager); got.Code != 200 || string(manager) != c.want {
 			t.Errorf("%s: %d, stored manager %s, want %s", name, got.Code, manager, c.want)
+		}
+	}
+}
+
+// TestAnEmptyManagerIsNone: Entra ID takes a manager away with an empty text.
+// v2.0.0-beta.2 stored it, {"manager":{"value":""}}, and a backend with a
+// foreign key had to refuse that or look for a user without an id.
+func TestAnEmptyManagerIsNone(t *testing.T) {
+	backend := scimtest.NewMemoryBackend().Backend()
+	gw := newGateway(t, nil)
+	if err := gw.Mount("hr", backend, auth.None()); err != nil {
+		t.Fatal(err)
+	}
+	for _, manager := range []string{`""`, `{"value":""}`, `[{"value":""}]`} {
+		got := call(gw, "POST", "/hr/Users", `{"userName":`+strconv.Quote("u"+manager)+`,"`+scim.SchemaEnterpriseUser+`":{"department":"Sales","manager":`+manager+`}}`)
+		if body := got.Body.String(); got.Code != 201 || strings.Contains(body, "manager\"") || !strings.Contains(body, `"department":"Sales"`) {
+			t.Errorf("manager %s: %d %s", manager, got.Code, body)
+		}
+	}
+}
+
+// TestAMemberWithoutAnIDIsRefused: an empty text is no manager, but it never
+// is a member.
+func TestAMemberWithoutAnIDIsRefused(t *testing.T) {
+	gw := newGateway(t, nil)
+	if err := gw.Mount("hr", scimtest.NewMemoryBackend().Backend(), auth.None()); err != nil {
+		t.Fatal(err)
+	}
+	if got := call(gw, "POST", "/hr/Groups", `{"displayName":"G","members":[{"value":""}]}`); got.Code != 400 {
+		t.Errorf("POST: %d %s", got.Code, got.Body)
+	}
+	created := call(gw, "POST", "/hr/Groups", `{"displayName":"G","members":[{"value":"a"}]}`)
+	var group scim.Group
+	if err := json.Unmarshal(created.Body.Bytes(), &group); err != nil || created.Code != 201 {
+		t.Fatalf("%d %s", created.Code, created.Body)
+	}
+	for _, op := range []string{
+		`{"op":"add","path":"members","value":""}`,
+		`{"op":"add","path":"members","value":[{"value":""}]}`,
+		`{"op":"replace","path":"members[value eq \"a\"]","value":""}`,
+		`{"op":"replace","path":"members[value eq \"a\"]","value":{"value":""}}`,
+		`{"op":"replace","path":"members[value eq \"a\"].value","value":""}`,
+	} {
+		got := call(gw, "PATCH", "/hr/Groups/"+group.ID, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[`+op+`]}`)
+		if after := call(gw, "GET", "/hr/Groups/"+group.ID, ""); got.Code != 400 || !strings.Contains(after.Body.String(), `"value":"a"`) {
+			t.Errorf("%s: %d %s, stored %s", op, got.Code, got.Body, after.Body)
 		}
 	}
 }

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+What the first requests from a real Entra ID tenant showed.
+
+### Fixed
+* **An empty text takes the manager of a user away.** Entra ID sends `"manager": ""` when the manager is no longer assigned to the application. v2.0.0-beta.2 stored a manager with an empty id, which a backend with a foreign key has to refuse. It holds in a POST, a PUT and a PATCH, for `manager.value` too, and for every attribute of an extension that names one resource.
+
+### Added
+* **`scimtest.RunClientFixtures` replays what Entra ID sent,** beside what it documents: `microsoft-entra/captured-user-lifecycle.json`, with made-up names. It needs addresses, phone numbers and the enterprise extension; if your schema leaves one of them out, name it in `ClientOptions.Skip`.
+
 ## [v2.0.0-beta.2] - 2026-12-28
 
 Two mistakes of the first beta that Microsoft's SCIM Validator found.

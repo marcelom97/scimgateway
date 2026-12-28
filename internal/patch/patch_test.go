@@ -336,6 +336,50 @@ func TestClientShapes(t *testing.T) {
 			t.Errorf("%v %v", next, err)
 		}
 	})
+	t.Run("Entra: an empty text takes the manager away", func(t *testing.T) {
+		urn := enterprise + ":manager"
+		for _, op := range []string{
+			`{"op":"Replace","path":"` + urn + `","value":""}`, // what Entra ID sends
+			`{"op":"Add","path":"` + urn + `","value":""}`,
+			`{"op":"replace","path":"` + urn + `","value":{"value":""}}`,
+			`{"op":"replace","path":"` + urn + `","value":[{"value":""}]}`,
+			`{"op":"replace","path":"` + urn + `.value","value":""}`,
+			`{"op":"replace","value":{"` + urn + `":""}}`,
+			`{"op":"replace","value":{"` + urn + `.value":""}}`,
+			`{"op":"replace","value":{"` + enterprise + `":{"manager":""}}}`,
+			`{"op":"replace","path":"` + enterprise + `","value":{"manager":{"value":""}}}`,
+		} {
+			cur := user()
+			cur[enterprise] = map[string]any{"department": "Sales", "manager": map[string]any{"value": "m1"}}
+			next, err := apply(userType, quirk.Tolerant, cur, op)
+			if m, has := ext(next, enterprise)["manager"]; err != nil || has || ext(next, enterprise)["department"] != "Sales" {
+				t.Errorf("%s: manager %v, %v", op, m, err)
+			}
+			delete(cur, enterprise)
+			next, err = apply(userType, quirk.Tolerant, cur, op)
+			if _, has := next[enterprise]; err != nil || has {
+				t.Errorf("%s, with no manager before: %v %v", op, next[enterprise], err)
+			}
+		}
+		if _, err := apply(userType, quirk.Strict, user(), `{"op":"replace","path":"`+urn+`","value":""}`); !errors.Is(err, scim.ErrInvalidValue) {
+			t.Errorf("strict mode: %v", err)
+		}
+	})
+	t.Run("an empty text is no value for one member of several", func(t *testing.T) {
+		for _, value := range []string{`""`, `[{"value":"b"}]`} {
+			group := doc.Doc{"displayName": "G", "members": []any{map[string]any{"value": "a"}}}
+			next, err := apply(groupType, quirk.Tolerant, group, `{"op":"replace","path":"members[value eq \"a\"]","value":`+value+`}`)
+			if !errors.Is(err, scim.ErrInvalidValue) {
+				t.Errorf("%s: %v %v", value, next["members"], err)
+			}
+		}
+	})
+	t.Run("an empty text for another attribute stays what it is", func(t *testing.T) {
+		next, err := apply(userType, quirk.Tolerant, user(), `{"op":"replace","path":"title","value":""},{"op":"replace","path":"`+enterprise+`:department","value":""}`)
+		if err != nil || next["title"] != "" || ext(next, enterprise)["department"] != "" {
+			t.Errorf("%v %v", next, err)
+		}
+	})
 	t.Run("Entra: a capitalised op", func(t *testing.T) {
 		if _, err := apply(userType, quirk.Tolerant, user(), `{"op":"Replace","path":"nickName","value":"B"}`); err != nil {
 			t.Error(err)

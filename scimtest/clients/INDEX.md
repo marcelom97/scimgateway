@@ -1,8 +1,8 @@
 # SCIM client request fixtures
 
-39 fixtures, retrieved 2026-12-20: 24 microsoft-entra, 13 okta, 2 onelogin.
+40 fixtures: 25 microsoft-entra, 13 okta, 2 onelogin. 39 are what the vendors document, retrieved 2026-12-20. One is captured: what Entra ID sent.
 
-Each file records one request sequence that a vendor documents or ships in its own test suite. `scimtest.RunClientFixtures` replays them against any SCIM endpoint; the gateway's own tests run them over the in-memory backend and over one with a member store.
+Each file records one request sequence that a vendor documents or ships in its own test suite, or that its product [sent](#captured-requests). `scimtest.RunClientFixtures` replays them against any SCIM endpoint; the gateway's own tests run them over the in-memory backend and over one with a member store.
 
 ## File format
 
@@ -10,7 +10,7 @@ Each file records one request sequence that a vendor documents or ships in its o
 |---|---|
 | `vendor`, `name`, `title` | Identity of the fixture. `title` is the heading of the source section where there is one. |
 | `source_url` | The page or file the requests come from. A step can override it with its own `source_url`. |
-| `source_kind` | `official-docs`, `vendor-test-suite` (the vendor's test file) or `vendor-test-suite-description` (the vendor's prose list of what its validator does). |
+| `source_kind` | `official-docs`, `vendor-test-suite` (the vendor's test file) `vendor-test-suite-description` (the vendor's prose list of what its validator does) or `captured` (see [Captured requests](#captured-requests)). |
 | `client_mode` | The client setting that produces this shape, such as the Entra feature flag `aadOptscim062020` or an Okta OIN versus AIW integration. |
 | `preconditions` | Resources that must exist before the steps run. `as` names the variable; `from_fixture` names the fixture that creates it. |
 | `notes` | Quirks and quotes from the source, and every place where something was filled in that the source does not show. |
@@ -26,9 +26,13 @@ Assertion operators: `equals`, `nonEmpty`, `absent`, `absentOrEmpty` (missing, n
 
 Transcription rules: request bodies are copied from the source. Trailing commas in documented JSON were removed and are mentioned in `notes`. Where a source shows a body but no path or no response, the missing part is filled in from the same vendor's matching example and the fixture's `notes` say so.
 
+## Captured requests
+
+A fixture of the kind `captured` holds what the vendor's product sent to a test server that runs this gateway, in the order in which it came. Names, addresses and ids are replaced by made-up ones. Its statuses and assertions are this project's, and so is its license: nothing in it is the vendor's text.
+
 ## Licensing
 
-Each fixture names its source in `source_url`. The Microsoft Entra ID fixtures come from Microsoft's documentation (CC BY 4.0, code samples MIT) and its MIT-licensed SCIM reference code, and keep their annotations. Okta's and OneLogin's documentation carries no license, so their fixtures keep only the request shapes, the documented statuses, assertions written for this project, and the source; the vendors' wording, test names and documented response bodies are left out. Okta's two Runscope test files, which carry no license, are not transcribed here.
+Each fixture names its source in `source_url`. The Microsoft Entra ID fixtures, but for the captured one, come from Microsoft's documentation (CC BY 4.0, code samples MIT) and its MIT-licensed SCIM reference code, and keep their annotations. Okta's and OneLogin's documentation carries no license, so their fixtures keep only the request shapes, the documented statuses, assertions written for this project, and the source; the vendors' wording, test names and documented response bodies are left out. Okta's two Runscope test files, which carry no license, are not transcribed here.
 
 The notice that both licenses ask for: the Microsoft Entra ID fixtures are © Microsoft Corporation. They are changed: transcribed into the format above, with checks of this project beside them. What comes from the text of the documentation is under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/), without warranties. For the code samples and the reference code:
 
@@ -56,10 +60,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Microsoft Entra ID (24)
+## Microsoft Entra ID (25)
 
 | File | Sequence | Requests | Source |
 |---|---|---|---|
+| `microsoft-entra/captured-user-lifecycle.json` | A user created, changed, disabled, enabled, given a manager and rid of it | GET /Users, POST /Users, GET /Users, POST /Users, GET /Users/{{userId}}, GET /Users, six times PATCH /Users/{{userId}} | [captured](#captured-requests) on 2026-12-28 |
 | `microsoft-entra/group-create.json` | Create Group | POST /Groups | [vendor documentation](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#create-group) |
 | `microsoft-entra/group-delete.json` | Delete Group | DELETE /Groups/{{groupId}} | [vendor documentation](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#delete-group) |
 | `microsoft-entra/group-get-excluded-members.json` | Get Group and Get Group by displayName, both with excludedAttributes=members | GET /Groups/{{groupId}}, GET /Groups | [vendor documentation](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#get-group) |

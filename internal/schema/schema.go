@@ -254,6 +254,11 @@ func (o Options) Value(row *scim.Attribute, v any, path string) (any, error) {
 func (o Options) single(row *scim.Attribute, v any, path string) (any, error) {
 	switch row.Type {
 	case scim.Complex:
+		if named := o.Named(row, "", v); named != nil {
+			v = named
+		} else if v != nil {
+			return nil, nil
+		}
 		if !row.MultiValued && row.Sub("value") != nil && o.Quirks.Has(quirk.ValueForComplex) {
 			if list, isList := v.([]any); isList && len(list) == 1 {
 				v = list[0] // "manager": [{"value": "<id>"}]

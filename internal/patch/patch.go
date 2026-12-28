@@ -850,6 +850,7 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 	if kind == Remove && !selects {
 		value = nil // RFC 7644 gives remove no value; only a list of what to remove means something
 	}
+	value = a.o.schema().Named(row, p.Sub, value)
 	gone, sent := cleared(row, value), value
 	value, err := a.coerce(row, subRow, p, value)
 	if err != nil {
@@ -1132,7 +1133,7 @@ func (a *applier) coerce(row, subRow *scim.Attribute, p scim.Path, value any) (a
 		single := *row
 		single.MultiValued = false
 		if p.Where != nil {
-			o.Quirks &^= quirk.ValueForComplex // that is for one manager, not for one e-mail address of several
+			o.Quirks &^= quirk.ValueForComplex | quirk.EmptyReference // those are for one manager, not for one e-mail address or member of several
 		}
 		return o.Value(&single, value, p.AttrPath.String())
 	}

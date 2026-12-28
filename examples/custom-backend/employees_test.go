@@ -24,6 +24,7 @@ func TestContract(t *testing.T) {
 func TestClients(t *testing.T) {
 	skip := map[string]string{}
 	for _, name := range []string{
+		"microsoft-entra/captured-user-lifecycle.json",
 		"microsoft-entra/user-custom-extension-representation.json",
 		"microsoft-entra/user-patch-add-single-value.json",
 		"microsoft-entra/user-patch-multivalued-and-name.json",

@@ -1,10 +1,43 @@
 package schema
 
 import (
+	"maps"
 	"strings"
 
+	"github.com/marcelom97/scimgateway/v2/internal/quirk"
 	"github.com/marcelom97/scimgateway/v2/scim"
 )
+
+// Named returns the value of an attribute, or of its sub-attribute sub, with
+// null for an empty text where the attribute names one resource, as manager
+// does (see [quirk.EmptyReference]). Every other value is returned as it is.
+func (o Options) Named(row *scim.Attribute, sub string, v any) any {
+	if row == nil || row.MultiValued || row.Sub("$ref") == nil || !o.Quirks.Has(quirk.EmptyReference) {
+		return v
+	}
+	if sub != "" {
+		if v == "" && strings.EqualFold(sub, "value") {
+			return nil
+		}
+		return v
+	}
+	one := v
+	if list, isList := v.([]any); isList && len(list) == 1 {
+		one = list[0] // see [quirk.ValueForComplex]
+	}
+	if one == "" {
+		return nil
+	}
+	obj, _ := one.(map[string]any)
+	for key, value := range obj {
+		if value == "" && strings.EqualFold(key, "value") {
+			obj = maps.Clone(obj)
+			obj[key] = nil
+			return obj
+		}
+	}
+	return v
+}
 
 // MapReferences returns a request body in which every value that names a
 // resource has gone through f. Which values do is in the schema: those of a

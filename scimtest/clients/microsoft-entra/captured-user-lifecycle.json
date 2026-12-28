@@ -1,0 +1,508 @@
+{
+  "vendor": "microsoft-entra",
+  "name": "captured-user-lifecycle",
+  "title": "Captured from Entra ID: a user created, changed, disabled, enabled, given a manager and rid of it",
+  "source_url": "https://github.com/marcelom97/scimgateway/blob/main/scimtest/clients/INDEX.md#captured-requests",
+  "source_kind": "captured",
+  "retrieved": "2026-12-28",
+  "client_mode": "provisioning on demand, default attribute mappings, no aadOptscim062020 in the tenant URL",
+  "notes": [
+    "What Entra ID sent to a test server that runs this gateway, in this order. Names, addresses and ids are replaced; everything else is as it was received, but for the order of the names in an object, which the server's log does not keep.",
+    "Entra ID first asks for a user name that nobody has, a new UUID each time, to test the connection.",
+    "Attributes without a value in Entra ID are sent as null inside addresses, and left out elsewhere.",
+    "active is the text \"True\" or \"False\" in a PATCH, and a boolean in a POST.",
+    "The manager is plain text, in a request of its own. It is taken away with an empty text and not with remove, here because the manager was no longer assigned to the application."
+  ],
+  "steps": [
+    {
+      "name": "test the connection: a user name that nobody has",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "filter": "userName eq \"2f0c1b1e-6a53-4a39-9a55-0d6f3c1f7a10\""
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "equals",
+            "value": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "create the manager, a user with the required attributes only",
+      "request": {
+        "method": "POST",
+        "path": "/Users",
+        "body": {
+          "active": true,
+          "displayName": "Test Beta",
+          "externalId": "test.beta",
+          "meta": {
+            "resourceType": "User"
+          },
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User",
+            "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+          ],
+          "userName": "test.beta@example.com"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "assertions": [
+          {
+            "path": "active",
+            "op": "equals",
+            "value": true
+          },
+          {
+            "path": "externalId",
+            "op": "equals",
+            "value": "test.beta"
+          }
+        ]
+      },
+      "capture": {
+        "managerId": "id"
+      }
+    },
+    {
+      "name": "look for the user",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "filter": "userName eq \"test.alpha@example.com\""
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "equals",
+            "value": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "create the user",
+      "request": {
+        "method": "POST",
+        "path": "/Users",
+        "body": {
+          "active": true,
+          "addresses": [
+            {
+              "country": null,
+              "formatted": null,
+              "locality": "Exampletown",
+              "postalCode": "12345",
+              "primary": false,
+              "region": null,
+              "streetAddress": "1 Example Street",
+              "type": "work"
+            }
+          ],
+          "displayName": "Test Alpha",
+          "emails": [
+            {
+              "primary": true,
+              "type": "work",
+              "value": "test.alpha@example.com"
+            }
+          ],
+          "externalId": "test.alpha",
+          "meta": {
+            "resourceType": "User"
+          },
+          "name": {
+            "familyName": "Alpha",
+            "formatted": "Test Alpha",
+            "givenName": "Test"
+          },
+          "phoneNumbers": [
+            {
+              "primary": false,
+              "type": "mobile",
+              "value": "+1 2025550101"
+            },
+            {
+              "primary": true,
+              "type": "work",
+              "value": "+1 2025550100"
+            }
+          ],
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User",
+            "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+          ],
+          "title": "Tester",
+          "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+            "department": "Quality",
+            "employeeNumber": "T-001"
+          },
+          "userName": "test.alpha@example.com"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "assertions": [
+          {
+            "path": "userName",
+            "op": "equals",
+            "value": "test.alpha@example.com"
+          },
+          {
+            "path": "active",
+            "op": "equals",
+            "value": true
+          },
+          {
+            "path": "addresses[type eq \"work\"].locality",
+            "op": "equals",
+            "value": "Exampletown"
+          },
+          {
+            "path": "phoneNumbers[type eq \"mobile\"].value",
+            "op": "equals",
+            "value": "+1 2025550101"
+          },
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.employeeNumber",
+            "op": "equals",
+            "value": "T-001"
+          }
+        ]
+      },
+      "capture": {
+        "userId": "id"
+      }
+    },
+    {
+      "name": "read the user back",
+      "request": {
+        "method": "GET",
+        "path": "/Users/{{userId}}"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "externalId",
+            "op": "equals",
+            "value": "test.alpha"
+          }
+        ]
+      }
+    },
+    {
+      "name": "before a change of the user name: is the new one free?",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "filter": "userName eq \"test.renamed@example.com\""
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "equals",
+            "value": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "change seven attributes, one operation for each",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Replace",
+              "path": "displayName",
+              "value": "Test Alpha Renamed"
+            },
+            {
+              "op": "Replace",
+              "path": "emails[type eq \"work\"].value",
+              "value": "test.renamed@example.com"
+            },
+            {
+              "op": "Replace",
+              "path": "userName",
+              "value": "test.renamed@example.com"
+            },
+            {
+              "op": "Replace",
+              "path": "name.familyName",
+              "value": "Renamed"
+            },
+            {
+              "op": "Replace",
+              "path": "name.formatted",
+              "value": "Test Renamed"
+            },
+            {
+              "op": "Replace",
+              "path": "addresses[type eq \"work\"].locality",
+              "value": "Newtown"
+            },
+            {
+              "op": "Replace",
+              "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department",
+              "value": "Support"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "userName",
+            "op": "equals",
+            "value": "test.renamed@example.com"
+          },
+          {
+            "path": "name.familyName",
+            "op": "equals",
+            "value": "Renamed"
+          },
+          {
+            "path": "name.givenName",
+            "op": "equals",
+            "value": "Test"
+          },
+          {
+            "path": "emails[type eq \"work\"].value",
+            "op": "equals",
+            "value": "test.renamed@example.com"
+          },
+          {
+            "path": "addresses[type eq \"work\"].locality",
+            "op": "equals",
+            "value": "Newtown"
+          },
+          {
+            "path": "addresses[type eq \"work\"].postalCode",
+            "op": "equals",
+            "value": "12345"
+          },
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.department",
+            "op": "equals",
+            "value": "Support"
+          },
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.employeeNumber",
+            "op": "equals",
+            "value": "T-001"
+          }
+        ]
+      }
+    },
+    {
+      "name": "set the manager: plain text",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Add",
+              "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager",
+              "value": "{{managerId}}"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.manager.value",
+            "op": "equals",
+            "value": "{{managerId}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "disable: active is text",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Replace",
+              "path": "active",
+              "value": "False"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "active",
+            "op": "equals",
+            "value": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "enable again",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Replace",
+              "path": "active",
+              "value": "True"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "active",
+            "op": "equals",
+            "value": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "change one value of two multi-valued attributes",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Replace",
+              "path": "addresses[type eq \"work\"].streetAddress",
+              "value": "2 Example Street"
+            },
+            {
+              "op": "Replace",
+              "path": "phoneNumbers[type eq \"work\"].value",
+              "value": "+1 2025550102"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "addresses[type eq \"work\"].streetAddress",
+            "op": "equals",
+            "value": "2 Example Street"
+          },
+          {
+            "path": "addresses[type eq \"work\"].locality",
+            "op": "equals",
+            "value": "Newtown"
+          },
+          {
+            "path": "phoneNumbers[type eq \"work\"].value",
+            "op": "equals",
+            "value": "+1 2025550102"
+          },
+          {
+            "path": "phoneNumbers[type eq \"mobile\"].value",
+            "op": "equals",
+            "value": "+1 2025550101"
+          }
+        ]
+      }
+    },
+    {
+      "name": "take the manager away: an empty text",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "Replace",
+              "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager",
+              "value": ""
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.manager",
+            "op": "absentOrEmpty"
+          },
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.department",
+            "op": "equals",
+            "value": "Support"
+          }
+        ]
+      }
+    }
+  ]
+}
