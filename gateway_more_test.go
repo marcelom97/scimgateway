@@ -15,7 +15,6 @@ import (
 
 	scimgateway "github.com/marcelom97/scimgateway/v2"
 	"github.com/marcelom97/scimgateway/v2/auth"
-	"github.com/marcelom97/scimgateway/v2/internal/sqlish"
 	"github.com/marcelom97/scimgateway/v2/scim"
 	"github.com/marcelom97/scimgateway/v2/scim/inmem"
 	"github.com/marcelom97/scimgateway/v2/scimtest"
@@ -416,71 +415,6 @@ func TestSchemasListTheTypeValues(t *testing.T) {
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("the values of type:\n got %v\nwant %v", got, want)
-	}
-}
-
-// TestGroupWithoutMembers: a group without members says so with an empty
-// list, wherever the answer would hold its members, and nowhere else.
-func TestGroupWithoutMembers(t *testing.T) {
-	for name, backend := range map[string]scim.Backend{
-		"a group store":  scimtest.NewMemoryBackend().Backend(),
-		"a member store": sqlish.Open().For("acme"),
-	} {
-		t.Run(name, func(t *testing.T) {
-			gw := newGateway(t, nil)
-			if err := gw.Mount("hr", backend, auth.None()); err != nil {
-				t.Fatal(err)
-			}
-			has := func(what string, body map[string]any, want bool) {
-				t.Helper()
-				members, there := body["members"]
-				if list, isList := members.([]any); there != want || there && (!isList || len(list) != 0) {
-					t.Errorf("%s: members is %v (there: %v), want an empty list: %v", what, members, there, want)
-				}
-			}
-			created := call(gw, "POST", "/hr/Groups", `{"displayName":"g"}`)
-			id, _ := created.body["id"].(string)
-			has("POST", created.body, true)
-			has("GET", call(gw, "GET", "/hr/Groups/"+id, "").body, true)
-			has("GET attributes=members", call(gw, "GET", "/hr/Groups/"+id+"?attributes=members", "").body, true)
-			has("GET attributes=displayName", call(gw, "GET", "/hr/Groups/"+id+"?attributes=displayName", "").body, false)
-			has("GET excludedAttributes=members", call(gw, "GET", "/hr/Groups/"+id+"?excludedAttributes=members", "").body, false)
-			has("GET excludedAttributes=displayName", call(gw, "GET", "/hr/Groups/"+id+"?excludedAttributes=displayName", "").body, true)
-			first := func(query string) map[string]any {
-				return call(gw, "GET", "/hr/Groups"+query, "").body["Resources"].([]any)[0].(map[string]any)
-			}
-			has("list", first(""), true)
-			has("list excludedAttributes=members", first("?excludedAttributes=members"), false)
-			has("PUT", call(gw, "PUT", "/hr/Groups/"+id, `{"displayName":"g2"}`).body, true)
-			patch := func(op string) string {
-				return `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[` + op + `]}`
-			}
-			call(gw, "PATCH", "/hr/Groups/"+id, patch(`{"op":"add","path":"members","value":[{"value":"a"}]}`))
-			if list, _ := call(gw, "GET", "/hr/Groups/"+id, "").body["members"].([]any); len(list) != 1 {
-				t.Errorf("after an add: %v", list)
-			}
-			call(gw, "PATCH", "/hr/Groups/"+id, patch(`{"op":"remove","path":"members[value eq \"a\"]"}`))
-			has("after the last member is removed", call(gw, "GET", "/hr/Groups/"+id, "").body, true)
-			user := call(gw, "POST", "/hr/Users", `{"userName":"u"}`)
-			has("a user", user.body, false)
-		})
-	}
-	// A backend that does not keep members does not say that there are none
-	for name, change := range map[string]func(*scim.ResourceType){
-		"a type without members":     func(t *scim.ResourceType) { t.Remove("members") },
-		"members are shown if asked": func(t *scim.ResourceType) { t.Attr("members").Returned = scim.ReturnedRequest },
-	} {
-		groups := scim.GroupType()
-		change(groups)
-		backend := scimtest.NewMemoryBackend().Backend()
-		backend.GroupType = groups
-		gw := newGateway(t, nil)
-		if err := gw.Mount("hr", backend, auth.None()); err != nil {
-			t.Fatal(err)
-		}
-		if created := call(gw, "POST", "/hr/Groups", `{"displayName":"g"}`); created.Code != 201 || created.body["members"] != nil {
-			t.Errorf("%s: %d %s", name, created.Code, created.Body)
-		}
 	}
 }
 

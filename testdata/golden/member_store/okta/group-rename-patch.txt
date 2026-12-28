@@ -6,7 +6,6 @@ Location: https://scim.example.com/hr/Groups/{id-1}
 {
   "displayName": "Test SCIMv2",
   "id": "{id-1}",
-  "members": [],
   "meta": {
     "created": "{time}",
     "lastModified": "{time}",
@@ -31,7 +30,6 @@ Location: https://scim.example.com/hr/Groups/{id-2}
 {
   "displayName": "before the rename",
   "id": "{id-2}",
-  "members": [],
   "meta": {
     "created": "{time}",
     "lastModified": "{time}",
@@ -56,7 +54,6 @@ ETag: W/"2"
 {
   "displayName": "Test SCIMv2",
   "id": "{id-2}",
-  "members": [],
   "meta": {
     "created": "{time}",
     "lastModified": "{time}",

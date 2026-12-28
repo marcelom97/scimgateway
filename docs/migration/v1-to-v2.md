@@ -560,7 +560,6 @@ New since v1.4.1, each with an answer of its own. v1.4.2 also bounds the work of
 | An empty name, list or entry | Kept empty, or refused | *an empty object, array or null is no value* |
 | `schemas` in a response | What the client sent | *schemas says what the resource holds* |
 | *$ref of a member* | Absent | *a member has a $ref* |
-| *a group without members* | No `members` | `"members": []` |
 | A member without a value | Stored | 400 `invalidValue`: *a member needs a value* |
 | One member twice in a request | Stored twice | *a member is named once* |
 | Two values with `"primary": true` in a POST or a PUT | Both are primary | *of two primary values the last is primary* |

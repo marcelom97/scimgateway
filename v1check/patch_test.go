@@ -331,7 +331,6 @@ func TestPatchAsV1(t *testing.T) {
 		for _, name := range []string{"id", "meta", "schemas"} {
 			delete(body, name)
 		}
-		sameWithoutMembers(body)
 		for _, list := range body { // v1 has no $ref, and writes a flag that is false
 			values, _ := list.([]any)
 			for _, e := range values {

@@ -101,9 +101,6 @@ var probes = map[string]func(s *session) string{
 		r := s.do("GET", "/Groups"+filter(`displayName eq "engineering"`)+"&excludedAttributes=members", "")
 		return total(r) + has(first(r), "members")
 	},
-	"a group without members": func(s *session) string {
-		return "has a list" + has(s.do("POST", "/Groups", `{"displayName":"Empty"}`).body, "members")
-	},
 	"count=0": func(s *session) string {
 		r := s.do("GET", "/Users?count=0", "")
 		return total(r) + fmt.Sprint(" resources ", len(resources(r)))
@@ -125,7 +122,7 @@ var probes = map[string]func(s *session) string{
 	},
 	"Entra: remove a member with a value list": func(s *session) string {
 		r := s.do("PATCH", "/Groups/{group}", patchBody(`{"op":"Remove","path":"members","value":[{"value":"{user}"}]}`))
-		return fmt.Sprint(r.status/100, "xx") + fmt.Sprint(" ", len(list(s.do("GET", "/Groups/{group}", "").body, "members")))
+		return fmt.Sprint(r.status/100, "xx") + has(s.do("GET", "/Groups/{group}", "").body, "members")
 	},
 	"Entra: a string manager": func(s *session) string {
 		return status(s.do("PATCH", "/Users/{user}", patchBody(`{"op":"Add","path":"`+enterprise+`:manager","value":"26118915"}`)))
@@ -282,20 +279,6 @@ var probes = map[string]func(s *session) string{
 	"the Group schema lists display": func(s *session) string {
 		return "listed" + has(first(s.do("GET", "/Schemas/urn:ietf:params:scim:schemas:core:2.0:Group", "")), "")
 	},
-}
-
-// sameWithoutMembers takes the empty list of members away that v2 answers
-// for a group without any: "a group without members" in differences. The
-// comparisons of bodies and patches are about everything else.
-func sameWithoutMembers(body map[string]any) {
-	if list, isList := body["members"].([]any); isList && len(list) == 0 {
-		delete(body, "members")
-	}
-}
-
-func list(body map[string]any, name string) []any {
-	values, _ := body[name].([]any)
-	return values
 }
 
 func status(r response) string { return fmt.Sprint(r.status) }

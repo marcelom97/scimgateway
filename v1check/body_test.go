@@ -154,7 +154,6 @@ func TestBodiesAsV1(t *testing.T) {
 			}
 			delete(got.body, "id")
 			delete(got.body, "meta")
-			sameWithoutMembers(got.body)
 			return outcome{got.status, got.body}
 		}
 		old, _ := v1Gateway(t)
