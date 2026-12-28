@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -374,5 +376,44 @@ func TestManagerNameThroughWrites(t *testing.T) {
 		if manager, _ := json.Marshal(extension.Manager); got.Code != 200 || string(manager) != c.want {
 			t.Errorf("%s: %d, stored manager %s, want %s", name, got.Code, manager, c.want)
 		}
+	}
+}
+
+// TestSchemasListTheTypeValues: /Schemas names the values of "type" that RFC
+// 7643 section 8.7.1 names. Microsoft's SCIM Validator builds its requests
+// from them, and v2.0.0-beta.1 had lost them.
+func TestSchemasListTheTypeValues(t *testing.T) {
+	gw := newGateway(t, nil)
+	if err := gw.Mount("hr", scimtest.NewMemoryBackend().Backend(), auth.None()); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		scim.SchemaUser + " emails":           "work home other",
+		scim.SchemaUser + " phoneNumbers":     "work home mobile fax pager other",
+		scim.SchemaUser + " ims":              "aim gtalk icq xmpp msn skype qq yahoo",
+		scim.SchemaUser + " photos":           "photo thumbnail",
+		scim.SchemaUser + " addresses":        "work home other",
+		scim.SchemaUser + " groups":           "direct indirect",
+		scim.SchemaGroup + " members":         "User Group",
+		scim.SchemaUser + " roles":            "",
+		scim.SchemaUser + " entitlements":     "",
+		scim.SchemaUser + " x509Certificates": "",
+	}
+	got := map[string]string{}
+	for _, s := range call(gw, "GET", "/hr/Schemas", "").body["Resources"].([]any) {
+		schema := s.(map[string]any)
+		for _, a := range schema["attributes"].([]any) {
+			attribute := a.(map[string]any)
+			subs, _ := attribute["subAttributes"].([]any)
+			for _, x := range subs {
+				if row := x.(map[string]any); row["name"] == "type" {
+					values, _ := row["canonicalValues"].([]any)
+					got[fmt.Sprint(schema["id"], " ", attribute["name"])] = strings.Trim(fmt.Sprint(values), "[]")
+				}
+			}
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("the values of type:\n got %v\nwant %v", got, want)
 	}
 }

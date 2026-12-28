@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+* **`/Schemas` names the values of `type` again,** such as `work` and `home` for an e-mail address, as RFC 7643 section 8.7.1 and v1 have them. v2.0.0-beta.1 had lost them. Microsoft's SCIM Validator builds its requests from them.
+
 ## [v2.0.0-beta.1] - 2026-12-27
 
 v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to connect a backend. The [migration guide](https://github.com/marcelom97/scimgateway/blob/main/docs/migration/v1-to-v2.md) has every step, and what changes for a client.

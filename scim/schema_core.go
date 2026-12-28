@@ -28,13 +28,15 @@ func writeOnlyNever(a *Attribute) {
 }
 func sub(attrs ...*Attribute) mod { return func(a *Attribute) { a.SubAttributes = attrs } }
 func refs(types ...string) mod    { return func(a *Attribute) { a.ReferenceTypes = types } }
+func values(of ...string) mod     { return func(a *Attribute) { a.CanonicalValues = of } }
 
-// valued is the sub-attribute list of a simple multi-valued attribute
-func valued(valueType AttrType, valueMods ...mod) mod {
+// valued is the sub-attribute list of a simple multi-valued attribute.
+// types are the values of type that RFC 7643 section 8.7.1 names, if any.
+func valued(types mod, valueType AttrType, valueMods ...mod) mod {
 	return sub(
 		attr("value", valueType, valueMods...),
 		attr("display", String),
-		attr("type", String),
+		attr("type", String, types),
 		attr("primary", Boolean),
 	)
 }
@@ -72,24 +74,24 @@ var userSchema = &Schema{
 		attr("timezone", String),
 		attr("active", Boolean, func(a *Attribute) { a.Default = true }),
 		attr("password", String, exact, writeOnlyNever),
-		attr("emails", Complex, multi, valued(String)),
-		attr("phoneNumbers", Complex, multi, valued(String)),
-		attr("ims", Complex, multi, valued(String)),
-		attr("photos", Complex, multi, valued(Reference, exact, refs("external"))),
+		attr("emails", Complex, multi, valued(values("work", "home", "other"), String)),
+		attr("phoneNumbers", Complex, multi, valued(values("work", "home", "mobile", "fax", "pager", "other"), String)),
+		attr("ims", Complex, multi, valued(values("aim", "gtalk", "icq", "xmpp", "msn", "skype", "qq", "yahoo"), String)),
+		attr("photos", Complex, multi, valued(values("photo", "thumbnail"), Reference, exact, refs("external"))),
 		attr("addresses", Complex, multi, sub(
 			attr("formatted", String), attr("streetAddress", String), attr("locality", String),
 			attr("region", String), attr("postalCode", String), attr("country", String),
-			attr("type", String), attr("primary", Boolean),
+			attr("type", String, values("work", "home", "other")), attr("primary", Boolean),
 		)),
 		attr("groups", Complex, multi, readOnly, sub(
 			attr("value", String, exact, readOnly),
 			attr("$ref", Reference, exact, readOnly, refs("Group")),
 			attr("display", String, readOnly),
-			attr("type", String, readOnly),
+			attr("type", String, readOnly, values("direct", "indirect")),
 		)),
-		attr("entitlements", Complex, multi, valued(String)),
-		attr("roles", Complex, multi, valued(String)),
-		attr("x509Certificates", Complex, multi, valued(Binary, exact)),
+		attr("entitlements", Complex, multi, valued(values(), String)),
+		attr("roles", Complex, multi, valued(values(), String)),
+		attr("x509Certificates", Complex, multi, valued(values(), Binary, exact)),
 	},
 }
 
@@ -116,7 +118,7 @@ var groupSchema = &Schema{
 		attr("members", Complex, multi, sub(
 			attr("value", String, exact, immutable),
 			attr("$ref", Reference, exact, immutable, refs("User", "Group")),
-			attr("type", String, immutable),
+			attr("type", String, immutable, values("User", "Group")),
 			attr("display", String),
 		)),
 	},

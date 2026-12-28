@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -259,6 +260,22 @@ var probes = map[string]func(s *session) string{
 	},
 	"HEAD of a user":             func(s *session) string { return status(s.do("HEAD", "/Users/{user}", "")) },
 	"filter on a discovery list": func(s *session) string { return status(s.do("GET", "/Schemas"+filter(`name eq "User"`), "")) },
+	"the values of type in /Schemas": func(s *session) string {
+		var found []string
+		for _, id := range []string{"User", "Group"} {
+			attributes, _ := s.do("GET", "/Schemas/urn:ietf:params:scim:schemas:core:2.0:"+id, "").body["attributes"].([]any)
+			for _, a := range attributes {
+				subs, _ := a.(map[string]any)["subAttributes"].([]any)
+				for _, sub := range subs {
+					if row := sub.(map[string]any); row["canonicalValues"] != nil {
+						found = append(found, fmt.Sprint(a.(map[string]any)["name"], ".", row["name"], row["canonicalValues"]))
+					}
+				}
+			}
+		}
+		slices.Sort(found)
+		return fmt.Sprint(len(found), found)
+	},
 	"the Group schema lists display": func(s *session) string {
 		return "listed" + has(first(s.do("GET", "/Schemas/urn:ietf:params:scim:schemas:core:2.0:Group", "")), "")
 	},

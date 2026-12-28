@@ -235,6 +235,11 @@ Content-Type: application/scim+json
               "uniqueness": "none"
             },
             {
+              "canonicalValues": [
+                "work",
+                "home",
+                "other"
+              ],
               "caseExact": false,
               "description": "",
               "multiValued": false,
@@ -288,6 +293,14 @@ Content-Type: application/scim+json
               "uniqueness": "none"
             },
             {
+              "canonicalValues": [
+                "work",
+                "home",
+                "mobile",
+                "fax",
+                "pager",
+                "other"
+              ],
               "caseExact": false,
               "description": "",
               "multiValued": false,
@@ -341,6 +354,16 @@ Content-Type: application/scim+json
               "uniqueness": "none"
             },
             {
+              "canonicalValues": [
+                "aim",
+                "gtalk",
+                "icq",
+                "xmpp",
+                "msn",
+                "skype",
+                "qq",
+                "yahoo"
+              ],
               "caseExact": false,
               "description": "",
               "multiValued": false,
@@ -397,6 +420,10 @@ Content-Type: application/scim+json
               "uniqueness": "none"
             },
             {
+              "canonicalValues": [
+                "photo",
+                "thumbnail"
+              ],
               "caseExact": false,
               "description": "",
               "multiValued": false,
@@ -494,6 +521,11 @@ Content-Type: application/scim+json
               "uniqueness": "none"
             },
             {
+              "canonicalValues": [
+                "work",
+                "home",
+                "other"
+              ],
               "caseExact": false,
               "description": "",
               "multiValued": false,
@@ -561,6 +593,10 @@ Content-Type: application/scim+json
               "uniqueness": "none"
             },
             {
+              "canonicalValues": [
+                "direct",
+                "indirect"
+              ],
               "caseExact": false,
               "description": "",
               "multiValued": false,
@@ -909,6 +945,10 @@ Content-Type: application/scim+json
               "uniqueness": "none"
             },
             {
+              "canonicalValues": [
+                "User",
+                "Group"
+              ],
               "caseExact": false,
               "description": "",
               "multiValued": false,
