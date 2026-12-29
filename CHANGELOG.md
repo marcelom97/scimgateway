@@ -24,6 +24,7 @@ A review of what changed during the beta found cases that the fixes for Entra ID
 * **A `PATCH` that removes all of an immutable attribute is refused,** with 400 and `mutability`: a list, or the last part of an object. For a single value it was already. The answer was 200, and nothing had changed. Only backends that declare such an attribute see this.
 * **`null` for a stored immutable part is refused** in an `add` to entries that a filter selects, and in an object that is a single value. An `add` to `members[value eq "7"]` with `{"$ref": null}` took the `$ref` away. A `replace` of a whole entry still may: it is another entry then.
 * **A request leaves the read-only parts of lists it does not touch alone.** A backend that makes a part of a list read-only, say `emails.display`, could be handed the part of another entry with the same `value`, or none for an entry without a `value`.
+* **The text of a filter keeps a large number.** `4611686018427387904.5` is rounded to a whole number when it is read, and `Filter.String` then cut its last digits, which is another number. Only backends that use this text see it. The gateway does not.
 
 ### Tested with
 Each on PostgreSQL and on SQLite, during the beta.

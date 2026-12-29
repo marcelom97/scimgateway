@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"reflect"
 	"strings"
@@ -45,6 +46,9 @@ func FuzzFilter(f *testing.F) {
 	f.Add(`(userName pr or title pr) and active pr`)
 	f.Add("title co \"\xd2\"")
 	f.Add(`title eq 0e0`)
+	f.Add(`d gt 1E-1105`)
+	f.Add(`d gt 1.00000000000000000001 or emails[d lt -1e-400]`)
+	f.Add(`not (d gt 4611686018427387904.5)`)
 	f.Add(`password eq "s3cret-pass"`)
 	f.Add(`not (urn:ietf:params:scim:schemas:core:2.0:User:PassWord sw "s")`)
 	f.Add(`urn:example:params:scim:schemas:2.0:Badge:colours eq "red"`)
@@ -73,7 +77,7 @@ func FuzzFilter(f *testing.F) {
 		if err != nil {
 			t.Fatalf("%q is written %q, which does not parse: %v", text, canonical, err)
 		}
-		if !reflect.DeepEqual(again, filter) {
+		if !reflect.DeepEqual(again, whole(filter)) {
 			t.Fatalf("%q is written %q, which means something else: %q", text, canonical, again)
 		}
 		match := func(f scim.Filter, u *scim.User) bool {
@@ -94,6 +98,31 @@ func FuzzFilter(f *testing.F) {
 			t.Errorf("%q tells passwords apart", text)
 		}
 	})
+}
+
+// whole returns the filter as its text gives it back: a float64 that is a
+// whole number is an int64 then, see scim.Filter
+func whole(f scim.Filter) scim.Filter {
+	switch x := f.(type) {
+	case scim.And:
+		return scim.And{Left: whole(x.Left), Right: whole(x.Right)}
+	case scim.Or:
+		return scim.Or{Left: whole(x.Left), Right: whole(x.Right)}
+	case scim.Not:
+		return scim.Not{Term: whole(x.Term)}
+	case scim.Compare:
+		if n, ok := x.Value.(float64); ok && n == math.Trunc(n) && -1<<63 <= n && n < 1<<63 {
+			x.Value = int64(n)
+		}
+		return x
+	case scim.ValuePath:
+		x.Where = whole(x.Where)
+		if x.Then != nil {
+			x.Then = whole(x.Then)
+		}
+		return x
+	}
+	return f
 }
 
 // reads calls visit with every attribute a filter names

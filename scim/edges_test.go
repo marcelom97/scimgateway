@@ -93,3 +93,26 @@ func TestTheCoreSchemaIsNoAttribute(t *testing.T) {
 		t.Errorf("a PATCH may name the core schema: %v", err)
 	}
 }
+
+// A number that is rounded when it is read keeps the rounded value in the text
+// of its filter
+func TestTheTextOfAFilterKeepsItsNumber(t *testing.T) {
+	for text, want := range map[string]string{
+		"4611686018427387904.5":  "4611686018427387904",
+		"-4611686018427387904.5": "-4611686018427387904",
+		"1.00000000000000000001": "1",
+		"1e-400":                 "0",
+		"-1e-400":                "0",
+		"0.5":                    "0.5",
+		"9223372036854775807.5":  "9223372036854776000", // no int64: a float again, and the same one
+		"1e300":                  "1e+300",
+	} {
+		f, err := scim.ParseFilter("d gt "+text, scim.ParseOptions{})
+		if err != nil {
+			t.Fatalf("%s: %v", text, err)
+		}
+		if got := f.String(); got != "d gt "+want {
+			t.Errorf("%s is written %q, want %q", text, got, "d gt "+want)
+		}
+	}
+}

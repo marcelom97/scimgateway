@@ -181,6 +181,9 @@ func format(f Filter, inner bool) string {
 	case Not:
 		return "not (" + format(x.Term, inner) + ")"
 	case Compare:
+		if f, ok := x.Value.(float64); ok && f == math.Trunc(f) && -1<<63 <= f && f < 1<<63 {
+			x.Value = int64(f) // with all its digits: those of a float are cut, and would be read as another integer
+		}
 		value, _ := json.Marshal(x.Value)
 		return path(x.Path) + " " + x.Op.String() + " " + string(value)
 	case Present:
