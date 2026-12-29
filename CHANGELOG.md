@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.0.0-beta.4] - 2026-12-29
+
 What the first requests from a real Okta organization showed.
 
 ### Fixed
@@ -60,6 +62,7 @@ v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to co
 * A PUT that does not mention `active` leaves a user enabled or disabled as they were. In v1 it took the attribute away.
 * An empty string is no value: `title eq ""` finds nobody, as `title pr` never found them.
 
+[v2.0.0-beta.4]: https://github.com/marcelom97/scimgateway/releases/tag/v2.0.0-beta.4
 [v2.0.0-beta.3]: https://github.com/marcelom97/scimgateway/releases/tag/v2.0.0-beta.3
 [v2.0.0-beta.2]: https://github.com/marcelom97/scimgateway/releases/tag/v2.0.0-beta.2
 [v2.0.0-beta.1]: https://github.com/marcelom97/scimgateway/releases/tag/v2.0.0-beta.1
