@@ -153,6 +153,92 @@ func TestAnImmutablePartStays(t *testing.T) {
 	}
 }
 
+// What a request does not touch stays as it is stored, also the read-only parts
+// in a list that has two entries with one value, or entries without a value.
+func TestAPatchLeavesOtherListsAlone(t *testing.T) {
+	typ := scim.UserType()
+	for _, sub := range typ.Attr("emails").SubAttributes {
+		if sub.Name == "display" {
+			sub.Mutability = scim.ReadOnly
+		}
+	}
+	hides(&scim.Attribute{Name: "note"}, &scim.Attribute{Name: "devices", Type: scim.Complex, MultiValued: true, SubAttributes: []*scim.Attribute{
+		{Name: "value"}, {Name: "label"}, {Name: "serial", Mutability: scim.ReadOnly},
+	}})(typ)
+	const urn = "urn:acme:params:scim:schemas:extension:x:2.0:User"
+	backend := scimtest.NewMemoryBackend(typ).Backend()
+	stored, err := backend.Users.Create(t.Context(), &scim.User{
+		UserName:   "ann",
+		Emails:     []scim.Email{{Value: "a@b.c", Type: "work", Display: "D1"}, {Value: "a@b.c", Type: "home", Display: "D2"}},
+		Extensions: map[string]json.RawMessage{urn: json.RawMessage(`{"note":"n","devices":[{"value":"1","serial":"S1"},{"label":"L","serial":"S2"}]}`)},
+	}, scim.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw := openGateway(t, backend, scimgateway.Limits{})
+	for _, op := range []string{`{"op":"replace","path":"title","value":"x"}`, `{"op":"replace","path":"` + urn + `:note","value":"m"}`} {
+		r := call(gw, "PATCH", "/hr/Users/"+stored.ID, patchHead+op+`]}`)
+		after, err := backend.Users.Get(t.Context(), stored.ID, scim.GetOptions{})
+		if err != nil || r.Code != 200 {
+			t.Fatalf("%s: %d %s, %v", op, r.Code, r.Body, err)
+		}
+		if fmt.Sprint(after.Emails) != fmt.Sprint(stored.Emails) {
+			t.Errorf("%s: the e-mail addresses are %v, and were %v", op, after.Emails, stored.Emails)
+		}
+		var x struct {
+			Devices []map[string]string `json:"devices"`
+		}
+		if err := json.Unmarshal(after.Extensions[urn], &x); err != nil || fmt.Sprint(x.Devices) != "[map[serial:S1 value:1] map[label:L serial:S2]]" {
+			t.Errorf("%s: the devices are %v (%v)", op, x.Devices, err)
+		}
+	}
+}
+
+// A reference in an extension of the backend's own, with a part beside the id
+// that a client may write, and a list of such references.
+func TestAReferenceWithMoreThanItsID(t *testing.T) {
+	const urn = "urn:acme:params:scim:schemas:extension:x:2.0:User"
+	parts := func() []*scim.Attribute {
+		return []*scim.Attribute{{Name: "value"}, {Name: "$ref", Type: scim.Reference}, {Name: "displayName"}}
+	}
+	typ := scim.UserType()
+	hides(&scim.Attribute{Name: "boss", Type: scim.Complex, SubAttributes: parts()},
+		&scim.Attribute{Name: "owners", Type: scim.Complex, MultiValued: true, SubAttributes: parts()})(typ)
+	gw := openGateway(t, scimtest.NewMemoryBackend(typ).Backend(), scimgateway.Limits{})
+	for i, c := range []struct{ stored, op, want string }{
+		{`"boss":{"displayName":"Jane"}`, `{"op":"remove","path":"` + urn + `:boss.value"}`, `map[boss:map[displayName:Jane]]`},
+		{`"boss":{"displayName":"Jane"}`, `{"op":"replace","path":"` + urn + `:boss.value","value":""}`, `map[boss:map[displayName:Jane]]`},
+		{`"boss":{"value":"1","displayName":"Jane"}`, `{"op":"remove","path":"` + urn + `:boss.value"}`, `<nil>`},
+		{`"boss":{"value":"1"}`, `{"op":"replace","path":"` + urn + `:boss","value":{"value":null,"displayName":"Jane"}}`, `map[boss:map[displayName:Jane]]`},
+		{`"boss":{"value":"1"}`, `{"op":"replace","path":"` + urn + `:boss","value":{"value":null,"displayName":""}}`, `<nil>`},
+		{`"owners":[{"value":"1"},{"value":"2"}]`, `{"op":"remove","path":"` + urn + `:owners[value eq \"1\"].value"}`, `map[owners:[map[value:2]]]`},
+		{`"owners":[{"value":"1"}]`, `{"op":"remove","path":"` + urn + `:owners[value eq \"1\"].value"}`, `<nil>`},
+	} {
+		at := "/hr/Users/" + call(gw, "POST", "/hr/Users", fmt.Sprintf(`{"userName":"u%d","%s":{%s}}`, i, urn, c.stored)).body["id"].(string)
+		r := call(gw, "PATCH", at, patchHead+c.op+`]}`)
+		if got := fmt.Sprint(call(gw, "GET", at, "").body[urn]); r.Code != 200 || got != c.want {
+			t.Errorf("%s, then %s: %d %s, want %s", c.stored, c.op, r.Code, got, c.want)
+		}
+	}
+	// The same in an extension that nobody registered
+	at := "/hr/Users/" + call(gw, "POST", "/hr/Users", `{"userName":"x","urn:x:y":{"doors":[{"n":"1"},{"n":"2"}]}}`).body["id"].(string)
+	if r := call(gw, "PATCH", at, patchHead+`{"op":"remove","path":"urn:x:y:doors[n eq \"1\"].n"}]}`); r.Code != 200 || fmt.Sprint(r.body["urn:x:y"]) != "map[doors:[map[n:2]]]" {
+		t.Errorf("an emptied entry nobody describes: %d %s", r.Code, r.Body)
+	}
+	// One spelling wins, whatever the order Go walks a map in: the schema's own,
+	// and otherwise the first in the order of the text
+	for i := range 40 {
+		for manager, want := range map[string]string{
+			`{"value":"m1","Value":""}`: "map[manager:map[value:m1]]", `{"VALUE":"m1","Value":""}`: "map[manager:map[value:m1]]", `{"value":"","Value":"m1"}`: "<nil>",
+		} {
+			r := call(gw, "POST", "/hr/Users", fmt.Sprintf(`{"userName":"m%d%d","%s":{"manager":%s}}`, i, len(want)+strings.Count(manager, "V"), scim.SchemaEnterpriseUser, manager))
+			if got := fmt.Sprint(r.body[scim.SchemaEnterpriseUser]); r.Code != 201 || got != want {
+				t.Fatalf("manager %s: %d %s, want %s", manager, r.Code, got, want)
+			}
+		}
+	}
+}
+
 // A PATCH that takes all of an immutable attribute away is refused, whether it
 // is a list or loses its last part. The answer was 200, and nothing happened.
 func TestAPatchDoesNotRemoveWhatIsImmutable(t *testing.T) {

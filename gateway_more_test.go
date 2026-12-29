@@ -413,6 +413,7 @@ func TestAManagerGoesAsAWhole(t *testing.T) {
 		`{"op":"add","path":"` + at + `","value":{"value":"","$ref":""}}`:               `null`,
 		`{"op":"replace","path":"` + at + `","value":{"value":null}}`:                   `null`,
 		`{"op":"replace","value":{"` + scim.SchemaEnterpriseUser + `":{"manager":""}}}`: `null`,
+		`{"op":"replace","path":"` + at + `","value":{"value":null,"displayName":"J"}}`: `null`,          // a client cannot write the name
 		`{"op":"replace","path":"` + at + `","value":{"value":null,"$ref":"r2"}}`:       `{"$ref":"r2"}`, // it names somebody
 		`{"op":"remove","path":"` + at + `.$ref"}`:                                      `{"value":"m1"}`,
 		`{"op":"replace","path":"` + at + `.value","value":"m2"}`:                       `{"$ref":"r1","value":"m2"}`,
@@ -624,6 +625,8 @@ func TestAMemberWithoutAnIDIsRefused(t *testing.T) {
 		`{"op":"replace","path":"members[value eq \"a\"]","value":""}`,
 		`{"op":"replace","path":"members[value eq \"a\"]","value":{"value":""}}`,
 		`{"op":"replace","path":"members[value eq \"a\"].value","value":""}`,
+		`{"op":"remove","path":"members[value eq \"a\"].value"}`,
+		`{"op":"remove","path":"urn:ietf:params:scim:schemas:core:2.0:Group:members[value eq \"a\"].value"}`,
 	} {
 		got := call(gw, "PATCH", "/hr/Groups/"+group.ID, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[`+op+`]}`)
 		if after := call(gw, "GET", "/hr/Groups/"+group.ID, ""); got.Code != 400 || !strings.Contains(after.Body.String(), `"value":"a"`) {

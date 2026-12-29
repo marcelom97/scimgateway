@@ -88,7 +88,7 @@ var bodyRules = map[string]func(body string, v1, v2 outcome) bool{
 	"an entry whose texts are all empty is none": func(_ string, v1, v2 outcome) bool {
 		return v1.ok() && v2.ok() && saysNothing(v1.body, v2.body)
 	},
-	// What Entra ID sends for a manager that was cleared
+	// What Entra ID and Okta may send for a manager that was cleared
 	"a manager without an id is none": func(_ string, v1, v2 outcome) bool {
 		sent, _ := v1.body[enterprise].(map[string]any)
 		one, isObject := sent["manager"].(map[string]any)

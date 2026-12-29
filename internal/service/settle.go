@@ -124,6 +124,7 @@ func keep(rows []*scim.Attribute, stored, next map[string]any, prefix string) er
 			}
 			next[a.Name] = was
 		case !sentIt && a.MultiValued:
+		case doc.Equal(was, value): // the request did not touch it
 		case a.Type == scim.Complex && kept(a.SubAttributes):
 			if !sentIt { // what is the server's in it stays, as it does when the object is sent without it
 				value = map[string]any{}

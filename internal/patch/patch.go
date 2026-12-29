@@ -851,9 +851,6 @@ func (a *applier) at(kind Kind, p scim.Path, value any) (failed error) {
 		value = nil // RFC 7644 gives remove no value; only a list of what to remove means something
 	}
 	value = a.o.schema().Named(row, p.Sub, value)
-	if value == nil && a.o.schema().IsID(row, p.Sub) && p.SubAttr.Mutability != scim.Immutable {
-		p.Sub, p.SubAttr, subRow, whole = "", scim.AttrInfo{}, nil, p.Where == nil // the $ref goes with the id
-	}
 	if whole {
 		value = a.o.schema().Entries(row, value)
 	}
@@ -964,10 +961,13 @@ func (a *applier) at(kind Kind, p scim.Path, value any) (failed error) {
 		if err := fixed(obj[p.Sub]); err != nil {
 			return err
 		}
-		if kind == Remove || value == nil {
-			delete(obj, p.Sub)
-		} else {
+		switch {
+		case kind != Remove && value != nil:
 			obj[p.Sub] = doc.Compact(value)
+		case obj[p.Sub] != nil && a.o.schema().IsID(row, p.Sub):
+			clear(obj) // a $ref to the one that is gone goes too
+		default:
+			delete(obj, p.Sub)
 		}
 		set(obj)
 
@@ -1064,7 +1064,7 @@ func (a *applier) at(kind Kind, p scim.Path, value any) (failed error) {
 					obj[p.Sub] = doc.Compact(value)
 				}
 			}
-			if a.o.schema().Blank(row, list[i]) { // a PUT of what is stored would take it away
+			if doc.Empty(list[i]) || a.o.schema().Blank(row, list[i]) { // a PUT of what is stored would take it away
 				list[i], emptied = nil, true
 			}
 			if kind != Remove && isPrimary(list[i]) {

@@ -15,10 +15,11 @@ The first release candidate of v2.0.0. From here on only mistakes are fixed, and
 A review of what changed during the beta found cases that the fixes for Entra ID and Okta had left out.
 
 * **A manager goes as a whole.** A request that took the id away and left a `$ref`, such as `"manager": {"value": "", "$ref": ""}` or a `PATCH` of `manager.value`, left a manager with an empty id for the backend.
-* **A `PATCH` that takes the last thing out of an entry of a list takes the entry away.** `remove` on `phoneNumbers[value eq "1"].value` left a phone number that is none.
-* **A `replace` with a list of nothing clears the attribute,** as `[]` and a `PUT` do: `[{"value": null}]`, or an empty entry with a name in it that no schema describes. The answer was 200, and nothing had changed.
+* **A `PATCH` that takes the last thing out of an entry of a list takes the entry away.** `remove` on `phoneNumbers[value eq "1"].value` left a phone number that is none. A member of a group is still not removed like this: the request is refused.
+* **A `replace` of phone numbers, addresses and the like with a list of nothing clears them,** as `[]` and a `PUT` do: `[{"value": null}]`, or an empty entry with a name in it that no schema describes. The answer was 200, and nothing had changed.
 * **A `PATCH` refuses an empty text for `primary` again,** and for a date or a number in a list, as a `PUT` does. v2.0.0-beta.4 took it for an empty entry.
 * **A `PATCH` that removes all of an immutable list is refused,** with 400 and `mutability`, as it is for a single value. So is one that takes away the last part of an immutable object. The answer was 200, and nothing had changed. Only backends that declare such an attribute see this.
+* **A request leaves the read-only parts of lists it does not touch alone.** A backend that makes a part of a list read-only, say `emails.display`, could be handed the part of another entry with the same `value`, or none for an entry without a `value`.
 
 ### Tested with
 Each on PostgreSQL and on SQLite, during the beta.

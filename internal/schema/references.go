@@ -1,8 +1,11 @@
 package schema
 
 import (
+	"maps"
+	"slices"
 	"strings"
 
+	"github.com/marcelom97/scimgateway/v2/internal/doc"
 	"github.com/marcelom97/scimgateway/v2/internal/quirk"
 	"github.com/marcelom97/scimgateway/v2/scim"
 )
@@ -30,25 +33,28 @@ func (o Options) Named(row *scim.Attribute, sub string, v any) any {
 		return nil
 	}
 	obj, _ := one.(map[string]any)
-	id, sent, ref := any(nil), false, any(nil)
-	for key, value := range obj {
-		switch {
+	id, sent, more := any(nil), false, false
+	for _, key := range slices.Sorted(maps.Keys(obj)) { // of two spellings the same one wins as in put
+		switch sub := row.Sub(key); {
+		case sub == nil || sub.Mutability == scim.ReadOnly:
 		case strings.EqualFold(key, "value"):
-			id, sent = value, true
-		case strings.EqualFold(key, "$ref"):
-			ref = value
+			if !sent || key == sub.Name {
+				id, sent = obj[key], true
+			}
+		case !doc.Empty(obj[key]) && obj[key] != "":
+			more = true
 		}
 	}
-	// null beside a $ref that names somebody is a client that writes out what
-	// it does not know
-	if sent && (id == "" || id == nil && (ref == nil || ref == "")) {
+	// null beside something else, such as a $ref, is a client that writes out
+	// what it does not know
+	if sent && (id == "" || id == nil && !more) {
 		return nil
 	}
 	return v
 }
 
 // IsID reports whether sub is the id in an attribute that names one resource,
-// such as manager.value. Without it nothing is left of the attribute.
+// such as manager.value. When it goes, so does what stands beside it.
 func (o Options) IsID(row *scim.Attribute, sub string) bool {
 	return o.namesOne(row) && strings.EqualFold(sub, "value")
 }
