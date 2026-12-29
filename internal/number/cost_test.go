@@ -66,7 +66,7 @@ func TestLongAndTinyNumbers(t *testing.T) {
 		if got != want && got != math.Nextafter(want, math.Inf(1)) && got != math.Nextafter(want, math.Inf(-1)) {
 			t.Fatalf("%s: %g, want %g", text, got, want)
 		}
-		if len(digits) < 19 && math.Abs(want) > 1e-300 && got != want {
+		if len(digits) < 19 && got != want {
 			t.Fatalf("%s: %g, want exactly %g", text, got, want)
 		}
 		if more := parse(strings.Replace(text, "e", "000e", 1)); more != got {

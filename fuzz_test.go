@@ -47,6 +47,7 @@ func FuzzFilter(f *testing.F) {
 	f.Add("title co \"\xd2\"")
 	f.Add(`title eq 0e0`)
 	f.Add(`d gt 1E-1105`)
+	f.Add(`d gt 33e-309 or d gt 615125313e-316`)
 	f.Add(`d gt 1.00000000000000000001 or emails[d lt -1e-400]`)
 	f.Add(`not (d gt 4611686018427387904.5)`)
 	f.Add(`password eq "s3cret-pass"`)

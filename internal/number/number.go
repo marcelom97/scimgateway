@@ -37,7 +37,7 @@ func Parse(text string) (any, bool) {
 // compares a stored one again and again. Digits after the 19th are cut off,
 // which keeps the order of all numbers.
 func float(text string) (float64, bool) {
-	const digits, smallest = 19, -307 // of what ParseFloat reads fast: 0.1e-306 and up
+	const digits = 19 // that ParseFloat reads fast
 	mantissa, power, exponential := strings.Cut(strings.ToLower(text), "e")
 	sign := ""
 	if mantissa != "" && (mantissa[0] == '-' || mantissa[0] == '+') {
@@ -49,16 +49,12 @@ func float(text string) (float64, bool) {
 	exponent, err := strconv.Atoi(power)
 	exponent += len(whole) - (len(all) - len(significant)) // of 0.significant
 	if exponential && err != nil || strings.Trim(significant, "0123456789") != "" ||
-		len(significant) <= digits && exponent > smallest || significant == "" || exponent < -400 || exponent > 400 {
+		len(significant) <= digits || significant == "" || exponent < -400 || exponent > 400 {
 		f, err := strconv.ParseFloat(text, 64)
 		return f, err == nil || errors.Is(err, strconv.ErrRange)
 	}
-	scale := 1.0
-	if exponent <= smallest {
-		exponent, scale = exponent+100, 1e-100
-	}
-	f, err := strconv.ParseFloat(sign+"0."+significant[:min(len(significant), digits)]+"e"+strconv.Itoa(exponent), 64)
-	return f * scale, err == nil || errors.Is(err, strconv.ErrRange)
+	f, err := strconv.ParseFloat(sign+"0."+significant[:digits]+"e"+strconv.Itoa(exponent), 64)
+	return f, err == nil || errors.Is(err, strconv.ErrRange)
 }
 
 // integer reads a number with a fraction or an exponent by its digits, and
