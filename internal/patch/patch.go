@@ -933,7 +933,10 @@ func (a *applier) at(kind Kind, p scim.Path, value any) (failed error) {
 	}
 	object, isObject := value.(map[string]any)
 
+	one, single := cur.(map[string]any)
 	switch { // the walks over the list; to add values reads it once for a run of operations
+	case !multi && single && (len(gone) > 0 || p.Sub != "" && one[p.Sub] == nil):
+		err = a.look([]any{one}, 1, 0) // all its names are read, to find one in any spelling
 	case !multi || whole && (kind == Replace || kind == Remove && value == nil):
 	case whole && kind == Add && present != nil:
 	case a.named != nil:

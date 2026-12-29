@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 The first release candidate of v2.0.0. From here on only mistakes are fixed, and the last candidate becomes v2.0.0 unchanged, apart from documents. What is new since v1 is in the notes of [v2.0.0-beta.1](https://github.com/marcelom97/scimgateway/releases/tag/v2.0.0-beta.1), and how to get there in the [migration guide](https://github.com/marcelom97/scimgateway/blob/main/docs/migration/v1-to-v2.md).
 
+### Security
+* **One small `PATCH` could keep a core busy for half a minute.** It took a client that is allowed to use the gateway, and a stored object with hundreds of thousands of names in an extension that no schema describes: each `null` in an operation read all the names again. That now counts against `Limits.MaxPatchComparisons`, and beyond it the answer is 413. All betas of v2 are affected, v1.4.2 is not.
+
 ### Fixed
 A review of what changed during the beta found cases that the fixes for Entra ID and Okta had left out.
 
@@ -18,7 +21,8 @@ A review of what changed during the beta found cases that the fixes for Entra ID
 * **A `PATCH` that takes the last thing out of an entry of a list takes the entry away.** `remove` on `phoneNumbers[value eq "1"].value` left a phone number that is none. A member of a group is still not removed like this: the request is refused.
 * **A `replace` of phone numbers, addresses and the like with a list of nothing clears them,** as `[]` and a `PUT` do: `[{"value": null}]`, or an empty entry with a name in it that no schema describes. The answer was 200, and nothing had changed.
 * **A `PATCH` refuses an empty text for `primary` again,** and for a date or a number in a list, as a `PUT` does. v2.0.0-beta.4 took it for an empty entry.
-* **A `PATCH` that removes all of an immutable list is refused,** with 400 and `mutability`, as it is for a single value. So is one that takes away the last part of an immutable object, or an immutable part with `null`. The answer was 200, and nothing had changed. Only backends that declare such an attribute see this.
+* **A `PATCH` that removes all of an immutable attribute is refused,** with 400 and `mutability`: a list, or the last part of an object. For a single value it was already. The answer was 200, and nothing had changed. Only backends that declare such an attribute see this.
+* **`null` for a stored immutable part is refused** in an `add` to entries that a filter selects, and in an object that is a single value. An `add` to `members[value eq "7"]` with `{"$ref": null}` took the `$ref` away. A `replace` of a whole entry still may: it is another entry then.
 * **A request leaves the read-only parts of lists it does not touch alone.** A backend that makes a part of a list read-only, say `emails.display`, could be handed the part of another entry with the same `value`, or none for an entry without a `value`.
 
 ### Tested with

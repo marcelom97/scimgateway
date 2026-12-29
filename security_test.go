@@ -190,6 +190,38 @@ func TestFiltersInPatchPathsAreLimited(t *testing.T) {
 		}
 	}
 
+	// An object with 100 names, in an extension that nobody registered. To find
+	// a name in any spelling means to read them all
+	gw = openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{MaxPatchComparisons: 1000})
+	names := make([]string, 100)
+	for i := range names {
+		names[i] = fmt.Sprintf(`"k%d":"v"`, i)
+	}
+	wide := "/Users/" + call(gw, "POST", "/hr/Users", `{"userName":"wide","urn:x:y":{"o":{`+strings.Join(names, ",")+`}},"`+scim.SchemaEnterpriseUser+`":{"manager":{"value":"m"}}}`).body["id"].(string)
+	for op, most := range map[string]int{ // how many of it are answered 200
+		`{"op":"remove","path":"urn:x:y:o.none"}`:                                               8,
+		`{"op":"add","path":"urn:x:y:o","value":{"none":null}}`:                                 8,
+		`{"op":"replace","path":"urn:x:y:o","value":{"none":null,"k1":"w"}}`:                    8,
+		`{"op":"replace","path":"urn:x:y:o.k1","value":"w"}`:                                    500,
+		`{"op":"add","path":"urn:x:y:o","value":{"k1":"w"}}`:                                    500,
+		`{"op":"add","path":"` + scim.SchemaEnterpriseUser + `:manager","value":{"$ref":null}}`: 500,
+		`{"op":"remove","path":"` + scim.SchemaEnterpriseUser + `:manager.$ref"}`:               500,
+	} {
+		many := func(n int) string { return strings.Repeat(op+",", n-1) + op }
+		if got := call(gw, "PATCH", "/hr"+wide, patchHead+many(most)+`]}`); got.Code != 200 {
+			t.Errorf("%d times %s: %d, want 200: %s", most, op, got.Code, got.Body)
+		}
+		if most == 500 {
+			continue
+		}
+		if got := call(gw, "PATCH", "/hr"+wide, patchHead+many(most+1)+`]}`); got.Code != 413 {
+			t.Errorf("%d times %s: %d, want 413", most+1, op, got.Code)
+		}
+		if got := bulk(gw, wide, many(most/2), many(most/2), many(most/2)); fmt.Sprint(got) != "[200 200 413]" {
+			t.Errorf("3 PATCHes in a bulk request, each %d times %s: %v", most/2, op, got)
+		}
+	}
+
 	// 100 members: each operation compares 100 times what its filter says
 	gw = openGateway(t, scimtest.NewMemoryBackend().Backend(), scimgateway.Limits{MaxPatchComparisons: 1000})
 	members := make([]string, 100)
