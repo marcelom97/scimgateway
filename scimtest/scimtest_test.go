@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -85,9 +84,9 @@ func (m twoSteps[T]) Replace(ctx context.Context, id string, r *T, o scim.Replac
 		if m.version(cur) != o.ExpectedVersion {
 			return nil, scim.ErrVersionMismatch
 		}
-		// A real store waits for its database here, so others run. This one
-		// never waits, and with one CPU nothing would come in between.
-		runtime.Gosched()
+		// A real store waits for its database here, and others run. To yield
+		// the processor is not enough: at times nobody else is ready.
+		time.Sleep(time.Millisecond)
 	}
 	return m.Store.Replace(ctx, id, r, scim.ReplaceOptions{})
 }
@@ -535,7 +534,7 @@ func (m brokenMembers) ChangeMembers(ctx context.Context, id string, c scim.Memb
 			if cur.Meta.Version != c.ExpectedVersion {
 				return nil, scim.ErrVersionMismatch
 			}
-			runtime.Gosched() // see twoSteps
+			time.Sleep(time.Millisecond) // see twoSteps
 			c.ExpectedVersion = ""
 		}
 	case "merges attributes": // UPDATE groups SET external_id = COALESCE(NULLIF($3, ''), external_id)

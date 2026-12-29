@@ -3,10 +3,12 @@ package scimgateway_test
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	scimgateway "github.com/marcelom97/scimgateway/v2"
 	"github.com/marcelom97/scimgateway/v2/auth"
@@ -224,12 +226,16 @@ func FuzzUserJSON(f *testing.F) {
 	for line := range strings.Lines(string(stored)) {
 		f.Add([]byte(line))
 	}
+	f.Add([]byte(`{"userName":"a","meta":{"created":"2026-12-21T05:41:42+24:00"}}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		var user, again scim.User
 		if json.Unmarshal(data, &user) != nil {
 			return
 		}
 		text, err := json.Marshal(user)
+		if date := new(json.MarshalerError); errors.As(err, &date) && date.Type == reflect.TypeFor[*time.Time]() {
+			return // Go reads a time zone of 24 hours, and does not write it. The gateway ignores the meta of a client
+		}
 		if err != nil {
 			t.Fatalf("read from %q, and cannot be written: %v", data, err)
 		}
