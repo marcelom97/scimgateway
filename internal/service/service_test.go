@@ -506,7 +506,9 @@ func TestAStuckCallDoesNotBlockTheResource(t *testing.T) {
 	backend := scimtest.NewMemoryBackend()
 	store := hangs{backend.Groups, make(chan struct{})}
 	k := groupKind(store)
-	svc := service.New(service.Options{WriteContentionTimeout: 2 * time.Second}) // a turn is a second
+	// A turn is 1.5 s. That leaves the stuck request as long to try again, more
+	// than the longest pause before it does, a second
+	svc := service.New(service.Options{WriteContentionTimeout: 3 * time.Second})
 	id := newGroup(t, svc, k)
 
 	stuck := make(chan error, 1)
@@ -524,7 +526,7 @@ func TestAStuckCallDoesNotBlockTheResource(t *testing.T) {
 	_, errs := patchAll([]*service.Service{svc}, []*service.Kind{k}, id, healthy)
 	took := time.Since(start)
 	if ok, first := succeeded(errs); ok != healthy || took > 3*time.Second {
-		t.Errorf("%d of %d healthy requests succeeded in %v (first error: %v); want all, after a wait of about a second", ok, healthy, took.Round(time.Millisecond), first)
+		t.Errorf("%d of %d healthy requests succeeded in %v (first error: %v); want all, after a wait of about 1.5 s", ok, healthy, took.Round(time.Millisecond), first)
 	}
 
 	// The stuck call returns, with the version it read long ago. It is
