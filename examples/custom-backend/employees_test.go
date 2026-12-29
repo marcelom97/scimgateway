@@ -32,6 +32,7 @@ func TestClients(t *testing.T) {
 		"microsoft-entra/user-patch-replace-multiple-legacy.json",
 		"microsoft-entra/user-roles-patch.json",
 		"microsoft-entra/validation-template-manager-patch.json",
+		"okta/captured-user-and-group-lifecycle.json",
 		"okta/user-update-put.json",
 	} {
 		skip[name] = "looks for an attribute that is not stored here"

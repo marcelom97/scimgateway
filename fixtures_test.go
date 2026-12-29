@@ -25,7 +25,7 @@ import (
 // membership is part of the group, and one with a member store, whose group
 // PATCH answers 204. They are v1.4.1's fixtures and v1.4.1's runner,
 // unchanged. This is the evidence that v2 keeps v1's answers to real
-// clients. What Entra ID was seen to send is replayed with them: the
+// clients. What Entra ID and Okta were seen to send is replayed with them: the
 // fixtures whose names start with "captured".
 //
 // The runner checks what the clients need. The golden files in

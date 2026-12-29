@@ -374,6 +374,29 @@ func TestClientShapes(t *testing.T) {
 			}
 		}
 	})
+	t.Run("Okta: an entry whose texts are all empty is none", func(t *testing.T) {
+		const blank = `{"primary":true,"type":"","value":""}`
+		one := []any{map[string]any{"type": "work", "value": "1"}}
+		for op, want := range map[string]any{
+			`{"op":"replace","path":"phoneNumbers","value":[` + blank + `]}`:                             nil,
+			`{"op":"replace","path":"phoneNumbers","value":` + blank + `}`:                               nil,
+			`{"op":"replace","value":{"phoneNumbers":[` + blank + `]}}`:                                  nil,
+			`{"op":"replace","path":"phoneNumbers","value":[` + blank + `,{"type":"work","value":"1"}]}`: one,
+			`{"op":"add","path":"phoneNumbers","value":[` + blank + `]}`:                                 one,
+			`{"op":"remove","path":"phoneNumbers","value":[` + blank + `]}`:                              one,
+		} {
+			cur := user()
+			cur["phoneNumbers"] = []any{map[string]any{"type": "work", "value": "1"}}
+			next, err := apply(userType, quirk.Tolerant, cur, op)
+			if err != nil || !doc.Equal(next["phoneNumbers"], want) {
+				t.Errorf("%s: %v %v, want %v", op, next["phoneNumbers"], err, want)
+			}
+		}
+		next, err := apply(userType, quirk.Strict, user(), `{"op":"replace","path":"phoneNumbers","value":[`+blank+`]}`)
+		if list, _ := next["phoneNumbers"].([]any); err != nil || len(list) != 1 {
+			t.Errorf("strict mode: %v %v", next["phoneNumbers"], err)
+		}
+	})
 	t.Run("an empty text for another attribute stays what it is", func(t *testing.T) {
 		next, err := apply(userType, quirk.Tolerant, user(), `{"op":"replace","path":"title","value":""},{"op":"replace","path":"`+enterprise+`:department","value":""}`)
 		if err != nil || next["title"] != "" || ext(next, enterprise)["department"] != "" {

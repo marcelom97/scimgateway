@@ -25,8 +25,8 @@ import (
 )
 
 // clientFixtures are request sequences that Microsoft Entra ID, Okta and
-// OneLogin document or ship in their own test suites, and what Entra ID was
-// seen to send. clients/INDEX.md describes the format and lists each
+// OneLogin document or ship in their own test suites, and what Entra ID and
+// Okta were seen to send. clients/INDEX.md describes the format and lists each
 // fixture's source.
 //
 //go:embed clients

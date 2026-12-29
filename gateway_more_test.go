@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -396,6 +397,51 @@ func TestAnEmptyManagerIsNone(t *testing.T) {
 		got := call(gw, "POST", "/hr/Users", `{"userName":`+strconv.Quote("u"+manager)+`,"`+scim.SchemaEnterpriseUser+`":{"department":"Sales","manager":`+manager+`}}`)
 		if body := got.Body.String(); got.Code != 201 || strings.Contains(body, "manager\"") || !strings.Contains(body, `"department":"Sales"`) {
 			t.Errorf("manager %s: %d %s", manager, got.Code, body)
+		}
+	}
+}
+
+// TestAnEmptyEntryIsNone: Okta clears a phone number and an address with an
+// entry whose texts are all empty. v2.0.0-beta.3 stored it, and a backend was
+// handed a phone number that is none.
+func TestAnEmptyEntryIsNone(t *testing.T) {
+	const (
+		phone   = `"phoneNumbers":[{"primary":true,"type":"","value":""}]`
+		address = `"addresses":[{"country":"","locality":"","postalCode":"","primary":true,"region":"","streetAddress":"","type":""}]`
+	)
+	gw := newGateway(t, nil)
+	if err := gw.Mount("hr", scimtest.NewMemoryBackend().Backend(), auth.None()); err != nil {
+		t.Fatal(err)
+	}
+	created := call(gw, "POST", "/hr/Users", `{"userName":"new",`+phone+`,`+address+`}`)
+	if body := created.Body.String(); created.Code != 201 || strings.Contains(body, "phoneNumbers") || strings.Contains(body, "addresses") {
+		t.Errorf("POST: %d %s", created.Code, body)
+	}
+
+	created = call(gw, "POST", "/hr/Users", `{"userName":"alice","phoneNumbers":[{"primary":true,"type":"work","value":"1"}],"addresses":[{"type":"work","locality":"Athens"}]}`)
+	var user scim.User
+	if err := json.Unmarshal(created.Body.Bytes(), &user); err != nil || created.Code != 201 {
+		t.Fatalf("%d %s", created.Code, created.Body)
+	}
+	got := call(gw, "PUT", "/hr/Users/"+user.ID, `{"userName":"alice",`+phone+`,`+address+`}`)
+	if body := got.Body.String(); got.Code != 200 || strings.Contains(body, "phoneNumbers") || strings.Contains(body, "addresses") {
+		t.Errorf("PUT: %d %s", got.Code, body)
+	}
+
+	for sent, want := range map[string]string{
+		`[{"primary":true,"type":"","value":""},{"primary":true,"type":"work","value":"1"}]`: `[{"primary":true,"type":"work","value":"1"}]`,
+		`[{"primary":true,"type":"work","value":"1"},{"Primary":"True","value":""}]`:         `[{"primary":true,"type":"work","value":"1"}]`, // it does not take the flag
+		`[{"type":"work","value":"1"},{"type":null,"value":""}]`:                             `[{"type":"work","value":"1"}]`,
+		`[{"type":"work","value":""}]`:                                                       `[{"type":"work","value":""}]`, // it says something
+	} {
+		got := call(gw, "PUT", "/hr/Users/"+user.ID, `{"userName":"alice","phoneNumbers":`+sent+`}`)
+		var body map[string]any
+		var numbers any
+		if err := errors.Join(json.Unmarshal(got.Body.Bytes(), &body), json.Unmarshal([]byte(want), &numbers)); err != nil {
+			t.Fatal(err)
+		}
+		if got.Code != 200 || !reflect.DeepEqual(body["phoneNumbers"], numbers) {
+			t.Errorf("%s: %d %v, want %s", sent, got.Code, body["phoneNumbers"], want)
 		}
 	}
 }

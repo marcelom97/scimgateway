@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+What the first requests from a real Okta organization showed.
+
+### Fixed
+* **A phone number or an address that is cleared in Okta is gone.** Okta sends an entry whose texts are all empty, `"phoneNumbers": [{"primary": true, "type": "", "value": ""}]`. v2.0.0-beta.3 stored it, and the backend was handed a phone number that is none. Such an entry of a list is now left out, in a POST, a PUT and a PATCH. An entry that says anything else stays, and a member without an id is still refused.
+
+### Added
+* **`scimtest.RunClientFixtures` replays what Okta sent:** `okta/captured-user-and-group-lifecycle.json`, two users and a group from their creation to their end, with made-up names. It needs users and groups, addresses, phone numbers and the enterprise extension, and its manager is not the id of a user; if your backend cannot store that, name it in `ClientOptions.Skip`.
+
 ## [v2.0.0-beta.3] - 2026-12-29
 
 What the first requests from a real Entra ID tenant showed.

@@ -56,6 +56,32 @@ var bodyRules = map[string]func(body string, v1, v2 outcome) bool{
 		}
 		return v1.ok() || v1.refused("invalidSyntax")
 	},
+	// What Okta sends for a phone number or an address that was cleared
+	"an entry whose texts are all empty is none": func(body string, v1, v2 outcome) bool {
+		if !v1.ok() || !v2.ok() || !strings.Contains(body, `"type":""`) {
+			return false
+		}
+		kept := outcome{v1.status, maps.Clone(v1.body)}
+		for name, v := range kept.body {
+			list, isList := v.([]any)
+			if !isList || name == "schemas" {
+				continue
+			}
+			list = slices.DeleteFunc(slices.Clone(list), func(e any) bool {
+				entry, _ := e.(map[string]any)
+				for sub, v := range entry {
+					if sub != "primary" && v != "" {
+						return false
+					}
+				}
+				return entry != nil
+			})
+			if kept.body[name] = list; len(list) == 0 {
+				delete(kept.body, name)
+			}
+		}
+		return kept.String() == v2.String()
+	},
 	"a boolean may be text": func(body string, v1, v2 outcome) bool {
 		return v1.refused("invalidSyntax") && v2.ok() && strings.Contains(body, `"active":"True"`)
 	},
@@ -126,6 +152,7 @@ func TestBodiesAsV1(t *testing.T) {
 		user(`"name":null`), user(`"name":{}`), user(`"name":"x"`), user(`"name":[]`), user(`"name":{"givenName":5}`), user(`"name":{"bogus":"x"}`), user(`"name":{"GIVENNAME":"g"}`),
 		user(`"emails":null`), user(`"emails":[]`), user(`"emails":{}`), user(`"emails":"a@x"`), user(`"emails":["a@x"]`), user(`"emails":[null]`), user(`"emails":[{}]`), user(`"emails":[{"value":5}]`), user(`"emails":[{"value":"a@x","primary":"true"}]`),
 		user(`"emails":[{"value":"a","primary":true},{"value":"b","primary":true}]`), user(`"emails":{"value":"a@x"}`), user(`"emails":[{"value":"not an address"}]`), user(`"emails":[{"type":"work"}]`),
+		user(`"phoneNumbers":[{"primary":true,"type":"","value":""}]`), user(`"addresses":[{"type":"work","locality":"Athens"},{"country":"","primary":true,"type":""}]`),
 		user(`"password":""`), user(`"password":null`), user(`"password":5`), user(`"password":"p"`), user(`"bogus":{"a":[1]}`), user(`"profileUrl":"::not a url"`), user(`"externalId":5`), user(`"externalId":""`),
 		user(`"` + enterprise + `":null`), user(`"` + enterprise + `":{}`), user(`"` + enterprise + `":"x"`), user(`"` + enterprise + `":[]`), user(`"` + enterprise + `":{"department":"d"}`), user(`"` + strings.ToUpper(enterprise) + `":{"department":"d"}`),
 	}

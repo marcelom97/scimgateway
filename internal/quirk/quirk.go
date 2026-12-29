@@ -66,6 +66,12 @@ const (
 	// or as its "value", names none, as null does: "manager": "". Entra ID:
 	// microsoft-entra/captured-user-lifecycle.json
 	EmptyReference
+	// EmptyEntry: an entry of a list whose texts are all empty is none:
+	// "phoneNumbers": [{"primary": true, "type": "", "value": ""}]. An entry
+	// that names a resource, such as a member, is still refused without its
+	// id. Okta, for a phone number or an address that was cleared:
+	// okta/captured-user-and-group-lifecycle.json
+	EmptyEntry
 
 	// Tolerant is the default: every switch
 	Tolerant Set = 1<<iota - 1

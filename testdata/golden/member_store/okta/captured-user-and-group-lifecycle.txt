@@ -1,0 +1,1398 @@
+GET /hr/Users?count=2&startIndex=1
+200
+Content-Type: application/scim+json
+{
+  "Resources": [],
+  "itemsPerPage": 0,
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+  ],
+  "startIndex": 1,
+  "totalResults": 0
+}
+
+GET /hr/Groups?count=100&startIndex=1
+200
+Content-Type: application/scim+json
+{
+  "Resources": [],
+  "itemsPerPage": 0,
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+  ],
+  "startIndex": 1,
+  "totalResults": 0
+}
+
+GET /hr/Users?count=100&filter=userName+eq+%22test.alpha%40example.com%22&startIndex=1
+200
+Content-Type: application/scim+json
+{
+  "Resources": [],
+  "itemsPerPage": 0,
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+  ],
+  "startIndex": 1,
+  "totalResults": 0
+}
+
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-1}
+{
+  "active": true,
+  "addresses": [
+    {
+      "country": "US",
+      "locality": "Springfield",
+      "postalCode": "62701",
+      "primary": true,
+      "region": "IL",
+      "streetAddress": "1 Example Street",
+      "type": "work"
+    }
+  ],
+  "displayName": "Test Alpha",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.alpha@example.com"
+    }
+  ],
+  "externalId": "00u0000000000000alph",
+  "id": "{id-1}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "W/\"1\""
+  },
+  "name": {
+    "familyName": "Alpha",
+    "givenName": "Test",
+    "honorificPrefix": "Dr.",
+    "middleName": "Middle"
+  },
+  "nickName": "Al",
+  "phoneNumbers": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "+1 2025550102"
+    }
+  ],
+  "preferredLanguage": "en-US",
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+  ],
+  "timezone": "America/Chicago",
+  "title": "Engineer",
+  "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+    "costCenter": "CC-1",
+    "department": "Engineering",
+    "division": "Products",
+    "employeeNumber": "1001",
+    "manager": {
+      "value": "test.beta@example.com"
+    },
+    "organization": "Example Org"
+  },
+  "userName": "test.alpha@example.com",
+  "userType": "Employee"
+}
+
+GET /hr/Users?count=100&filter=userName+eq+%22test.beta%40example.com%22&startIndex=1
+200
+Content-Type: application/scim+json
+{
+  "Resources": [],
+  "itemsPerPage": 0,
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+  ],
+  "startIndex": 1,
+  "totalResults": 0
+}
+
+POST /hr/Users
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Users/{id-2}
+{
+  "active": true,
+  "displayName": "Test Beta",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.beta@example.com"
+    }
+  ],
+  "externalId": "00u0000000000000beta",
+  "id": "{id-2}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-2}",
+    "resourceType": "User",
+    "version": "W/\"1\""
+  },
+  "name": {
+    "familyName": "Beta",
+    "givenName": "Test"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "test.beta@example.com"
+}
+
+POST /hr/Groups
+201
+Content-Type: application/scim+json
+ETag: W/"1"
+Location: https://scim.example.com/hr/Groups/{id-3}
+{
+  "displayName": "Test Group",
+  "id": "{id-3}",
+  "members": [
+    {
+      "display": "test.alpha@example.com",
+      "value": "{id-1}",
+      "$ref": "https://scim.example.com/hr/Users/{id-1}"
+    }
+  ],
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-3}",
+    "resourceType": "Group",
+    "version": "W/\"1\""
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+PATCH /hr/Groups/{id-3}
+204
+ETag: W/"1"
+
+
+GET /hr/Groups/{id-3}
+200
+Content-Type: application/scim+json
+ETag: W/"1"
+{
+  "displayName": "Test Group",
+  "id": "{id-3}",
+  "members": [
+    {
+      "display": "test.alpha@example.com",
+      "value": "{id-1}",
+      "$ref": "https://scim.example.com/hr/Users/{id-1}"
+    }
+  ],
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-3}",
+    "resourceType": "Group",
+    "version": "W/\"1\""
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+GET /hr/Groups/{id-3}
+200
+Content-Type: application/scim+json
+ETag: W/"1"
+{
+  "displayName": "Test Group",
+  "id": "{id-3}",
+  "members": [
+    {
+      "display": "test.alpha@example.com",
+      "value": "{id-1}",
+      "$ref": "https://scim.example.com/hr/Users/{id-1}"
+    }
+  ],
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-3}",
+    "resourceType": "Group",
+    "version": "W/\"1\""
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+PATCH /hr/Groups/{id-3}
+204
+ETag: W/"1"
+
+
+GET /hr/Groups/{id-3}
+200
+Content-Type: application/scim+json
+ETag: W/"1"
+{
+  "displayName": "Test Group",
+  "id": "{id-3}",
+  "members": [
+    {
+      "display": "test.alpha@example.com",
+      "value": "{id-1}",
+      "$ref": "https://scim.example.com/hr/Users/{id-1}"
+    }
+  ],
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-3}",
+    "resourceType": "Group",
+    "version": "W/\"1\""
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+PATCH /hr/Groups/{id-3}
+204
+ETag: W/"2"
+
+
+GET /hr/Groups/{id-3}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "displayName": "Test Group",
+  "id": "{id-3}",
+  "members": [
+    {
+      "display": "test.alpha@example.com",
+      "value": "{id-1}",
+      "$ref": "https://scim.example.com/hr/Users/{id-1}"
+    },
+    {
+      "display": "test.beta@example.com",
+      "value": "{id-2}",
+      "$ref": "https://scim.example.com/hr/Users/{id-2}"
+    }
+  ],
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-3}",
+    "resourceType": "Group",
+    "version": "W/\"2\""
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+GET /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"1"
+{
+  "active": true,
+  "addresses": [
+    {
+      "country": "US",
+      "locality": "Springfield",
+      "postalCode": "62701",
+      "primary": true,
+      "region": "IL",
+      "streetAddress": "1 Example Street",
+      "type": "work"
+    }
+  ],
+  "displayName": "Test Alpha",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.alpha@example.com"
+    }
+  ],
+  "externalId": "00u0000000000000alph",
+  "groups": [
+    {
+      "display": "Test Group",
+      "value": "{id-3}",
+      "$ref": "https://scim.example.com/hr/Groups/{id-3}"
+    }
+  ],
+  "id": "{id-1}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "W/\"1\""
+  },
+  "name": {
+    "familyName": "Alpha",
+    "givenName": "Test",
+    "honorificPrefix": "Dr.",
+    "middleName": "Middle"
+  },
+  "nickName": "Al",
+  "phoneNumbers": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "+1 2025550102"
+    }
+  ],
+  "preferredLanguage": "en-US",
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+  ],
+  "timezone": "America/Chicago",
+  "title": "Engineer",
+  "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+    "costCenter": "CC-1",
+    "department": "Engineering",
+    "division": "Products",
+    "employeeNumber": "1001",
+    "manager": {
+      "value": "test.beta@example.com"
+    },
+    "organization": "Example Org"
+  },
+  "userName": "test.alpha@example.com",
+  "userType": "Employee"
+}
+
+PUT /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "active": true,
+  "addresses": [
+    {
+      "country": "US",
+      "locality": "Springfield",
+      "postalCode": "62701",
+      "primary": true,
+      "region": "IL",
+      "streetAddress": "1 Example Street",
+      "type": "work"
+    }
+  ],
+  "displayName": "Test Alpha",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.alpha@example.com"
+    }
+  ],
+  "externalId": "00u0000000000000alph",
+  "id": "{id-1}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "W/\"2\""
+  },
+  "name": {
+    "familyName": "Alphason",
+    "givenName": "Test",
+    "honorificPrefix": "Dr.",
+    "middleName": "Middle"
+  },
+  "preferredLanguage": "en-US",
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+  ],
+  "timezone": "America/Chicago",
+  "title": "Senior Engineer",
+  "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+    "costCenter": "CC-1",
+    "department": "Engineering",
+    "division": "Products",
+    "employeeNumber": "1001",
+    "organization": "Example Org"
+  },
+  "userName": "test.alpha@example.com",
+  "userType": "Employee"
+}
+
+GET /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "active": true,
+  "addresses": [
+    {
+      "country": "US",
+      "locality": "Springfield",
+      "postalCode": "62701",
+      "primary": true,
+      "region": "IL",
+      "streetAddress": "1 Example Street",
+      "type": "work"
+    }
+  ],
+  "displayName": "Test Alpha",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.alpha@example.com"
+    }
+  ],
+  "externalId": "00u0000000000000alph",
+  "groups": [
+    {
+      "display": "Test Group",
+      "value": "{id-3}",
+      "$ref": "https://scim.example.com/hr/Groups/{id-3}"
+    }
+  ],
+  "id": "{id-1}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "W/\"2\""
+  },
+  "name": {
+    "familyName": "Alphason",
+    "givenName": "Test",
+    "honorificPrefix": "Dr.",
+    "middleName": "Middle"
+  },
+  "preferredLanguage": "en-US",
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+  ],
+  "timezone": "America/Chicago",
+  "title": "Senior Engineer",
+  "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+    "costCenter": "CC-1",
+    "department": "Engineering",
+    "division": "Products",
+    "employeeNumber": "1001",
+    "organization": "Example Org"
+  },
+  "userName": "test.alpha@example.com",
+  "userType": "Employee"
+}
+
+GET /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "active": true,
+  "addresses": [
+    {
+      "country": "US",
+      "locality": "Springfield",
+      "postalCode": "62701",
+      "primary": true,
+      "region": "IL",
+      "streetAddress": "1 Example Street",
+      "type": "work"
+    }
+  ],
+  "displayName": "Test Alpha",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.alpha@example.com"
+    }
+  ],
+  "externalId": "00u0000000000000alph",
+  "groups": [
+    {
+      "display": "Test Group",
+      "value": "{id-3}",
+      "$ref": "https://scim.example.com/hr/Groups/{id-3}"
+    }
+  ],
+  "id": "{id-1}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "W/\"2\""
+  },
+  "name": {
+    "familyName": "Alphason",
+    "givenName": "Test",
+    "honorificPrefix": "Dr.",
+    "middleName": "Middle"
+  },
+  "preferredLanguage": "en-US",
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+  ],
+  "timezone": "America/Chicago",
+  "title": "Senior Engineer",
+  "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+    "costCenter": "CC-1",
+    "department": "Engineering",
+    "division": "Products",
+    "employeeNumber": "1001",
+    "organization": "Example Org"
+  },
+  "userName": "test.alpha@example.com",
+  "userType": "Employee"
+}
+
+PUT /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"3"
+{
+  "active": true,
+  "displayName": "Test Alpha",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.alpha@example.com"
+    }
+  ],
+  "externalId": "00u0000000000000alph",
+  "id": "{id-1}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "W/\"3\""
+  },
+  "name": {
+    "familyName": "Alphason",
+    "givenName": "Test",
+    "honorificPrefix": "Dr.",
+    "middleName": "Middle"
+  },
+  "preferredLanguage": "en-US",
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+  ],
+  "timezone": "America/Chicago",
+  "title": "Senior Engineer",
+  "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+    "costCenter": "",
+    "department": "",
+    "division": "",
+    "employeeNumber": "",
+    "organization": ""
+  },
+  "userName": "test.alphason@example.com",
+  "userType": "Employee"
+}
+
+GET /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"3"
+{
+  "active": true,
+  "displayName": "Test Alpha",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.alpha@example.com"
+    }
+  ],
+  "externalId": "00u0000000000000alph",
+  "groups": [
+    {
+      "display": "Test Group",
+      "value": "{id-3}",
+      "$ref": "https://scim.example.com/hr/Groups/{id-3}"
+    }
+  ],
+  "id": "{id-1}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "W/\"3\""
+  },
+  "name": {
+    "familyName": "Alphason",
+    "givenName": "Test",
+    "honorificPrefix": "Dr.",
+    "middleName": "Middle"
+  },
+  "preferredLanguage": "en-US",
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+  ],
+  "timezone": "America/Chicago",
+  "title": "Senior Engineer",
+  "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+    "costCenter": "",
+    "department": "",
+    "division": "",
+    "employeeNumber": "",
+    "organization": ""
+  },
+  "userName": "test.alphason@example.com",
+  "userType": "Employee"
+}
+
+GET /hr/Groups/{id-3}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "displayName": "Test Group",
+  "id": "{id-3}",
+  "members": [
+    {
+      "display": "test.alpha@example.com",
+      "value": "{id-1}",
+      "$ref": "https://scim.example.com/hr/Users/{id-1}"
+    },
+    {
+      "display": "test.beta@example.com",
+      "value": "{id-2}",
+      "$ref": "https://scim.example.com/hr/Users/{id-2}"
+    }
+  ],
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-3}",
+    "resourceType": "Group",
+    "version": "W/\"2\""
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+PATCH /hr/Groups/{id-3}
+204
+ETag: W/"3"
+
+
+GET /hr/Groups/{id-3}
+200
+Content-Type: application/scim+json
+ETag: W/"3"
+{
+  "displayName": "Test Group Renamed",
+  "id": "{id-3}",
+  "members": [
+    {
+      "display": "test.alpha@example.com",
+      "value": "{id-1}",
+      "$ref": "https://scim.example.com/hr/Users/{id-1}"
+    },
+    {
+      "display": "test.beta@example.com",
+      "value": "{id-2}",
+      "$ref": "https://scim.example.com/hr/Users/{id-2}"
+    }
+  ],
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-3}",
+    "resourceType": "Group",
+    "version": "W/\"3\""
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+GET /hr/Groups/{id-3}
+200
+Content-Type: application/scim+json
+ETag: W/"3"
+{
+  "displayName": "Test Group Renamed",
+  "id": "{id-3}",
+  "members": [
+    {
+      "display": "test.alpha@example.com",
+      "value": "{id-1}",
+      "$ref": "https://scim.example.com/hr/Users/{id-1}"
+    },
+    {
+      "display": "test.beta@example.com",
+      "value": "{id-2}",
+      "$ref": "https://scim.example.com/hr/Users/{id-2}"
+    }
+  ],
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-3}",
+    "resourceType": "Group",
+    "version": "W/\"3\""
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+PATCH /hr/Groups/{id-3}
+204
+ETag: W/"3"
+
+
+GET /hr/Groups/{id-3}
+200
+Content-Type: application/scim+json
+ETag: W/"3"
+{
+  "displayName": "Test Group Renamed",
+  "id": "{id-3}",
+  "members": [
+    {
+      "display": "test.alpha@example.com",
+      "value": "{id-1}",
+      "$ref": "https://scim.example.com/hr/Users/{id-1}"
+    },
+    {
+      "display": "test.beta@example.com",
+      "value": "{id-2}",
+      "$ref": "https://scim.example.com/hr/Users/{id-2}"
+    }
+  ],
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-3}",
+    "resourceType": "Group",
+    "version": "W/\"3\""
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+PATCH /hr/Groups/{id-3}
+204
+ETag: W/"4"
+
+
+GET /hr/Groups/{id-3}
+200
+Content-Type: application/scim+json
+ETag: W/"4"
+{
+  "displayName": "Test Group Renamed",
+  "id": "{id-3}",
+  "members": [
+    {
+      "display": "test.alpha@example.com",
+      "value": "{id-1}",
+      "$ref": "https://scim.example.com/hr/Users/{id-1}"
+    }
+  ],
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-3}",
+    "resourceType": "Group",
+    "version": "W/\"4\""
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+PATCH /hr/Users/{id-2}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "active": false,
+  "displayName": "Test Beta",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.beta@example.com"
+    }
+  ],
+  "externalId": "00u0000000000000beta",
+  "id": "{id-2}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-2}",
+    "resourceType": "User",
+    "version": "W/\"2\""
+  },
+  "name": {
+    "familyName": "Beta",
+    "givenName": "Test"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "test.beta@example.com"
+}
+
+GET /hr/Users/{id-2}
+200
+Content-Type: application/scim+json
+ETag: W/"2"
+{
+  "active": false,
+  "displayName": "Test Beta",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.beta@example.com"
+    }
+  ],
+  "externalId": "00u0000000000000beta",
+  "id": "{id-2}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-2}",
+    "resourceType": "User",
+    "version": "W/\"2\""
+  },
+  "name": {
+    "familyName": "Beta",
+    "givenName": "Test"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "test.beta@example.com"
+}
+
+GET /hr/Users?count=100&filter=userName+eq+%22test.beta%40example.com%22&startIndex=1
+200
+Content-Type: application/scim+json
+{
+  "Resources": [
+    {
+      "active": false,
+      "displayName": "Test Beta",
+      "emails": [
+        {
+          "primary": true,
+          "type": "work",
+          "value": "test.beta@example.com"
+        }
+      ],
+      "externalId": "00u0000000000000beta",
+      "id": "{id-2}",
+      "locale": "en-US",
+      "meta": {
+        "created": "{time}",
+        "lastModified": "{time}",
+        "location": "https://scim.example.com/hr/Users/{id-2}",
+        "resourceType": "User",
+        "version": "W/\"2\""
+      },
+      "name": {
+        "familyName": "Beta",
+        "givenName": "Test"
+      },
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User"
+      ],
+      "userName": "test.beta@example.com"
+    }
+  ],
+  "itemsPerPage": 1,
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+  ],
+  "startIndex": 1,
+  "totalResults": 1
+}
+
+PATCH /hr/Users/{id-2}
+200
+Content-Type: application/scim+json
+ETag: W/"3"
+{
+  "active": true,
+  "displayName": "Test Beta",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.beta@example.com"
+    }
+  ],
+  "externalId": "00u0000000000000beta",
+  "id": "{id-2}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-2}",
+    "resourceType": "User",
+    "version": "W/\"3\""
+  },
+  "name": {
+    "familyName": "Beta",
+    "givenName": "Test"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "test.beta@example.com"
+}
+
+GET /hr/Users/{id-2}
+200
+Content-Type: application/scim+json
+ETag: W/"3"
+{
+  "active": true,
+  "displayName": "Test Beta",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.beta@example.com"
+    }
+  ],
+  "externalId": "00u0000000000000beta",
+  "id": "{id-2}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-2}",
+    "resourceType": "User",
+    "version": "W/\"3\""
+  },
+  "name": {
+    "familyName": "Beta",
+    "givenName": "Test"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "test.beta@example.com"
+}
+
+GET /hr/Users/{id-2}
+200
+Content-Type: application/scim+json
+ETag: W/"3"
+{
+  "active": true,
+  "displayName": "Test Beta",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.beta@example.com"
+    }
+  ],
+  "externalId": "00u0000000000000beta",
+  "id": "{id-2}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-2}",
+    "resourceType": "User",
+    "version": "W/\"3\""
+  },
+  "name": {
+    "familyName": "Beta",
+    "givenName": "Test"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "test.beta@example.com"
+}
+
+PUT /hr/Users/{id-2}
+200
+Content-Type: application/scim+json
+ETag: W/"3"
+{
+  "active": true,
+  "displayName": "Test Beta",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.beta@example.com"
+    }
+  ],
+  "externalId": "00u0000000000000beta",
+  "id": "{id-2}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-2}",
+    "resourceType": "User",
+    "version": "W/\"3\""
+  },
+  "name": {
+    "familyName": "Beta",
+    "givenName": "Test"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "test.beta@example.com"
+}
+
+GET /hr/Users/{id-2}
+200
+Content-Type: application/scim+json
+ETag: W/"3"
+{
+  "active": true,
+  "displayName": "Test Beta",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.beta@example.com"
+    }
+  ],
+  "externalId": "00u0000000000000beta",
+  "id": "{id-2}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-2}",
+    "resourceType": "User",
+    "version": "W/\"3\""
+  },
+  "name": {
+    "familyName": "Beta",
+    "givenName": "Test"
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User"
+  ],
+  "userName": "test.beta@example.com"
+}
+
+PATCH /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"4"
+{
+  "active": false,
+  "displayName": "Test Alpha",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.alpha@example.com"
+    }
+  ],
+  "externalId": "00u0000000000000alph",
+  "id": "{id-1}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "W/\"4\""
+  },
+  "name": {
+    "familyName": "Alphason",
+    "givenName": "Test",
+    "honorificPrefix": "Dr.",
+    "middleName": "Middle"
+  },
+  "preferredLanguage": "en-US",
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+  ],
+  "timezone": "America/Chicago",
+  "title": "Senior Engineer",
+  "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+    "costCenter": "",
+    "department": "",
+    "division": "",
+    "employeeNumber": "",
+    "organization": ""
+  },
+  "userName": "test.alphason@example.com",
+  "userType": "Employee"
+}
+
+GET /hr/Users/{id-1}
+200
+Content-Type: application/scim+json
+ETag: W/"4"
+{
+  "active": false,
+  "displayName": "Test Alpha",
+  "emails": [
+    {
+      "primary": true,
+      "type": "work",
+      "value": "test.alpha@example.com"
+    }
+  ],
+  "externalId": "00u0000000000000alph",
+  "groups": [
+    {
+      "display": "Test Group Renamed",
+      "value": "{id-3}",
+      "$ref": "https://scim.example.com/hr/Groups/{id-3}"
+    }
+  ],
+  "id": "{id-1}",
+  "locale": "en-US",
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Users/{id-1}",
+    "resourceType": "User",
+    "version": "W/\"4\""
+  },
+  "name": {
+    "familyName": "Alphason",
+    "givenName": "Test",
+    "honorificPrefix": "Dr.",
+    "middleName": "Middle"
+  },
+  "preferredLanguage": "en-US",
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:User",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+  ],
+  "timezone": "America/Chicago",
+  "title": "Senior Engineer",
+  "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+    "costCenter": "",
+    "department": "",
+    "division": "",
+    "employeeNumber": "",
+    "organization": ""
+  },
+  "userName": "test.alphason@example.com",
+  "userType": "Employee"
+}
+
+GET /hr/Users?count=100&startIndex=1
+200
+Content-Type: application/scim+json
+{
+  "Resources": [
+    {
+      "active": false,
+      "displayName": "Test Alpha",
+      "emails": [
+        {
+          "primary": true,
+          "type": "work",
+          "value": "test.alpha@example.com"
+        }
+      ],
+      "externalId": "00u0000000000000alph",
+      "groups": [
+        {
+          "display": "Test Group Renamed",
+          "value": "{id-3}",
+          "$ref": "https://scim.example.com/hr/Groups/{id-3}"
+        }
+      ],
+      "id": "{id-1}",
+      "locale": "en-US",
+      "meta": {
+        "created": "{time}",
+        "lastModified": "{time}",
+        "location": "https://scim.example.com/hr/Users/{id-1}",
+        "resourceType": "User",
+        "version": "W/\"4\""
+      },
+      "name": {
+        "familyName": "Alphason",
+        "givenName": "Test",
+        "honorificPrefix": "Dr.",
+        "middleName": "Middle"
+      },
+      "preferredLanguage": "en-US",
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User",
+        "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+      ],
+      "timezone": "America/Chicago",
+      "title": "Senior Engineer",
+      "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+        "costCenter": "",
+        "department": "",
+        "division": "",
+        "employeeNumber": "",
+        "organization": ""
+      },
+      "userName": "test.alphason@example.com",
+      "userType": "Employee"
+    },
+    {
+      "active": true,
+      "displayName": "Test Beta",
+      "emails": [
+        {
+          "primary": true,
+          "type": "work",
+          "value": "test.beta@example.com"
+        }
+      ],
+      "externalId": "00u0000000000000beta",
+      "id": "{id-2}",
+      "locale": "en-US",
+      "meta": {
+        "created": "{time}",
+        "lastModified": "{time}",
+        "location": "https://scim.example.com/hr/Users/{id-2}",
+        "resourceType": "User",
+        "version": "W/\"3\""
+      },
+      "name": {
+        "familyName": "Beta",
+        "givenName": "Test"
+      },
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User"
+      ],
+      "userName": "test.beta@example.com"
+    }
+  ],
+  "itemsPerPage": 2,
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+  ],
+  "startIndex": 1,
+  "totalResults": 2
+}
+
+GET /hr/Groups?count=100&startIndex=1
+200
+Content-Type: application/scim+json
+{
+  "Resources": [
+    {
+      "displayName": "Test Group Renamed",
+      "id": "{id-3}",
+      "members": [
+        {
+          "display": "test.alpha@example.com",
+          "value": "{id-1}",
+          "$ref": "https://scim.example.com/hr/Users/{id-1}"
+        }
+      ],
+      "meta": {
+        "created": "{time}",
+        "lastModified": "{time}",
+        "location": "https://scim.example.com/hr/Groups/{id-3}",
+        "resourceType": "Group",
+        "version": "W/\"4\""
+      },
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:Group"
+      ]
+    }
+  ],
+  "itemsPerPage": 1,
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+  ],
+  "startIndex": 1,
+  "totalResults": 1
+}
+
+GET /hr/Groups/{id-3}
+200
+Content-Type: application/scim+json
+ETag: W/"4"
+{
+  "displayName": "Test Group Renamed",
+  "id": "{id-3}",
+  "members": [
+    {
+      "display": "test.alpha@example.com",
+      "value": "{id-1}",
+      "$ref": "https://scim.example.com/hr/Users/{id-1}"
+    }
+  ],
+  "meta": {
+    "created": "{time}",
+    "lastModified": "{time}",
+    "location": "https://scim.example.com/hr/Groups/{id-3}",
+    "resourceType": "Group",
+    "version": "W/\"4\""
+  },
+  "schemas": [
+    "urn:ietf:params:scim:schemas:core:2.0:Group"
+  ]
+}
+
+DELETE /hr/Groups/{id-3}
+204
+
+
+GET /hr/Groups/{id-3}
+404
+Content-Type: application/scim+json
+{
+  "detail": "Resource not found",
+  "schemas": [
+    "urn:ietf:params:scim:api:messages:2.0:Error"
+  ],
+  "status": "404"
+}
+

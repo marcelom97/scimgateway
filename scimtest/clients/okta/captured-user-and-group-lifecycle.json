@@ -1,0 +1,1078 @@
+{
+  "vendor": "okta",
+  "name": "captured-user-and-group-lifecycle",
+  "title": "Captured from Okta: two users and a group from their creation to their end",
+  "source_url": "https://github.com/marcelom97/scimgateway/blob/main/scimtest/clients/INDEX.md#captured-requests",
+  "source_kind": "captured",
+  "retrieved": "2026-12-29",
+  "client_mode": "the app \"SCIM 2.0 Test App (OAuth Bearer Token)\" with create, update and deactivate users, and Push Groups",
+  "notes": [
+    "What Okta sent to a test server that runs this gateway, in this order. Names, addresses, ids and the password are replaced; everything else is as it was received, but for the order of the names in an object, which the server's log does not keep.",
+    "A change of a user is a PUT with all of it: what the GET before it answered, with the changes in it. id, meta and groups are in it too, and are read-only.",
+    "A phone number or an address that was cleared in Okta is an entry whose texts are all empty and that is primary. Other cleared attributes are empty texts, and the manager is {\"value\": \"\"}.",
+    "The manager is what the attribute managerId of the Okta user says, here a user name. It need not be the id of a user of the server.",
+    "A group is pushed with its members, and the members are sent once more right after. Each later change of members comes with a PATCH that replaces the name of the group by the same one.",
+    "A user is never deleted: one that is no longer assigned, or is deactivated in Okta, is disabled. A group that is no longer pushed is deleted if the administrator chooses so."
+  ],
+  "steps": [
+    {
+      "name": "test the connection: users",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "startIndex": "1",
+          "count": "2"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "isNumber"
+          }
+        ]
+      }
+    },
+    {
+      "name": "test the connection: groups",
+      "request": {
+        "method": "GET",
+        "path": "/Groups",
+        "query": {
+          "startIndex": "1",
+          "count": "100"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "isNumber"
+          }
+        ]
+      }
+    },
+    {
+      "name": "assign a user: is the user name taken?",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "filter": "userName eq \"test.alpha@example.com\"",
+          "startIndex": "1",
+          "count": "100"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "equals",
+            "value": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "create the user, with every attribute that is mapped by default and has a value",
+      "request": {
+        "method": "POST",
+        "path": "/Users",
+        "body": {
+          "active": true,
+          "addresses": [
+            {
+              "country": "US",
+              "locality": "Springfield",
+              "postalCode": "62701",
+              "primary": true,
+              "region": "IL",
+              "streetAddress": "1 Example Street",
+              "type": "work"
+            }
+          ],
+          "displayName": "Test Alpha",
+          "emails": [
+            {
+              "primary": true,
+              "type": "work",
+              "value": "test.alpha@example.com"
+            }
+          ],
+          "externalId": "00u0000000000000alph",
+          "groups": [],
+          "locale": "en-US",
+          "name": {
+            "familyName": "Alpha",
+            "givenName": "Test",
+            "honorificPrefix": "Dr.",
+            "middleName": "Middle"
+          },
+          "nickName": "Al",
+          "password": "made-up-Pa55",
+          "phoneNumbers": [
+            {
+              "primary": true,
+              "type": "work",
+              "value": "+1 2025550102"
+            }
+          ],
+          "preferredLanguage": "en-US",
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User",
+            "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+          ],
+          "timezone": "America/Chicago",
+          "title": "Engineer",
+          "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+            "costCenter": "CC-1",
+            "department": "Engineering",
+            "division": "Products",
+            "employeeNumber": "1001",
+            "manager": {
+              "displayName": "Test Beta",
+              "value": "test.beta@example.com"
+            },
+            "organization": "Example Org"
+          },
+          "userName": "test.alpha@example.com",
+          "userType": "Employee"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "assertions": [
+          {
+            "path": "id",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "password",
+            "op": "absent"
+          },
+          {
+            "path": "externalId",
+            "op": "equals",
+            "value": "00u0000000000000alph"
+          },
+          {
+            "path": "phoneNumbers[type eq \"work\"].value",
+            "op": "equals",
+            "value": "+1 2025550102"
+          },
+          {
+            "path": "addresses[type eq \"work\"].locality",
+            "op": "equals",
+            "value": "Springfield"
+          },
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.manager.value",
+            "op": "equals",
+            "value": "test.beta@example.com"
+          }
+        ]
+      },
+      "capture": {
+        "userId": "id"
+      }
+    },
+    {
+      "name": "assign another user: is the user name taken?",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "filter": "userName eq \"test.beta@example.com\"",
+          "startIndex": "1",
+          "count": "100"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "equals",
+            "value": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "create the other user, with the required attributes only",
+      "request": {
+        "method": "POST",
+        "path": "/Users",
+        "body": {
+          "active": true,
+          "displayName": "Test Beta",
+          "emails": [
+            {
+              "primary": true,
+              "type": "work",
+              "value": "test.beta@example.com"
+            }
+          ],
+          "externalId": "00u0000000000000beta",
+          "groups": [],
+          "locale": "en-US",
+          "name": {
+            "familyName": "Beta",
+            "givenName": "Test"
+          },
+          "password": "made-up-Pa55",
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User"
+          ],
+          "userName": "test.beta@example.com"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "assertions": [
+          {
+            "path": "id",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "password",
+            "op": "absent"
+          }
+        ]
+      },
+      "capture": {
+        "otherId": "id"
+      }
+    },
+    {
+      "name": "push a group",
+      "request": {
+        "method": "POST",
+        "path": "/Groups",
+        "body": {
+          "displayName": "Test Group",
+          "members": [
+            {
+              "display": "test.alpha@example.com",
+              "value": "{{userId}}"
+            }
+          ],
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:Group"
+          ]
+        }
+      },
+      "expect": {
+        "status": 201,
+        "assertions": [
+          {
+            "path": "id",
+            "op": "nonEmpty"
+          },
+          {
+            "path": "displayName",
+            "op": "equals",
+            "value": "Test Group"
+          }
+        ]
+      },
+      "capture": {
+        "groupId": "id"
+      }
+    },
+    {
+      "name": "push its members, right after: the same member again",
+      "request": {
+        "method": "PATCH",
+        "path": "/Groups/{{groupId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "add",
+              "path": "members",
+              "value": [
+                {
+                  "display": "test.alpha@example.com",
+                  "value": "{{userId}}"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "members",
+            "op": "length",
+            "value": 1
+          },
+          {
+            "path": "members[value eq \"{{userId}}\"]",
+            "op": "nonEmpty"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a member is added: read the group",
+      "request": {
+        "method": "GET",
+        "path": "/Groups/{{groupId}}"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "displayName",
+            "op": "equals",
+            "value": "Test Group"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a member is added: the name of the group first, which did not change",
+      "request": {
+        "method": "PATCH",
+        "path": "/Groups/{{groupId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "replace",
+              "value": {
+                "displayName": "Test Group",
+                "id": "{{groupId}}"
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "displayName",
+            "op": "equals",
+            "value": "Test Group"
+          },
+          {
+            "path": "members",
+            "op": "length",
+            "value": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "a member is added",
+      "request": {
+        "method": "PATCH",
+        "path": "/Groups/{{groupId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "add",
+              "path": "members",
+              "value": [
+                {
+                  "display": "test.beta@example.com",
+                  "value": "{{otherId}}"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "members",
+            "op": "length",
+            "value": 2
+          },
+          {
+            "path": "members[value eq \"{{otherId}}\"]",
+            "op": "nonEmpty"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the user is changed: read it",
+      "request": {
+        "method": "GET",
+        "path": "/Users/{{userId}}"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "userName",
+            "op": "equals",
+            "value": "test.alpha@example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "last name and title are new; nickname, phone number and manager are cleared",
+      "request": {
+        "method": "PUT",
+        "path": "/Users/{{userId}}",
+        "body": {
+          "active": true,
+          "addresses": [
+            {
+              "country": "US",
+              "locality": "Springfield",
+              "postalCode": "62701",
+              "primary": true,
+              "region": "IL",
+              "streetAddress": "1 Example Street",
+              "type": "work"
+            }
+          ],
+          "displayName": "Test Alpha",
+          "emails": [
+            {
+              "primary": true,
+              "type": "work",
+              "value": "test.alpha@example.com"
+            }
+          ],
+          "externalId": "00u0000000000000alph",
+          "groups": [
+            {
+              "display": "Test Group",
+              "value": "{{groupId}}"
+            }
+          ],
+          "id": "{{userId}}",
+          "locale": "en-US",
+          "meta": {
+            "created": "2026-12-29T13:01:01Z",
+            "lastModified": "2026-12-29T13:01:01Z",
+            "location": "https://scim.example.com/Users/{{userId}}",
+            "resourceType": "User",
+            "version": "W/\"1\""
+          },
+          "name": {
+            "familyName": "Alphason",
+            "givenName": "Test",
+            "honorificPrefix": "Dr.",
+            "middleName": "Middle"
+          },
+          "nickName": "",
+          "phoneNumbers": [
+            {
+              "primary": true,
+              "type": "",
+              "value": ""
+            }
+          ],
+          "preferredLanguage": "en-US",
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User",
+            "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+          ],
+          "timezone": "America/Chicago",
+          "title": "Senior Engineer",
+          "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+            "costCenter": "CC-1",
+            "department": "Engineering",
+            "division": "Products",
+            "employeeNumber": "1001",
+            "manager": {
+              "value": ""
+            },
+            "organization": "Example Org"
+          },
+          "userName": "test.alpha@example.com",
+          "userType": "Employee"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions_after_get": [
+          {
+            "path": "name.familyName",
+            "op": "equals",
+            "value": "Alphason"
+          },
+          {
+            "path": "title",
+            "op": "equals",
+            "value": "Senior Engineer"
+          },
+          {
+            "path": "nickName",
+            "op": "absentOrEmpty"
+          },
+          {
+            "path": "phoneNumbers",
+            "op": "absentOrEmpty"
+          },
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.manager",
+            "op": "absentOrEmpty"
+          },
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.department",
+            "op": "equals",
+            "value": "Engineering"
+          },
+          {
+            "path": "addresses[type eq \"work\"].locality",
+            "op": "equals",
+            "value": "Springfield"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the user is changed again: read it",
+      "request": {
+        "method": "GET",
+        "path": "/Users/{{userId}}"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "userName",
+            "op": "equals",
+            "value": "test.alpha@example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the user name is new; the address and the enterprise attributes are cleared",
+      "request": {
+        "method": "PUT",
+        "path": "/Users/{{userId}}",
+        "body": {
+          "active": true,
+          "addresses": [
+            {
+              "country": "",
+              "locality": "",
+              "postalCode": "",
+              "primary": true,
+              "region": "",
+              "streetAddress": "",
+              "type": ""
+            }
+          ],
+          "displayName": "Test Alpha",
+          "emails": [
+            {
+              "primary": true,
+              "type": "work",
+              "value": "test.alpha@example.com"
+            }
+          ],
+          "externalId": "00u0000000000000alph",
+          "groups": [
+            {
+              "display": "Test Group",
+              "value": "{{groupId}}"
+            }
+          ],
+          "id": "{{userId}}",
+          "locale": "en-US",
+          "meta": {
+            "created": "2026-12-29T13:01:01Z",
+            "lastModified": "2026-12-29T13:01:01Z",
+            "location": "https://scim.example.com/Users/{{userId}}",
+            "resourceType": "User",
+            "version": "W/\"2\""
+          },
+          "name": {
+            "familyName": "Alphason",
+            "givenName": "Test",
+            "honorificPrefix": "Dr.",
+            "middleName": "Middle"
+          },
+          "preferredLanguage": "en-US",
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User",
+            "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+          ],
+          "timezone": "America/Chicago",
+          "title": "Senior Engineer",
+          "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+            "costCenter": "",
+            "department": "",
+            "division": "",
+            "employeeNumber": "",
+            "organization": ""
+          },
+          "userName": "test.alphason@example.com",
+          "userType": "Employee"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions_after_get": [
+          {
+            "path": "userName",
+            "op": "equals",
+            "value": "test.alphason@example.com"
+          },
+          {
+            "path": "addresses",
+            "op": "absentOrEmpty"
+          },
+          {
+            "path": "phoneNumbers",
+            "op": "absentOrEmpty"
+          },
+          {
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User.department",
+            "op": "absentOrEmpty"
+          },
+          {
+            "path": "emails[type eq \"work\"].value",
+            "op": "equals",
+            "value": "test.alpha@example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the group is renamed: read it",
+      "request": {
+        "method": "GET",
+        "path": "/Groups/{{groupId}}"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "displayName",
+            "op": "equals",
+            "value": "Test Group"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the group is renamed",
+      "request": {
+        "method": "PATCH",
+        "path": "/Groups/{{groupId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "replace",
+              "value": {
+                "displayName": "Test Group Renamed",
+                "id": "{{groupId}}"
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "displayName",
+            "op": "equals",
+            "value": "Test Group Renamed"
+          },
+          {
+            "path": "members",
+            "op": "length",
+            "value": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "a member is removed: read the group",
+      "request": {
+        "method": "GET",
+        "path": "/Groups/{{groupId}}"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "displayName",
+            "op": "equals",
+            "value": "Test Group Renamed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a member is removed: the name of the group first, which did not change",
+      "request": {
+        "method": "PATCH",
+        "path": "/Groups/{{groupId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "replace",
+              "value": {
+                "displayName": "Test Group Renamed",
+                "id": "{{groupId}}"
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "displayName",
+            "op": "equals",
+            "value": "Test Group Renamed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a member is removed",
+      "request": {
+        "method": "PATCH",
+        "path": "/Groups/{{groupId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "remove",
+              "path": "members[value eq \"{{otherId}}\"]"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "members",
+            "op": "length",
+            "value": 1
+          },
+          {
+            "path": "members[value eq \"{{userId}}\"]",
+            "op": "nonEmpty"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the other user is no longer assigned: disabled, not deleted",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{otherId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "replace",
+              "value": {
+                "active": false
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "active",
+            "op": "equals",
+            "value": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "the other user is assigned again: is the user name taken?",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "filter": "userName eq \"test.beta@example.com\"",
+          "startIndex": "1",
+          "count": "100"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "equals",
+            "value": 1
+          },
+          {
+            "path": "Resources[0].active",
+            "op": "equals",
+            "value": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "the other user is enabled",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{otherId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "replace",
+              "value": {
+                "active": true
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "active",
+            "op": "equals",
+            "value": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "read the other user",
+      "request": {
+        "method": "GET",
+        "path": "/Users/{{otherId}}"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "active",
+            "op": "equals",
+            "value": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "send all of the other user, which changes nothing",
+      "request": {
+        "method": "PUT",
+        "path": "/Users/{{otherId}}",
+        "body": {
+          "active": true,
+          "displayName": "Test Beta",
+          "emails": [
+            {
+              "primary": true,
+              "type": "work",
+              "value": "test.beta@example.com"
+            }
+          ],
+          "externalId": "00u0000000000000beta",
+          "groups": [],
+          "id": "{{otherId}}",
+          "locale": "en-US",
+          "meta": {
+            "created": "2026-12-29T13:01:01Z",
+            "lastModified": "2026-12-29T13:01:01Z",
+            "location": "https://scim.example.com/Users/{{otherId}}",
+            "resourceType": "User",
+            "version": "W/\"3\""
+          },
+          "name": {
+            "familyName": "Beta",
+            "givenName": "Test"
+          },
+          "schemas": [
+            "urn:ietf:params:scim:schemas:core:2.0:User"
+          ],
+          "userName": "test.beta@example.com"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions_after_get": [
+          {
+            "path": "active",
+            "op": "equals",
+            "value": true
+          },
+          {
+            "path": "displayName",
+            "op": "equals",
+            "value": "Test Beta"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the user is deactivated in Okta: disabled, not deleted",
+      "request": {
+        "method": "PATCH",
+        "path": "/Users/{{userId}}",
+        "body": {
+          "schemas": [
+            "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+          ],
+          "Operations": [
+            {
+              "op": "replace",
+              "value": {
+                "active": false
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status_any_of": [
+          200,
+          204
+        ],
+        "assertions_after_get": [
+          {
+            "path": "active",
+            "op": "equals",
+            "value": false
+          },
+          {
+            "path": "userName",
+            "op": "equals",
+            "value": "test.alphason@example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "import: all users",
+      "request": {
+        "method": "GET",
+        "path": "/Users",
+        "query": {
+          "startIndex": "1",
+          "count": "100"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "isNumber"
+          }
+        ]
+      }
+    },
+    {
+      "name": "import: all groups",
+      "request": {
+        "method": "GET",
+        "path": "/Groups",
+        "query": {
+          "startIndex": "1",
+          "count": "100"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "totalResults",
+            "op": "isNumber"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the group is no longer pushed: read it",
+      "request": {
+        "method": "GET",
+        "path": "/Groups/{{groupId}}"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "displayName",
+            "op": "equals",
+            "value": "Test Group Renamed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the group is no longer pushed: delete it",
+      "request": {
+        "method": "DELETE",
+        "path": "/Groups/{{groupId}}"
+      },
+      "expect": {
+        "status": 204
+      }
+    }
+  ]
+}

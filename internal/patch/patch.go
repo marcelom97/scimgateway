@@ -851,6 +851,9 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 		value = nil // RFC 7644 gives remove no value; only a list of what to remove means something
 	}
 	value = a.o.schema().Named(row, p.Sub, value)
+	if whole {
+		value = a.o.schema().Entries(row, value)
+	}
 	gone, sent := cleared(row, value), value
 	value, err := a.coerce(row, subRow, p, value)
 	if err != nil {

@@ -1,6 +1,6 @@
 # SCIM client request fixtures
 
-40 fixtures: 25 microsoft-entra, 13 okta, 2 onelogin. 39 are what the vendors document, retrieved 2026-12-20. One is captured: what Entra ID sent.
+41 fixtures: 25 microsoft-entra, 14 okta, 2 onelogin. 39 are what the vendors document, retrieved 2026-12-20. Two are captured: what Entra ID and Okta sent.
 
 Each file records one request sequence that a vendor documents or ships in its own test suite, or that its product [sent](#captured-requests). `scimtest.RunClientFixtures` replays them against any SCIM endpoint; the gateway's own tests run them over the in-memory backend and over one with a member store.
 
@@ -90,10 +90,11 @@ SOFTWARE.
 | `microsoft-entra/validation-template-null-update.json` | Gallery validation template: SCIM_Null_Update_Test (empty string, then null) | PATCH /Users/{{userId}}, PATCH /Users/{{userId}} | [vendor test suite file](https://github.com/AzureAD/SCIMReferenceCode/blob/master/Microsoft.SCIM.LogicAppValidationTemplate/StandardLogicApp/SCIMTests_Workflow.json) |
 | `microsoft-entra/validation-template-pagination.json` | Gallery validation template: credential check and SCIM_User_Pagination_Test | GET /Users, GET /Users, GET /Users | [vendor test suite file](https://github.com/AzureAD/SCIMReferenceCode/blob/master/Microsoft.SCIM.LogicAppValidationTemplate/StandardLogicApp/SCIMTests_Workflow.json) |
 
-## Okta (13)
+## Okta (14)
 
 | File | Sequence | Requests | Source |
 |---|---|---|---|
+| `okta/captured-user-and-group-lifecycle.json` | Two users and a group from their creation to their end | 30 requests: the test of the connection, lookups by user name, POST /Users, PUT and PATCH /Users/{{userId}}, POST, PATCH and DELETE /Groups/{{groupId}}, and an import | [captured](#captured-requests) on 2026-12-29 |
 | `okta/group-create.json` | group-create | POST /Groups | [source](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
 | `okta/group-delete.json` | group-delete | DELETE /Groups/{{groupId}} | [source](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
 | `okta/group-get.json` | group-get | GET /Groups/{{groupId}} | [source](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/) |
