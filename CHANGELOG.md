@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.0.0-rc.1] - 2026-12-29
+
+The first release candidate of v2.0.0. From here on only mistakes are fixed, and the last candidate becomes v2.0.0 unchanged, apart from documents. What is new since v1 is in the notes of [v2.0.0-beta.1](https://github.com/marcelom97/scimgateway/releases/tag/v2.0.0-beta.1), and how to get there in the [migration guide](https://github.com/marcelom97/scimgateway/blob/main/docs/migration/v1-to-v2.md).
+
+### Fixed
+A review of what changed during the beta found cases that the fixes for Entra ID and Okta had left out.
+
+* **A manager goes as a whole.** A request that took the id away and left a `$ref`, such as `"manager": {"value": "", "$ref": ""}` or a `PATCH` of `manager.value`, left a manager with an empty id for the backend.
+* **A `PATCH` that takes the last thing out of an entry of a list takes the entry away.** `remove` on `phoneNumbers[value eq "1"].value` left a phone number that is none.
+* **A `replace` with a list of nothing clears the attribute,** as `[]` and a `PUT` do: `[{"value": null}]`, or an empty entry with a name in it that no schema describes. The answer was 200, and nothing had changed.
+* **A `PATCH` refuses an empty text for `primary` again,** and for a date or a number in a list, as a `PUT` does. v2.0.0-beta.4 took it for an empty entry.
+* **A `PATCH` that removes all of an immutable list is refused,** with 400 and `mutability`, as it is for a single value. So is one that takes away the last part of an immutable object. The answer was 200, and nothing had changed. Only backends that declare such an attribute see this.
+
+### Tested with
+Each on PostgreSQL and on SQLite, during the beta.
+
+* **Okta:** users and groups, created, changed, disabled and removed.
+* **Microsoft Entra ID:** users, created, changed, disabled and removed.
+* **Microsoft's SCIM Validator,** against v2.0.0-beta.2: users and groups, 21 of 24 tests pass. The other three are left on purpose: it sends `manager` as plain text, it looks for `roles`, `entitlements` and `x509Certificates` by `primary`, and it sends a `PATCH` without operations.
+
+**Not tested: groups from a real Entra ID tenant.** `scimtest.RunClientFixtures` replays what Microsoft documents for them. If you provision groups from Entra ID, please try this candidate, and [say what goes wrong](https://github.com/marcelom97/scimgateway/issues).
+
 ## [v2.0.0-beta.4] - 2026-12-29
 
 What the first requests from a real Okta organization showed.
@@ -62,6 +84,7 @@ v2 is a new module, `github.com/marcelom97/scimgateway/v2`, with a new way to co
 * A PUT that does not mention `active` leaves a user enabled or disabled as they were. In v1 it took the attribute away.
 * An empty string is no value: `title eq ""` finds nobody, as `title pr` never found them.
 
+[v2.0.0-rc.1]: https://github.com/marcelom97/scimgateway/releases/tag/v2.0.0-rc.1
 [v2.0.0-beta.4]: https://github.com/marcelom97/scimgateway/releases/tag/v2.0.0-beta.4
 [v2.0.0-beta.3]: https://github.com/marcelom97/scimgateway/releases/tag/v2.0.0-beta.3
 [v2.0.0-beta.2]: https://github.com/marcelom97/scimgateway/releases/tag/v2.0.0-beta.2
