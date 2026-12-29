@@ -1,7 +1,6 @@
 package schema
 
 import (
-	"maps"
 	"strings"
 
 	"github.com/marcelom97/scimgateway/v2/internal/quirk"
@@ -10,9 +9,11 @@ import (
 
 // Named returns the value of an attribute, or of its sub-attribute sub, with
 // null for an empty text where the attribute names one resource, as manager
-// does (see [quirk.EmptyReference]). Every other value is returned as it is.
+// does (see [quirk.EmptyReference]). An object without an id is null as a
+// whole: what else it says is about nobody. Every other value is returned as
+// it is.
 func (o Options) Named(row *scim.Attribute, sub string, v any) any {
-	if row == nil || row.MultiValued || row.Sub("$ref") == nil || !o.Quirks.Has(quirk.EmptyReference) {
+	if !o.namesOne(row) {
 		return v
 	}
 	if sub != "" {
@@ -29,14 +30,31 @@ func (o Options) Named(row *scim.Attribute, sub string, v any) any {
 		return nil
 	}
 	obj, _ := one.(map[string]any)
+	id, sent, ref := any(nil), false, any(nil)
 	for key, value := range obj {
-		if value == "" && strings.EqualFold(key, "value") {
-			obj = maps.Clone(obj)
-			obj[key] = nil
-			return obj
+		switch {
+		case strings.EqualFold(key, "value"):
+			id, sent = value, true
+		case strings.EqualFold(key, "$ref"):
+			ref = value
 		}
 	}
+	// null beside a $ref that names somebody is a client that writes out what
+	// it does not know
+	if sent && (id == "" || id == nil && (ref == nil || ref == "")) {
+		return nil
+	}
 	return v
+}
+
+// IsID reports whether sub is the id in an attribute that names one resource,
+// such as manager.value. Without it nothing is left of the attribute.
+func (o Options) IsID(row *scim.Attribute, sub string) bool {
+	return o.namesOne(row) && strings.EqualFold(sub, "value")
+}
+
+func (o Options) namesOne(row *scim.Attribute) bool {
+	return o.Quirks.Has(quirk.EmptyReference) && row != nil && !row.MultiValued && row.Sub("$ref") != nil
 }
 
 // MapReferences returns a request body in which every value that names a

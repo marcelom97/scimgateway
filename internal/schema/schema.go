@@ -261,47 +261,71 @@ func (o Options) Entries(row *scim.Attribute, v any) any {
 	}
 	list, isList := v.([]any)
 	if !isList {
-		if blank(v) { // one entry, as a PATCH may send it
+		if blank(row, v) { // one entry, as a PATCH may send it
 			return []any{}
 		}
 		return v
 	}
-	if !slices.ContainsFunc(list, blank) {
+	// {"value": null} is {} by now
+	none := func(entry any) bool { return doc.Empty(entry) || blank(row, entry) }
+	if !slices.ContainsFunc(list, none) {
 		return v
 	}
-	return slices.DeleteFunc(slices.Clone(list), blank) // the request is read again when a write lost a race
+	return slices.DeleteFunc(slices.Clone(list), none) // the request is read again when a write lost a race
 }
 
-// Blank reports whether an entry of a multi-valued attribute says nothing, and
-// so is none
+// Blank reports whether an entry of a multi-valued attribute, as it is stored,
+// says nothing, and so is none. What a client cannot write is not looked at: it
+// goes with the rest, as in a PUT.
 func (o Options) Blank(row *scim.Attribute, entry any) bool {
-	return blank(entry) && o.dropsBlank(row)
+	if !o.dropsBlank(row) {
+		return false
+	}
+	_, isObject := entry.(map[string]any)
+	return isObject && !contents(row, entry).says
 }
 
 func (o Options) dropsBlank(row *scim.Attribute) bool {
 	return o.Quirks.Has(quirk.EmptyEntry) && row != nil && row.MultiValued && row.Type == scim.Complex && row.Sub("$ref") == nil
 }
 
-// blank reports whether an object says nothing but, perhaps, that it is
-// primary. The flag is about the entry, and no entry by itself. One that is
-// not true or false is left to the check of types.
-func blank(entry any) bool {
-	obj, _ := entry.(map[string]any)
-	named := false
+// blank reports whether an entry that a client sent says nothing but, perhaps,
+// that it is primary. The flag is about the entry, and no entry by itself. One
+// that has only names nobody knows is not blank: it asks for nothing.
+func blank(row *scim.Attribute, entry any) bool {
+	c := contents(row, entry)
+	return !c.says && (c.empty || c.flag && !c.other)
+}
+
+// has is what an entry has in it
+type has struct {
+	empty bool // "" or null for something a client can write
+	flag  bool // whether it is primary
+	other bool // a name that no schema describes, or that a client cannot write
+	says  bool // anything else, also what is of the wrong type: the check of types refuses that
+}
+
+func contents(row *scim.Attribute, entry any) (c has) {
+	obj, isObject := entry.(map[string]any)
+	if !isObject {
+		return has{says: true}
+	}
 	for name, v := range obj {
+		sub := row.Sub(name)
 		text, isText := v.(string)
-		_, flag := v.(bool)
-		flag = flag || strings.EqualFold(text, "true") || strings.EqualFold(text, "false")
+		_, isFlag := v.(bool)
 		switch {
-		case doc.Empty(v):
-			continue
-		case isText && text == "", flag && strings.EqualFold(name, "primary"):
-			named = true
+		case sub == nil || sub.Mutability == scim.ReadOnly:
+			c.other = true
+		case doc.Empty(v), isText && text == "" && (sub.Type == scim.String || sub.Type == scim.Reference || sub.Type == scim.Binary):
+			c.empty = true
+		case sub.Type == scim.Boolean && strings.EqualFold(name, "primary") && (isFlag || strings.EqualFold(text, "true") || strings.EqualFold(text, "false")):
+			c.flag = true
 		default:
-			return false
+			c.says = true
 		}
 	}
-	return named
+	return c
 }
 
 func (o Options) single(row *scim.Attribute, v any, path string) (any, error) {

@@ -555,6 +555,7 @@ New since v1.4.1, each with an answer of its own. v1.4.2 also bounds the work of
 | *a member the enterprise schema does not have* | Kept | Dropped, and in a PATCH *a part of a manager no schema describes is dropped* |
 | A string for `manager` in a PATCH | Stored as it is | *a manager given as text is its value* |
 | `[{"value": "<id>"}]` for `manager`, as Microsoft's tutorial has it | Stored as a list | *a manager in a list of one is that manager* |
+| `"manager": ""` or `{"value": ""}`, as Entra ID sends for a manager that was cleared, with or without a `$ref` | Stored | *a manager without an id is none* |
 | `manager` or `department` without the URN, as the path of a PATCH or in a filter | 400, or nobody | The attribute of the one extension that has it |
 | `id`, `meta`, `groups` or `schemas` with a value of the wrong type | 400 | *a read-only attribute is ignored whatever it holds* |
 | An empty name, list or entry | Kept empty, or refused | *an empty object, array or null is no value* |

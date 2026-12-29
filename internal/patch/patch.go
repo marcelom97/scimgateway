@@ -808,7 +808,7 @@ func spellings(m map[string]any) map[string]string {
 
 // at applies one operation. A null value takes away what the path names
 // (RFC 7643 section 2.5), whatever the kind of the operation.
-func (a *applier) at(kind Kind, p scim.Path, value any) error {
+func (a *applier) at(kind Kind, p scim.Path, value any) (failed error) {
 	t := a.o.Type
 	if p.Name == "" { // a schema URN alone: the whole extension
 		if kind == Remove || value == nil {
@@ -851,6 +851,9 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 		value = nil // RFC 7644 gives remove no value; only a list of what to remove means something
 	}
 	value = a.o.schema().Named(row, p.Sub, value)
+	if value == nil && a.o.schema().IsID(row, p.Sub) && p.SubAttr.Mutability != scim.Immutable {
+		p.Sub, p.SubAttr, subRow, whole = "", scim.AttrInfo{}, nil, p.Where == nil // the $ref goes with the id
+	}
 	if whole {
 		value = a.o.schema().Entries(row, value)
 	}
@@ -872,6 +875,13 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 	multi := isList || p.Attr.Known && p.Attr.MultiValued
 	present := a.indexes[id]
 	delete(a.indexes, id)
+	if p.Attr.Known && p.Attr.Mutability == scim.Immutable && !doc.Empty(cur) {
+		defer func() { // any other change of it is found when the result is compared with what is stored
+			if _, stays := c[key]; !stays && failed == nil {
+				failed = scim.Errorf(scimerr.ErrMutability, "attribute %s cannot be removed once it is set", p.Name)
+			}
+		}()
+	}
 	set := func(v any) {
 		if doc.Empty(v) {
 			delete(c, key)

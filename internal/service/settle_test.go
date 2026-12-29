@@ -123,6 +123,36 @@ func TestPutKeepsWhatAClientCannotSet(t *testing.T) {
 	}
 }
 
+// An id that cannot change cannot be taken away with the reference around it
+func TestAPatchKeepsAnImmutableReference(t *testing.T) {
+	typ := assetType()
+	for _, a := range typ.Extensions[0].Schema.Attributes {
+		if a.Name == "owner" {
+			a.SubAttributes[0].Mutability = scim.Immutable
+			a.SubAttributes = append(a.SubAttributes, &scim.Attribute{Name: "$ref", Type: scim.Reference})
+		}
+	}
+	store := &docs{rows: map[string]doc.Doc{}}
+	k := &service.Kind{Type: typ, Store: service.Guard(store, typ), Scope: "test"}
+	svc := service.New(service.Options{})
+	ctx := context.Background()
+	created, err := svc.Create(ctx, k, map[string]any{"displayName": "d"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Doc.ID()
+	store.rows[id][assetURN] = json.RawMessage(storedAsset)
+	for _, op := range []string{`{"op":"remove","path":"` + assetURN + `:owner.value"}`, `{"op":"replace","path":"` + assetURN + `:owner.value","value":""}`} {
+		ops, err := svc.DecodePatch(k, []byte(`{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[`+op+`]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Patch(ctx, k, id, ops, service.Precondition{}); !errors.Is(err, scimerr.ErrMutability) {
+			t.Errorf("%s: %v, want a refusal", op, err)
+		}
+	}
+}
+
 // The same after a PATCH: what the server said about a value goes with the
 // value, and removing an extension removes what the client may remove.
 func TestPatchKeepsWhatAClientCannotSet(t *testing.T) {

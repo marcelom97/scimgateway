@@ -29,10 +29,12 @@ vuln:
 api:
 	.github/api-check.sh
 
+# Without a cap, go test spends up to a minute on making one input smaller, and
+# runs no other in that time
 .PHONY: fuzz
 fuzz:
 	for target in $$(grep -oh 'func Fuzz[A-Za-z]*' fuzz_test.go | cut -c6-); do \
-		go test -run '^$$' -fuzz "^$$target\$$" -fuzztime $(FUZZTIME) . || exit 1; done
+		go test -run '^$$' -fuzz "^$$target\$$" -fuzztime $(FUZZTIME) -fuzzminimizetime 20x . || exit 1; done
 
 .PHONY: tidy
 tidy:

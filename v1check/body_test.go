@@ -88,6 +88,19 @@ var bodyRules = map[string]func(body string, v1, v2 outcome) bool{
 	"an entry whose texts are all empty is none": func(_ string, v1, v2 outcome) bool {
 		return v1.ok() && v2.ok() && saysNothing(v1.body, v2.body)
 	},
+	// What Entra ID sends for a manager that was cleared
+	"a manager without an id is none": func(_ string, v1, v2 outcome) bool {
+		sent, _ := v1.body[enterprise].(map[string]any)
+		one, isObject := sent["manager"].(map[string]any)
+		if !v1.ok() || !v2.ok() || sent["manager"] != "" && (!isObject || one["value"] != "") {
+			return false
+		}
+		rest := maps.Clone(sent)
+		delete(rest, "manager")
+		want := outcome{v1.status, maps.Clone(v1.body)}
+		want.body[enterprise] = rest
+		return equalWithout("schemas", want, v2)
+	},
 	"a boolean may be text": func(body string, v1, v2 outcome) bool {
 		return v1.refused("invalidSyntax") && v2.ok() && strings.Contains(body, `"active":"True"`)
 	},
@@ -161,6 +174,7 @@ func TestBodiesAsV1(t *testing.T) {
 		user(`"phoneNumbers":[{"primary":true,"type":"","value":""}]`), user(`"addresses":[{"type":"work","locality":"Athens"},{"country":"","primary":true,"type":""}]`),
 		user(`"password":""`), user(`"password":null`), user(`"password":5`), user(`"password":"p"`), user(`"bogus":{"a":[1]}`), user(`"profileUrl":"::not a url"`), user(`"externalId":5`), user(`"externalId":""`),
 		user(`"` + enterprise + `":null`), user(`"` + enterprise + `":{}`), user(`"` + enterprise + `":"x"`), user(`"` + enterprise + `":[]`), user(`"` + enterprise + `":{"department":"d"}`), user(`"` + strings.ToUpper(enterprise) + `":{"department":"d"}`),
+		user(`"` + enterprise + `":{"department":"d","manager":""}`), user(`"` + enterprise + `":{"department":"d","manager":{"value":""}}`), user(`"` + enterprise + `":{"department":"d","manager":{"value":"","$ref":""}}`),
 	}
 	add("POST", "/Users", users...)
 	add("PUT", "/Users/{user}", users...)

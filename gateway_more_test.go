@@ -393,10 +393,52 @@ func TestAnEmptyManagerIsNone(t *testing.T) {
 	if err := gw.Mount("hr", backend, auth.None()); err != nil {
 		t.Fatal(err)
 	}
-	for _, manager := range []string{`""`, `{"value":""}`, `[{"value":""}]`} {
+	for _, manager := range []string{`""`, `{"value":""}`, `[{"value":""}]`, `{"value":"","$ref":"","displayName":""}`, `{"value":"","$ref":"../Users/7"}`} {
 		got := call(gw, "POST", "/hr/Users", `{"userName":`+strconv.Quote("u"+manager)+`,"`+scim.SchemaEnterpriseUser+`":{"department":"Sales","manager":`+manager+`}}`)
 		if body := got.Body.String(); got.Code != 201 || strings.Contains(body, "manager\"") || !strings.Contains(body, `"department":"Sales"`) {
 			t.Errorf("manager %s: %d %s", manager, got.Code, body)
+		}
+	}
+}
+
+// TestAManagerGoesAsAWhole: with its id a manager loses the $ref too, which is
+// the client's text about it. What was left had an empty id for a backend.
+func TestAManagerGoesAsAWhole(t *testing.T) {
+	const at = scim.SchemaEnterpriseUser + `:manager`
+	for op, want := range map[string]string{
+		`{"op":"replace","path":"` + at + `.value","value":""}`:                         `null`,
+		`{"op":"replace","path":"` + at + `.value","value":null}`:                       `null`,
+		`{"op":"remove","path":"` + at + `.value"}`:                                     `null`,
+		`{"op":"replace","path":"` + at + `","value":{"value":""}}`:                     `null`,
+		`{"op":"add","path":"` + at + `","value":{"value":"","$ref":""}}`:               `null`,
+		`{"op":"replace","path":"` + at + `","value":{"value":null}}`:                   `null`,
+		`{"op":"replace","value":{"` + scim.SchemaEnterpriseUser + `":{"manager":""}}}`: `null`,
+		`{"op":"replace","path":"` + at + `","value":{"value":null,"$ref":"r2"}}`:       `{"$ref":"r2"}`, // it names somebody
+		`{"op":"remove","path":"` + at + `.$ref"}`:                                      `{"value":"m1"}`,
+		`{"op":"replace","path":"` + at + `.value","value":"m2"}`:                       `{"$ref":"r1","value":"m2"}`,
+	} {
+		backend := scimtest.NewMemoryBackend().Backend()
+		gw := newGateway(t, nil)
+		if err := gw.Mount("hr", backend, auth.None()); err != nil {
+			t.Fatal(err)
+		}
+		created := call(gw, "POST", "/hr/Users", `{"userName":"alice","`+scim.SchemaEnterpriseUser+`":{"department":"Sales","manager":{"value":"m1","$ref":"r1"}}}`)
+		var user scim.User
+		if err := json.Unmarshal(created.Body.Bytes(), &user); err != nil || created.Code != 201 {
+			t.Fatalf("%d %s", created.Code, created.Body)
+		}
+		got := call(gw, "PATCH", "/hr/Users/"+user.ID, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[`+op+`]}`)
+		after, err := backend.Users.Get(context.Background(), user.ID, scim.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var extension struct {
+			Department string         `json:"department"`
+			Manager    map[string]any `json:"manager"`
+		}
+		_ = json.Unmarshal(after.Extensions[scim.SchemaEnterpriseUser], &extension)
+		if manager, _ := json.Marshal(extension.Manager); got.Code != 200 || string(manager) != want || extension.Department != "Sales" {
+			t.Errorf("%s: %d, stored manager %s in %q, want %s", op, got.Code, manager, extension.Department, want)
 		}
 	}
 }
@@ -452,7 +494,10 @@ func TestAnEmptyEntryIsNone(t *testing.T) {
 // PUT and changes nothing. An entry whose texts it emptied is taken away, or
 // that PUT would do it.
 func TestAPatchLeavesNoEmptyEntry(t *testing.T) {
-	const stored = `[{"type":"work","value":"1"},{"value":"2","primary":true}]`
+	const (
+		stored = `[{"type":"work","value":"1"},{"value":"2","primary":true}]`
+		one    = `{"op":"replace","path":"phoneNumbers","value":[{"value":"1"}]},`
+	)
 	for op, want := range map[string]string{
 		`{"op":"replace","path":"phoneNumbers[type eq \"work\"]","value":{"type":"","value":""}}`:                `[{"value":"2","primary":true}]`,
 		`{"op":"replace","path":"phoneNumbers[type eq \"work\"]","value":{"type":"","value":"","primary":true}}`: `[{"value":"2","primary":true}]`, // it does not take the flag
@@ -467,6 +512,18 @@ func TestAPatchLeavesNoEmptyEntry(t *testing.T) {
 		`{"op":"add","path":"phoneNumbers","value":[{"primary":true,"bogus":"x"}]}`:                              stored,
 		`{"op":"replace","path":"phoneNumbers","value":[{"primary":true,"bogus":"x"}]}`:                          stored, // nothing to put, and nothing is lost for a name nobody knows
 		`{"op":"add","path":"phoneNumbers[type eq \"home\"].value","value":""}`:                                  `[{"type":"work","value":"1"},{"value":"2","primary":true},{"type":"home","value":""}]`,
+		// The last thing in an entry goes, and the entry with it
+		one + `{"op":"remove","path":"phoneNumbers[value eq \"1\"].value"}`:                 `null`,
+		one + `{"op":"replace","path":"phoneNumbers.value","value":null}`:                   `null`,
+		one + `{"op":"replace","path":"phoneNumbers[value eq \"1\"]","value":{"value":""}}`: `null`,
+		// A list of nothing clears, as it does in a PUT. A name that nobody knows is no reason to keep what is stored
+		`{"op":"replace","path":"phoneNumbers","value":[{"value":"","bogus":"x"}]}`:   `null`,
+		`{"op":"replace","path":"phoneNumbers","value":[{"value":null,"type":null}]}`: `null`,
+		`{"op":"replace","path":"phoneNumbers","value":{"value":"","type":null}}`:     `null`,
+		`{"op":"add","path":"phoneNumbers","value":[{"value":"","bogus":"x"}]}`:       stored,
+		`{"op":"add","path":"phoneNumbers","value":[{"value":null,"type":null}]}`:     stored,
+		`{"op":"replace","path":"phoneNumbers","value":{}}`:                           `null`,
+		`{"op":"remove","path":"phoneNumbers","value":[{"value":null}]}`:              stored,
 	} {
 		gw := newGateway(t, nil)
 		if err := gw.Mount("hr", scimtest.NewMemoryBackend().Backend(), auth.None()); err != nil {
@@ -493,6 +550,36 @@ func TestAPatchLeavesNoEmptyEntry(t *testing.T) {
 	}
 }
 
+// TestWhatAClientCannotWriteKeepsNoEntry: the type of a phone number is the
+// backend's here. Beside it, an empty number is still none.
+func TestWhatAClientCannotWriteKeepsNoEntry(t *testing.T) {
+	typ := scim.UserType()
+	for _, sub := range typ.Attr("phoneNumbers").SubAttributes {
+		if sub.Name == "type" {
+			sub.Mutability = scim.ReadOnly
+		}
+	}
+	for _, op := range []string{
+		`{"op":"replace","path":"phoneNumbers","value":[{"primary":true,"type":"work","value":""}]}`,
+		`{"op":"replace","path":"phoneNumbers[value eq \"1\"].value","value":""}`,
+		`{"op":"remove","path":"phoneNumbers.value"}`,
+	} {
+		backend := scimtest.NewMemoryBackend(typ).Backend()
+		stored, err := backend.Users.Create(context.Background(), &scim.User{UserName: "alice", PhoneNumbers: []scim.PhoneNumber{{Value: "1", Type: "work"}}}, scim.CreateOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gw := newGateway(t, nil)
+		if err := gw.Mount("hr", backend, auth.None()); err != nil {
+			t.Fatal(err)
+		}
+		got := call(gw, "PATCH", "/hr/Users/"+stored.ID, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[`+op+`]}`)
+		if after, err := backend.Users.Get(context.Background(), stored.ID, scim.GetOptions{}); err != nil || got.Code != 200 || len(after.PhoneNumbers) != 0 {
+			t.Errorf("%s: %d, stored %v (%v)", op, got.Code, after.PhoneNumbers, err)
+		}
+	}
+}
+
 // TestAWrongPrimaryIsRefused: an entry that is none still has to be one that
 // can be read
 func TestAWrongPrimaryIsRefused(t *testing.T) {
@@ -505,7 +592,7 @@ func TestAWrongPrimaryIsRefused(t *testing.T) {
 	if err := json.Unmarshal(created.Body.Bytes(), &user); err != nil || created.Code != 201 {
 		t.Fatalf("%d %s", created.Code, created.Body)
 	}
-	for _, primary := range []string{`"maybe"`, `1`, `{"a":1}`} {
+	for _, primary := range []string{`"maybe"`, `1`, `{"a":1}`, `""`} {
 		numbers := `[{"primary":` + primary + `,"value":""}]`
 		if got := call(gw, "PUT", "/hr/Users/"+user.ID, `{"userName":"alice","phoneNumbers":`+numbers+`}`); got.Code != 400 {
 			t.Errorf("PUT, primary %s: %d %s", primary, got.Code, got.Body)

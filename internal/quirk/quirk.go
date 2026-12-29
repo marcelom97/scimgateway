@@ -63,7 +63,8 @@ const (
 	// SCIM and Entra ID
 	ExtensionWithoutURN
 	// EmptyReference: an empty text where one resource is named, as a string
-	// or as its "value", names none, as null does: "manager": "". Entra ID:
+	// or as its "value", names none, as null does: "manager": "". Nothing is
+	// left of such an object, a $ref neither. Entra ID:
 	// microsoft-entra/captured-user-lifecycle.json
 	EmptyReference
 	// EmptyEntry: an entry of a list whose texts are all empty is none:

@@ -34,6 +34,12 @@ func (t AttrType) String() string {
 }
 
 // Mutability says who may write an attribute (RFC 7643 section 7).
+//
+// What a PUT leaves out and a client cannot write stays as it is stored. In an
+// entry of a list that holds for an entry that is found again by its "value".
+// A list whose entries have none, such as addresses, comes from the client as
+// a whole: a store that sets a read-only part of it has to set it again in
+// Replace.
 type Mutability uint8
 
 // The mutabilities. The zero value is ReadWrite.

@@ -22,8 +22,9 @@ const fuzzUser = `{
 	"userName": "alice@example.com", "externalId": "A1", "title": "Tour \"guide\"", "active": true, "password": "s3cret-pass",
 	"name": {"givenName": "Alice", "familyName": "O'Neil"},
 	"emails": [{"value": "alice@example.com", "type": "work", "primary": true}, {"value": "a@home.example", "type": "home"}],
-	"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {"department": "Eng", "manager": {"value": "m-1"}},
-	"urn:example:params:scim:schemas:2.0:Badge": {"number": 7, "colours": ["red", "blue"]}
+	"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {"department": "Eng", "manager": {"value": "m-1", "$ref": "../Users/m-1"}},
+	"phoneNumbers": [{"value": "1"}, {"value": "2", "primary": true}], "addresses": [{"locality": "Athens"}],
+	"urn:example:params:scim:schemas:2.0:Badge": {"number": 7, "colours": ["red", "blue"], "doors": [{"n": "1"}, {"n": "2", "open": true}]}
 }`
 
 // A filter reads back from its own text, a negation is the opposite, and no
@@ -145,6 +146,12 @@ func FuzzPatch(f *testing.F) {
 		{replace, `emails`, `[{"primary":true,"type":"","value":""}]`},
 		{replace, `emails[type eq "work"]`, `{"type":"","value":""}`},
 		{add, `emails[display eq ""].value`, `""`},
+		{remove, `phoneNumbers[value eq "1"].value`, ``},
+		{replace, `phoneNumbers.value`, `null`},
+		{replace, `phoneNumbers`, `[{"value":"","bogus":"x"}]`},
+		{remove, `addresses.locality`, ``},
+		{replace, `urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager.value`, `""`},
+		{remove, `urn:example:params:scim:schemas:2.0:Badge:doors[n eq "1"].n`, ``},
 	} {
 		f.Add(seed.kind, seed.path, seed.value)
 	}

@@ -153,6 +153,48 @@ func TestAnImmutablePartStays(t *testing.T) {
 	}
 }
 
+// A PATCH that takes all of an immutable attribute away is refused, whether it
+// is a list or loses its last part. The answer was 200, and nothing happened.
+func TestAPatchDoesNotRemoveWhatIsImmutable(t *testing.T) {
+	typ := scim.UserType()
+	typ.Attr("roles").Mutability = scim.Immutable
+	typ.Attr("name").Mutability = scim.Immutable
+	gw := openGateway(t, scimtest.NewMemoryBackend(typ).Backend(), scimgateway.Limits{})
+	at := "/hr/Users/" + call(gw, "POST", "/hr/Users", `{"userName":"ann","roles":[{"value":"admin"}],"name":{"givenName":"Ann"}}`).body["id"].(string)
+	bare := "/hr/Users/" + call(gw, "POST", "/hr/Users", `{"userName":"bob"}`).body["id"].(string)
+	stored := func() string {
+		got := call(gw, "GET", at, "").body
+		return fmt.Sprint(got["roles"], got["name"])
+	}
+	before := stored()
+	for op, want := range map[string]int{
+		`{"op":"remove","path":"roles"}`:                              400,
+		`{"op":"remove","path":"roles[value eq \"admin\"]"}`:          400,
+		`{"op":"remove","path":"roles[value eq \"admin\"].value"}`:    400,
+		`{"op":"remove","path":"roles","value":[{"value":"admin"}]}`:  400,
+		`{"op":"replace","path":"roles","value":[]}`:                  400,
+		`{"op":"replace","path":"roles","value":null}`:                400,
+		`{"op":"replace","value":{"roles":[]}}`:                       400,
+		`{"op":"remove","path":"name"}`:                               400,
+		`{"op":"remove","path":"name.givenName"}`:                     400,
+		`{"op":"replace","path":"roles","value":[{"value":"admin"}]}`: 200,
+		`{"op":"remove","path":"roles[value eq \"nobody\"]"}`:         200,
+		`{"op":"remove","path":"roles","value":[{"value":"nobody"}]}`: 200,
+		`{"op":"replace","path":"name","value":{"givenName":"Ann"}}`:  200,
+	} {
+		r := call(gw, "PATCH", at, patchHead+op+`]}`)
+		if r.Code != want || want == 400 && r.body["scimType"] != "mutability" || stored() != before {
+			t.Errorf("%s: %d %v, want %d; stored %s", op, r.Code, r.body["scimType"], want, stored())
+		}
+		if want != 400 {
+			continue // it could give bob a role
+		}
+		if r := call(gw, "PATCH", bare, patchHead+op+`]}`); r.Code != 200 {
+			t.Errorf("%s where there is none: %d %s", op, r.Code, r.Body)
+		}
+	}
+}
+
 // A filter on what the gateway sets is answered, or refused. "Nobody" would
 // be a wrong answer.
 func TestFiltersOnWhatTheGatewaySets(t *testing.T) {
