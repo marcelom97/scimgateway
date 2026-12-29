@@ -142,6 +142,9 @@ func FuzzPatch(f *testing.F) {
 		{remove, `userName`, ``},
 		{replace, `password`, `"new"`},
 		{replace, `emails`, `null`},
+		{replace, `emails`, `[{"primary":true,"type":"","value":""}]`},
+		{replace, `emails[type eq "work"]`, `{"type":"","value":""}`},
+		{add, `emails[display eq ""].value`, `""`},
 	} {
 		f.Add(seed.kind, seed.path, seed.value)
 	}

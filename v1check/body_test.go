@@ -29,6 +29,34 @@ func (a outcome) String() string {
 	return fmt.Sprint(a.status, " ", string(data))
 }
 
+// saysNothing reports whether v2 left out, of what v1 stored, the entries of
+// lists that have no text and say at most that they are primary, and nothing
+// else
+func saysNothing(v1, v2 map[string]any) bool {
+	kept := maps.Clone(v1)
+	left := 0
+	for name, v := range v1 {
+		list, isList := v.([]any)
+		if !isList {
+			continue
+		}
+		some := slices.DeleteFunc(slices.Clone(list), func(e any) bool {
+			entry, _ := e.(map[string]any)
+			for sub, v := range entry {
+				if sub != "primary" && v != "" {
+					return false
+				}
+			}
+			return entry != nil
+		})
+		left += len(list) - len(some)
+		if kept[name] = some; len(some) == 0 {
+			delete(kept, name)
+		}
+	}
+	return left > 0 && reflect.DeepEqual(kept, v2)
+}
+
 // bodyRules explain the differences. A difference that no rule explains
 // fails, and so does a rule that explains nothing.
 var bodyRules = map[string]func(body string, v1, v2 outcome) bool{
@@ -57,30 +85,8 @@ var bodyRules = map[string]func(body string, v1, v2 outcome) bool{
 		return v1.ok() || v1.refused("invalidSyntax")
 	},
 	// What Okta sends for a phone number or an address that was cleared
-	"an entry whose texts are all empty is none": func(body string, v1, v2 outcome) bool {
-		if !v1.ok() || !v2.ok() || !strings.Contains(body, `"type":""`) {
-			return false
-		}
-		kept := outcome{v1.status, maps.Clone(v1.body)}
-		for name, v := range kept.body {
-			list, isList := v.([]any)
-			if !isList || name == "schemas" {
-				continue
-			}
-			list = slices.DeleteFunc(slices.Clone(list), func(e any) bool {
-				entry, _ := e.(map[string]any)
-				for sub, v := range entry {
-					if sub != "primary" && v != "" {
-						return false
-					}
-				}
-				return entry != nil
-			})
-			if kept.body[name] = list; len(list) == 0 {
-				delete(kept.body, name)
-			}
-		}
-		return kept.String() == v2.String()
+	"an entry whose texts are all empty is none": func(_ string, v1, v2 outcome) bool {
+		return v1.ok() && v2.ok() && saysNothing(v1.body, v2.body)
 	},
 	"a boolean may be text": func(body string, v1, v2 outcome) bool {
 		return v1.refused("invalidSyntax") && v2.ok() && strings.Contains(body, `"active":"True"`)

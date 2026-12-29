@@ -558,7 +558,7 @@ New since v1.4.1, each with an answer of its own. v1.4.2 also bounds the work of
 | `manager` or `department` without the URN, as the path of a PATCH or in a filter | 400, or nobody | The attribute of the one extension that has it |
 | `id`, `meta`, `groups` or `schemas` with a value of the wrong type | 400 | *a read-only attribute is ignored whatever it holds* |
 | An empty name, list or entry | Kept empty, or refused | *an empty object, array or null is no value* |
-| An entry of a list whose texts are all empty, as Okta sends for a phone number that was cleared | Stored | *an entry whose texts are all empty is none* |
+| An entry of a list whose texts are all empty, as Okta sends for a phone number that was cleared, or that says only `"primary": true` | Stored | *an entry whose texts are all empty is none* |
 | `schemas` in a response | What the client sent | *schemas says what the resource holds* |
 | *$ref of a member* | Absent | *a member has a $ref* |
 | A member without a value | Stored | 400 `invalidValue`: *a member needs a value* |

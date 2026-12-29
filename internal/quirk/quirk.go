@@ -67,9 +67,10 @@ const (
 	// microsoft-entra/captured-user-lifecycle.json
 	EmptyReference
 	// EmptyEntry: an entry of a list whose texts are all empty is none:
-	// "phoneNumbers": [{"primary": true, "type": "", "value": ""}]. An entry
-	// that names a resource, such as a member, is still refused without its
-	// id. Okta, for a phone number or an address that was cleared:
+	// "phoneNumbers": [{"primary": true, "type": "", "value": ""}]. So is one
+	// that says only whether it is primary. An entry that names a resource,
+	// such as a member, is still refused without its id. Okta, for a phone
+	// number or an address that was cleared:
 	// okta/captured-user-and-group-lifecycle.json
 	EmptyEntry
 

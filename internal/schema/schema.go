@@ -225,7 +225,7 @@ func (o Options) Value(row *scim.Attribute, v any, path string) (any, error) {
 	if !row.MultiValued {
 		return o.single(row, v, path)
 	}
-	list, isList := o.Entries(row, v).([]any)
+	list, isList := v.([]any)
 	if !isList {
 		return nil, invalid("%s must be an array", path)
 	}
@@ -236,7 +236,7 @@ func (o Options) Value(row *scim.Attribute, v any, path string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if doc.Empty(val) {
+		if doc.Empty(val) || o.Blank(row, val) {
 			continue
 		}
 		if obj, _ := val.(map[string]any); obj["primary"] == true {
@@ -251,11 +251,12 @@ func (o Options) Value(row *scim.Attribute, v any, path string) (any, error) {
 	return out, nil
 }
 
-// Entries returns the value of a multi-valued attribute without the entries
-// that say nothing (see [quirk.EmptyEntry]). Every other value is returned as
-// it is.
+// Entries returns the value that a PATCH has for a multi-valued attribute
+// without the entries that say nothing (see [quirk.EmptyEntry]): one that has
+// no other is an empty list, and a replace with it clears the attribute.
+// Every other value is returned as it is.
 func (o Options) Entries(row *scim.Attribute, v any) any {
-	if row == nil || !row.MultiValued || row.Type != scim.Complex || row.Sub("$ref") != nil || !o.Quirks.Has(quirk.EmptyEntry) {
+	if !o.dropsBlank(row) {
 		return v
 	}
 	list, isList := v.([]any)
@@ -271,21 +272,36 @@ func (o Options) Entries(row *scim.Attribute, v any) any {
 	return slices.DeleteFunc(slices.Clone(list), blank) // the request is read again when a write lost a race
 }
 
-// blank reports whether an entry of a list has an empty text and nothing that
-// says more. The primary flag does not: it is about the entry.
+// Blank reports whether an entry of a multi-valued attribute says nothing, and
+// so is none
+func (o Options) Blank(row *scim.Attribute, entry any) bool {
+	return blank(entry) && o.dropsBlank(row)
+}
+
+func (o Options) dropsBlank(row *scim.Attribute) bool {
+	return o.Quirks.Has(quirk.EmptyEntry) && row != nil && row.MultiValued && row.Type == scim.Complex && row.Sub("$ref") == nil
+}
+
+// blank reports whether an object says nothing but, perhaps, that it is
+// primary. The flag is about the entry, and no entry by itself. One that is
+// not true or false is left to the check of types.
 func blank(entry any) bool {
 	obj, _ := entry.(map[string]any)
-	empty := false
+	named := false
 	for name, v := range obj {
+		text, isText := v.(string)
+		_, flag := v.(bool)
+		flag = flag || strings.EqualFold(text, "true") || strings.EqualFold(text, "false")
 		switch {
-		case strings.EqualFold(name, "primary"), doc.Empty(v):
-		case v == "":
-			empty = true
+		case doc.Empty(v):
+			continue
+		case isText && text == "", flag && strings.EqualFold(name, "primary"):
+			named = true
 		default:
 			return false
 		}
 	}
-	return empty
+	return named
 }
 
 func (o Options) single(row *scim.Attribute, v any, path string) (any, error) {

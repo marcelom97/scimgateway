@@ -432,7 +432,9 @@ func TestAnEmptyEntryIsNone(t *testing.T) {
 		`[{"primary":true,"type":"","value":""},{"primary":true,"type":"work","value":"1"}]`: `[{"primary":true,"type":"work","value":"1"}]`,
 		`[{"primary":true,"type":"work","value":"1"},{"Primary":"True","value":""}]`:         `[{"primary":true,"type":"work","value":"1"}]`, // it does not take the flag
 		`[{"type":"work","value":"1"},{"type":null,"value":""}]`:                             `[{"type":"work","value":"1"}]`,
-		`[{"type":"work","value":""}]`:                                                       `[{"type":"work","value":""}]`, // it says something
+		`[{"type":"work","value":"1","primary":true},{"primary":true}]`:                      `[{"primary":true,"type":"work","value":"1"}]`,
+		`[{"type":"work","value":"1"},{"bogus":"x","value":"","primary":true}]`:              `[{"type":"work","value":"1"}]`, // nobody knows the name
+		`[{"type":"work","value":""}]`:                                                       `[{"type":"work","value":""}]`,  // it says something
 	} {
 		got := call(gw, "PUT", "/hr/Users/"+user.ID, `{"userName":"alice","phoneNumbers":`+sent+`}`)
 		var body map[string]any
@@ -442,6 +444,74 @@ func TestAnEmptyEntryIsNone(t *testing.T) {
 		}
 		if got.Code != 200 || !reflect.DeepEqual(body["phoneNumbers"], numbers) {
 			t.Errorf("%s: %d %v, want %s", sent, got.Code, body["phoneNumbers"], want)
+		}
+	}
+}
+
+// TestAPatchLeavesNoEmptyEntry: what a PATCH stores can be sent back with a
+// PUT and changes nothing. An entry whose texts it emptied is taken away, or
+// that PUT would do it.
+func TestAPatchLeavesNoEmptyEntry(t *testing.T) {
+	const stored = `[{"type":"work","value":"1"},{"value":"2","primary":true}]`
+	for op, want := range map[string]string{
+		`{"op":"replace","path":"phoneNumbers[type eq \"work\"]","value":{"type":"","value":""}}`:                `[{"value":"2","primary":true}]`,
+		`{"op":"replace","path":"phoneNumbers[type eq \"work\"]","value":{"type":"","value":"","primary":true}}`: `[{"value":"2","primary":true}]`, // it does not take the flag
+		`{"op":"add","path":"phoneNumbers[type eq \"work\"]","value":{"type":"","value":""}}`:                    `[{"value":"2","primary":true}]`,
+		`{"op":"replace","path":"phoneNumbers[value eq \"2\"].value","value":""}`:                                `[{"type":"work","value":"1"}]`,
+		`{"op":"replace","path":"phoneNumbers.value","value":""}`:                                                `[{"type":"work","value":""}]`,
+		`{"op":"replace","path":"phoneNumbers.value","value":""},{"op":"remove","path":"phoneNumbers.type"}`:     `null`,
+		`{"op":"replace","path":"phoneNumbers[display eq \"\"].value","value":""}`:                               stored,
+		`{"op":"add","path":"phoneNumbers","value":[{"primary":true}]}`:                                          stored,
+		`{"op":"replace","path":"phoneNumbers[type eq \"work\"]","value":{"primary":true}}`:                      `[{"value":"2","primary":true}]`,
+		`{"op":"remove","path":"phoneNumbers[value eq \"2\"].value"}`:                                            `[{"type":"work","value":"1"}]`,
+		`{"op":"add","path":"phoneNumbers","value":[{"primary":true,"bogus":"x"}]}`:                              stored,
+		`{"op":"replace","path":"phoneNumbers","value":[{"primary":true,"bogus":"x"}]}`:                          stored, // nothing to put, and nothing is lost for a name nobody knows
+		`{"op":"add","path":"phoneNumbers[type eq \"home\"].value","value":""}`:                                  `[{"type":"work","value":"1"},{"value":"2","primary":true},{"type":"home","value":""}]`,
+	} {
+		gw := newGateway(t, nil)
+		if err := gw.Mount("hr", scimtest.NewMemoryBackend().Backend(), auth.None()); err != nil {
+			t.Fatal(err)
+		}
+		created := call(gw, "POST", "/hr/Users", `{"userName":"alice","phoneNumbers":`+stored+`}`)
+		var user scim.User
+		if err := json.Unmarshal(created.Body.Bytes(), &user); err != nil || created.Code != 201 {
+			t.Fatalf("%d %s", created.Code, created.Body)
+		}
+		patched := call(gw, "PATCH", "/hr/Users/"+user.ID, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[`+op+`]}`)
+		read := call(gw, "GET", "/hr/Users/"+user.ID, "")
+		var body map[string]any
+		var numbers any
+		if err := errors.Join(json.Unmarshal(read.Body.Bytes(), &body), json.Unmarshal([]byte(want), &numbers)); err != nil {
+			t.Fatal(err)
+		}
+		if patched.Code != 200 || !reflect.DeepEqual(body["phoneNumbers"], numbers) {
+			t.Errorf("%s: %d, stored %v, want %s", op, patched.Code, body["phoneNumbers"], want)
+		}
+		if again := call(gw, "PUT", "/hr/Users/"+user.ID, read.Body.String()); again.Code != 200 || again.Header().Get("ETag") != read.Header().Get("ETag") {
+			t.Errorf("%s: PUT of what GET returned: %d, ETag %s after %s", op, again.Code, again.Header().Get("ETag"), read.Header().Get("ETag"))
+		}
+	}
+}
+
+// TestAWrongPrimaryIsRefused: an entry that is none still has to be one that
+// can be read
+func TestAWrongPrimaryIsRefused(t *testing.T) {
+	gw := newGateway(t, nil)
+	if err := gw.Mount("hr", scimtest.NewMemoryBackend().Backend(), auth.None()); err != nil {
+		t.Fatal(err)
+	}
+	created := call(gw, "POST", "/hr/Users", `{"userName":"alice"}`)
+	var user scim.User
+	if err := json.Unmarshal(created.Body.Bytes(), &user); err != nil || created.Code != 201 {
+		t.Fatalf("%d %s", created.Code, created.Body)
+	}
+	for _, primary := range []string{`"maybe"`, `1`, `{"a":1}`} {
+		numbers := `[{"primary":` + primary + `,"value":""}]`
+		if got := call(gw, "PUT", "/hr/Users/"+user.ID, `{"userName":"alice","phoneNumbers":`+numbers+`}`); got.Code != 400 {
+			t.Errorf("PUT, primary %s: %d %s", primary, got.Code, got.Body)
+		}
+		if got := call(gw, "PATCH", "/hr/Users/"+user.ID, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"phoneNumbers","value":`+numbers+`}]}`); got.Code != 400 {
+			t.Errorf("PATCH, primary %s: %d %s", primary, got.Code, got.Body)
 		}
 	}
 }

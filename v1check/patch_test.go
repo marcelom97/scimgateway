@@ -141,6 +141,9 @@ var patchRules = map[string]func(c change) bool{
 	"what holds nothing is no value": func(c change) bool {
 		return c.bothOK() && !c.strange() && reflect.DeepEqual(pruned(c.v1.body), pruned(c.v2.body))
 	},
+	"an entry whose texts are all empty is none": func(c change) bool {
+		return c.bothOK() && saysNothing(c.v1.body, c.v2.body)
+	},
 	// v1 stored an empty value in place of the one that was there
 	"a name no schema describes changes nothing": func(c change) bool {
 		return c.bothOK() && c.strange() && reflect.DeepEqual(c.before, c.v2.body)

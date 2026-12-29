@@ -1,0 +1,4 @@
+go test fuzz v1
+byte('\x00')
+string("emAils")
+string("[{\"\":\"0\",\"primArY\":true}]")

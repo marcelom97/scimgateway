@@ -1025,7 +1025,7 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 		set(slices.DeleteFunc(list, a.removed(eval.Compile(p.Where).MatchElement)))
 
 	default: // something of the selected values: attr[filter], attr[filter].sub, attr.sub
-		matched, winner := false, -1
+		matched, winner, emptied := false, -1, false
 		where, bytes := eval.Compile(p.Where), int64(len(p.Sub))+size(value)
 		for i, e := range list {
 			if !where.MatchElement(e) {
@@ -1054,6 +1054,9 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 					obj[p.Sub] = doc.Compact(value)
 				}
 			}
+			if a.o.schema().Blank(row, list[i]) { // a PUT of what is stored would take it away
+				list[i], emptied = nil, true
+			}
 			if kind != Remove && isPrimary(list[i]) {
 				winner = i
 			}
@@ -1070,6 +1073,9 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 			case object != nil:
 				merge(created)
 			}
+			if a.o.schema().Blank(row, created) {
+				created = nil
+			}
 			if isPrimary(created) {
 				winner = len(list)
 			}
@@ -1077,7 +1083,10 @@ func (a *applier) at(kind Kind, p scim.Path, value any) error {
 				list = append(list, created)
 			}
 		}
-		set(onePrimary(list, winner))
+		if list = onePrimary(list, winner); emptied {
+			list = slices.DeleteFunc(list, func(e any) bool { return e == nil })
+		}
+		set(list)
 	}
 	return nil
 }
