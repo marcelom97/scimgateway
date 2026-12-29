@@ -626,6 +626,8 @@ func TestAMemberWithoutAnIDIsRefused(t *testing.T) {
 		`{"op":"replace","path":"members[value eq \"a\"]","value":{"value":""}}`,
 		`{"op":"replace","path":"members[value eq \"a\"].value","value":""}`,
 		`{"op":"remove","path":"members[value eq \"a\"].value"}`,
+		`{"op":"add","path":"members[value eq \"a\"]","value":{"value":null}}`,
+		`{"op":"add","path":"members[value pr]","value":{"VALUE":null,"display":null}}`,
 		`{"op":"remove","path":"urn:ietf:params:scim:schemas:core:2.0:Group:members[value eq \"a\"].value"}`,
 	} {
 		got := call(gw, "PATCH", "/hr/Groups/"+group.ID, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[`+op+`]}`)

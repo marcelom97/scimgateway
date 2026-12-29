@@ -142,7 +142,8 @@ func TestAPatchKeepsAnImmutableReference(t *testing.T) {
 	}
 	id := created.Doc.ID()
 	store.rows[id][assetURN] = json.RawMessage(storedAsset)
-	for _, op := range []string{`{"op":"remove","path":"` + assetURN + `:owner.value"}`, `{"op":"replace","path":"` + assetURN + `:owner.value","value":""}`} {
+	for _, op := range []string{`{"op":"remove","path":"` + assetURN + `:owner.value"}`, `{"op":"replace","path":"` + assetURN + `:owner.value","value":""}`,
+		`{"op":"replace","path":"` + assetURN + `:owner","value":{"value":null,"$ref":"r2"}}`} {
 		ops, err := svc.DecodePatch(k, []byte(`{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[`+op+`]}`))
 		if err != nil {
 			t.Fatal(err)

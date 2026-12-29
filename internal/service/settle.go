@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/marcelom97/scimgateway/v2/internal/doc"
@@ -181,11 +182,21 @@ func keepInside(a *scim.Attribute, was, value any, prefix string) (any, error) {
 		return out, keep(a.SubAttributes, old, out, prefix)
 	}
 	list, isList := value.([]any)
-	if id == nil || readOnly == nil || !isList {
+	if readOnly == nil || !isList {
+		return value, nil
+	}
+	stored, _ := was.([]any)
+	if slices.EqualFunc(stored, list, func(old, sent any) bool {
+		x, isObject := old.(map[string]any)
+		y, ok := sent.(map[string]any)
+		return isObject && ok && doc.Equal(other(x), other(y))
+	}) {
+		return was, nil // a PUT of the list as it was, without what a client cannot write
+	}
+	if id == nil {
 		return value, nil
 	}
 	byValue := map[string]map[string]any{}
-	stored, _ := was.([]any)
 	for _, e := range stored {
 		if obj, ok := e.(map[string]any); ok {
 			if _, v := find(obj, "value"); v != nil {

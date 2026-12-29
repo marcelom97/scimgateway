@@ -192,6 +192,44 @@ func TestAPatchLeavesOtherListsAlone(t *testing.T) {
 			t.Errorf("%s: the devices are %v (%v)", op, x.Devices, err)
 		}
 	}
+	// Nor does a PUT that sends them back as they were, with what the client got
+	// or without what it cannot write
+	read := call(gw, "GET", "/hr/Users/"+stored.ID, "")
+	if r := call(gw, "PUT", "/hr/Users/"+stored.ID, read.Body.String()); r.Code != 200 || r.Header().Get("ETag") != read.Header().Get("ETag") {
+		t.Errorf("a PUT of what GET returned: %d, ETag %s after %s", r.Code, r.Header().Get("ETag"), read.Header().Get("ETag"))
+	}
+	r := call(gw, "PUT", "/hr/Users/"+stored.ID, `{"userName":"ann","title":"y","emails":[{"value":"a@b.c","type":"work"},{"value":"a@b.c","type":"home"}],"`+urn+`":{"devices":[{"value":"1"},{"label":"L"}]}}`)
+	after, err := backend.Users.Get(t.Context(), stored.ID, scim.GetOptions{})
+	if err != nil || r.Code != 200 || fmt.Sprint(after.Emails) != fmt.Sprint(stored.Emails) || !strings.Contains(string(after.Extensions[urn]), `"S1"`) || !strings.Contains(string(after.Extensions[urn]), `"S2"`) {
+		t.Errorf("a PUT with the same lists: %d, stored %v and %s (%v)", r.Code, after.Emails, after.Extensions[urn], err)
+	}
+}
+
+// A document that something else wrote may spell a name in its own way.
+func TestAManagerInAnotherSpellingGoes(t *testing.T) {
+	for op, want := range map[string]string{
+		`{"op":"remove","path":"` + scim.SchemaEnterpriseUser + `:manager.value"}`:               `<nil>`,
+		`{"op":"replace","path":"` + scim.SchemaEnterpriseUser + `:manager.value","value":""}`:   `<nil>`,
+		`{"op":"replace","path":"` + scim.SchemaEnterpriseUser + `:manager.value","value":"m2"}`: `map[$ref:r1 Value:m2]`,
+	} {
+		backend := scimtest.NewMemoryBackend().Backend()
+		stored, err := backend.Users.Create(t.Context(), &scim.User{UserName: "ann", Extensions: map[string]json.RawMessage{
+			scim.SchemaEnterpriseUser: json.RawMessage(`{"manager":{"Value":"m1","$ref":"r1"}}`),
+		}}, scim.CreateOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := call(openGateway(t, backend, scimgateway.Limits{}), "PATCH", "/hr/Users/"+stored.ID, patchHead+op+`]}`)
+		after, err := backend.Users.Get(t.Context(), stored.ID, scim.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var x map[string]any
+		_ = json.Unmarshal(after.Extensions[scim.SchemaEnterpriseUser], &x)
+		if got := fmt.Sprint(x["manager"]); r.Code != 200 || got != want {
+			t.Errorf("%s: %d, stored %s, want %s", op, r.Code, got, want)
+		}
+	}
 }
 
 // A reference in an extension of the backend's own, with a part beside the id
@@ -211,6 +249,8 @@ func TestAReferenceWithMoreThanItsID(t *testing.T) {
 		{`"boss":{"value":"1","displayName":"Jane"}`, `{"op":"remove","path":"` + urn + `:boss.value"}`, `<nil>`},
 		{`"boss":{"value":"1"}`, `{"op":"replace","path":"` + urn + `:boss","value":{"value":null,"displayName":"Jane"}}`, `map[boss:map[displayName:Jane]]`},
 		{`"boss":{"value":"1"}`, `{"op":"replace","path":"` + urn + `:boss","value":{"value":null,"displayName":""}}`, `<nil>`},
+		{`"boss":{"value":"1","$ref":"r1"}`, `{"op":"replace","path":"` + urn + `:boss","value":{"value":null,"displayName":"Jane"}}`, `map[boss:map[displayName:Jane]]`},
+		{`"boss":{"$ref":"r1"}`, `{"op":"add","path":"` + urn + `:boss","value":{"value":null,"displayName":"Jane"}}`, `map[boss:map[$ref:r1 displayName:Jane]]`},
 		{`"owners":[{"value":"1"},{"value":"2"}]`, `{"op":"remove","path":"` + urn + `:owners[value eq \"1\"].value"}`, `map[owners:[map[value:2]]]`},
 		{`"owners":[{"value":"1"}]`, `{"op":"remove","path":"` + urn + `:owners[value eq \"1\"].value"}`, `<nil>`},
 	} {

@@ -893,6 +893,20 @@ func (a *applier) at(kind Kind, p scim.Path, value any) (failed error) {
 		}
 		return nil
 	}
+	// null for an immutable part that is stored would remove it, as a path to
+	// it would
+	removes := func(stored map[string]any) error {
+		if row == nil || len(gone) == 0 {
+			return nil
+		}
+		names := spellings(stored)
+		for _, name := range gone {
+			if key, has := names[scim.Fold(name)]; has && row.Sub(name).Mutability == scim.Immutable && !doc.Empty(stored[key]) {
+				return scim.Errorf(scimerr.ErrMutability, "attribute %s.%s cannot be removed once it is set", p.Name, name)
+			}
+		}
+		return nil
+	}
 	// merge adds the value, an object, to one that is stored: the
 	// sub-attributes it does not name stay
 	merge := func(into map[string]any) map[string]any {
@@ -902,7 +916,11 @@ func (a *applier) at(kind Kind, p scim.Path, value any) (failed error) {
 		if len(gone) > 0 {
 			names := spellings(into)
 			for _, name := range gone {
-				if key, has := names[scim.Fold(name)]; has {
+				key, has := names[scim.Fold(name)]
+				switch {
+				case has && a.o.schema().IsID(row, name):
+					clear(into) // what stands beside an id is about the one that is gone
+				case has:
 					delete(into, key)
 				}
 			}
@@ -948,6 +966,9 @@ func (a *applier) at(kind Kind, p scim.Path, value any) (failed error) {
 		}
 		if isObject {
 			stored, _ := cur.(map[string]any)
+			if err := removes(stored); err != nil {
+				return err
+			}
 			set(merge(stored))
 			return nil
 		}
@@ -958,6 +979,11 @@ func (a *applier) at(kind Kind, p scim.Path, value any) (failed error) {
 		if obj == nil {
 			obj = map[string]any{}
 		}
+		if _, has := obj[p.Sub]; !has { // what something else wrote may have another spelling
+			if key, known := spellings(obj)[scim.Fold(p.Sub)]; known {
+				p.Sub = key
+			}
+		}
 		if err := fixed(obj[p.Sub]); err != nil {
 			return err
 		}
@@ -965,7 +991,7 @@ func (a *applier) at(kind Kind, p scim.Path, value any) (failed error) {
 		case kind != Remove && value != nil:
 			obj[p.Sub] = doc.Compact(value)
 		case obj[p.Sub] != nil && a.o.schema().IsID(row, p.Sub):
-			clear(obj) // a $ref to the one that is gone goes too
+			clear(obj) // as in merge
 		default:
 			delete(obj, p.Sub)
 		}
@@ -1050,6 +1076,9 @@ func (a *applier) at(kind Kind, p scim.Path, value any) (failed error) {
 			obj, _ := e.(map[string]any)
 			switch {
 			case p.Sub == "" && kind == Add && isObject && obj != nil:
+				if err := removes(obj); err != nil {
+					return err
+				}
 				merge(obj)
 			case p.Sub == "":
 				list[i] = doc.Compact(value) // each match gets its own
